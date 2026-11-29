@@ -11,11 +11,11 @@ import {
 import Animated, {
     useAnimatedStyle,
     withTiming,
-    runOnJS,
     useAnimatedReaction,
     interpolate,
     Extrapolation
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { ScrollView } from "react-native-gesture-handler";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 
@@ -50,10 +50,9 @@ const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
         () => playlistTranslateY.value < OPEN_THRESHOLD,
         (isOpenNow, wasOpen) => {
             if (isOpenNow !== wasOpen) {
-                runOnJS(setIsOpen)(isOpenNow);
+                scheduleOnRN(setIsOpen, isOpenNow);
             }
-        },
-        [playlistTranslateY]
+        }
     );
 
     const playlists = (
@@ -95,8 +94,8 @@ const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
                     PLAYLIST_CLOSED_Y,
                     { duration: 200 },
                     finished => {
-                        if (finished) {
-                            if (closeSheet) runOnJS(closeSheet)();
+                        if (finished && closeSheet) {
+                            scheduleOnRN(closeSheet);
                         }
                     }
                 );
@@ -109,7 +108,9 @@ const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
             PLAYLIST_CLOSED_Y,
             { duration: 200 },
             finished => {
-                if (finished && closeSheet) runOnJS(closeSheet)();
+                if (finished && closeSheet) {
+                    scheduleOnRN(closeSheet);
+                }
             }
         );
     };

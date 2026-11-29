@@ -66,7 +66,10 @@ const CoverArtwork = ({
                     lightVibrant={lightColor}
                 />
             )}
-            <Animated.View style={[heartAnimatedStyle, styles.heartContainer]}>
+            <Animated.View
+                pointerEvents="none"
+                style={[heartAnimatedStyle, styles.heartContainer]}
+            >
                 <Entypo
                     name="heart"
                     size={150}

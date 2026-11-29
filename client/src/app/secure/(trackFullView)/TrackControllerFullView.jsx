@@ -6,10 +6,17 @@ import Animated, {
     withSpring,
     withTiming,
     withSequence,
-    withDelay,
-    runOnJS
+    withDelay
 } from "react-native-reanimated";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { scheduleOnRN } from "react-native-worklets";
+import {
+    GestureDetector,
+    GestureHandlerRootView,
+    useLongPressGesture,
+    usePanGesture,
+    useSimultaneousGestures,
+    useTapGesture
+} from "react-native-gesture-handler";
 import { getColors } from "react-native-image-colors";
 import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
@@ -94,16 +101,32 @@ const TrackControllerFullView = () => {
         };
     }, [trackId, coverUrl, track?.colors]);
 
+    useEffect(() => {
+        return () => {
+            useStatus.getState().resetShowLyrics();
+        };
+    }, []);
+
     // ── Gesture shared values ──
     const translateY = useSharedValue(0);
     const playlistTranslateY = useSharedValue(PLAYLIST_CLOSED_Y);
-    const context = useSharedValue({ y: PLAYLIST_CLOSED_Y, startY: 0 });
+    const context = useSharedValue({ y: PLAYLIST_CLOSED_Y, startY: 0, target: null, initialized: false });
 
     // ── Heart animation shared values ──
     const heartScale = useSharedValue(0);
     const heartOpacity = useSharedValue(0);
 
     const goBack = () => router.back();
+
+    const toggleVideo = () => {
+        setShowVideo(prev => !prev);
+    };
+
+    const triggerHeavyHaptic = () => {
+        try {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+        } catch {}
+    };
 
     const triggerHeartAnimation = () => {
         "worklet";
@@ -143,21 +166,30 @@ const TrackControllerFullView = () => {
         }
     };
 
-    // ── Gestures ──
-    const panGesture = Gesture.Pan()
-        .enabled(!showLyrics)
-        .activeOffsetY([-20, 20])
-        .failOffsetX([-20, 20])
-        .onStart(() => {
+    // ── Gestures (RNGH v3 hooks) ──
+    const panGesture = usePanGesture({
+        enabled: !showLyrics,
+        activeOffsetY: [-20, 20],
+        failOffsetX: [-20, 20],
+        onActivate: () => {
             "worklet";
             context.value = {
-                y: playlistTranslateY.value,
-                startY: translateY.value,
-                target: null
+                y: PLAYLIST_CLOSED_Y,
+                startY: 0,
+                target: null,
+                initialized: false
             };
-        })
-        .onUpdate(event => {
+        },
+        onUpdate: event => {
             "worklet";
+            if (!context.value.initialized) {
+                context.value = {
+                    y: playlistTranslateY.value,
+                    startY: translateY.value,
+                    target: null,
+                    initialized: true
+                };
+            }
             let target = context.value.target;
             if (!target) {
                 if (context.value.y < PLAYLIST_CLOSED_Y) {
@@ -183,8 +215,8 @@ const TrackControllerFullView = () => {
                 let newY = context.value.startY + event.translationY;
                 translateY.value = newY > 0 ? newY : 0;
             }
-        })
-        .onEnd(event => {
+        },
+        onDeactivate: event => {
             "worklet";
             const target = context.value.target;
             if (target === "playlist") {
@@ -204,27 +236,23 @@ const TrackControllerFullView = () => {
                         stiffness: 150,
                         overshootClamping: true
                     });
+                } else if (playlistTranslateY.value > PLAYLIST_MID) {
+                    playlistTranslateY.value = withTiming(PLAYLIST_CLOSED_Y, {
+                        duration: 250
+                    });
                 } else {
-                    if (playlistTranslateY.value > PLAYLIST_MID) {
-                        playlistTranslateY.value = withTiming(
-                            PLAYLIST_CLOSED_Y,
-                            {
-                                duration: 250
-                            }
-                        );
-                    } else {
-                        playlistTranslateY.value = withSpring(0, {
-                            damping: 20,
-                            stiffness: 150,
-                            overshootClamping: true
-                        });
-                    }
+                    playlistTranslateY.value = withSpring(0, {
+                        damping: 20,
+                        stiffness: 150,
+                        overshootClamping: true
+                    });
                 }
             } else {
                 if (
-                    (event.translationY > SWIPE_THRESHOLD &&
+                    !event.canceled &&
+                    ((event.translationY > SWIPE_THRESHOLD &&
                         event.velocityY >= 0) ||
-                    (event.velocityY > 500 && event.translationY > 30)
+                        (event.velocityY > 500 && event.translationY > 30))
                 ) {
                     translateY.value = withTiming(
                         vh,
@@ -232,7 +260,7 @@ const TrackControllerFullView = () => {
                         finished => {
                             "worklet";
                             if (finished) {
-                                runOnJS(goBack)();
+                                scheduleOnRN(goBack);
                             }
                         }
                     );
@@ -244,7 +272,8 @@ const TrackControllerFullView = () => {
                     });
                 }
             }
-        });
+        }
+    });
 
     const handleDoubleTap = () => {
         const currentTrack = usePlayer.getState().currentTrack;
@@ -255,26 +284,32 @@ const TrackControllerFullView = () => {
         }
     };
 
-    const doubleTapGesture = Gesture.Tap()
-        .numberOfTaps(2)
-        .onEnd(() => {
+    const doubleTapGesture = useTapGesture({
+        numberOfTaps: 2,
+        onDeactivate: event => {
             "worklet";
-            triggerHeartAnimation();
-            runOnJS(handleDoubleTap)();
-        });
+            if (!event.canceled) {
+                triggerHeartAnimation();
+                scheduleOnRN(handleDoubleTap);
+            }
+        }
+    });
 
-    const longPressGesture = Gesture.LongPress()
-        .minDuration(500)
-        .onStart(() => {
+    const longPressGesture = useLongPressGesture({
+        minDuration: 500,
+        onActivate: () => {
             "worklet";
             if (videoUrl) {
-                runOnJS(setShowVideo)(!showVideo);
-                runOnJS(Haptics.impactAsync)(Haptics.ImpactFeedbackStyle.Heavy);
+                scheduleOnRN(toggleVideo);
+                scheduleOnRN(triggerHeavyHaptic);
             }
-        });
+        }
+    });
 
-    const composedGesture = panGesture;
-    const artworkGesture = Gesture.Simultaneous(doubleTapGesture, longPressGesture);
+    const artworkGesture = useSimultaneousGestures(
+        doubleTapGesture,
+        longPressGesture
+    );
 
     const animatedStyle = useAnimatedStyle(() => {
         "worklet";
@@ -293,58 +328,61 @@ const TrackControllerFullView = () => {
         : colors?.lightVibrant;
 
     return (
-        <GestureDetector gesture={composedGesture}>
-            <Animated.View
-                style={[styles.container, styles.bgBlack, animatedStyle]}
-            >
-                <LinearGradient
-                    colors={[topColor, "#000000"]}
-                    style={styles.container}
+        <GestureHandlerRootView style={{ flex: 1 }} unstable_forceActive>
+            <GestureDetector gesture={panGesture}>
+                <Animated.View
+                    collapsable={false}
+                    style={[styles.container, styles.bgBlack, animatedStyle]}
                 >
-                    {/* Video background — self-manages position sync & player lifecycle */}
-                    <VideoBackground
-                        videoUrl={videoUrl}
-                        showVideo={showVideo}
-                    />
+                    <LinearGradient
+                        colors={[topColor, "#000000"]}
+                        style={styles.container}
+                    >
+                        {/* Video background — self-manages position sync & player lifecycle */}
+                        <VideoBackground
+                            videoUrl={videoUrl}
+                            showVideo={showVideo}
+                        />
 
-                    {/* navbar */}
-                    <NavBar />
+                        {/* navbar */}
+                        <NavBar />
 
-                    {/* title — subscribes to track.title independently */}
-                    <TrackTitle />
+                        {/* title — subscribes to track.title independently */}
+                        <TrackTitle />
 
-                    <OptionsContainer key={trackId} lightVibrant={lightColor} />
+                        <OptionsContainer key={trackId} lightVibrant={lightColor} />
 
-                    {/* cover art, lyrics, heart animation */}
-                    <GestureDetector gesture={artworkGesture}>
-                        <Animated.View>
-                            <CoverArtwork
-                                lightColor={lightColor}
-                                shadowColor={colors?.lightMuted}
-                                dominantColor={colors?.dominant}
-                                showVideo={showVideo}
-                                videoUrl={videoUrl}
-                                heartScale={heartScale}
-                                heartOpacity={heartOpacity}
-                            />
-                        </Animated.View>
-                    </GestureDetector>
+                        {/* cover art, lyrics, heart animation */}
+                        <GestureDetector gesture={artworkGesture}>
+                            <Animated.View collapsable={false}>
+                                <CoverArtwork
+                                    lightColor={lightColor}
+                                    shadowColor={colors?.lightMuted}
+                                    dominantColor={colors?.dominant}
+                                    showVideo={showVideo}
+                                    videoUrl={videoUrl}
+                                    heartScale={heartScale}
+                                    heartOpacity={heartOpacity}
+                                />
+                            </Animated.View>
+                        </GestureDetector>
 
-                    {/* slider */}
-                    <SliderContainer
-                        defaultDuration={track?.duration}
-                        lightVibrant={lightColor}
-                    />
+                        {/* slider */}
+                        <SliderContainer
+                            defaultDuration={track?.duration}
+                            lightVibrant={lightColor}
+                        />
 
-                    {/* controllers */}
-                    <Controllers />
+                        {/* controllers */}
+                        <Controllers />
 
-                    {/* footer */}
-                    <Footer />
-                </LinearGradient>
-                <PlaylistBottomSheet playlistTranslateY={playlistTranslateY} />
-            </Animated.View>
-        </GestureDetector>
+                        {/* footer */}
+                        <Footer />
+                    </LinearGradient>
+                    <PlaylistBottomSheet playlistTranslateY={playlistTranslateY} />
+                </Animated.View>
+            </GestureDetector>
+        </GestureHandlerRootView>
     );
 };
 

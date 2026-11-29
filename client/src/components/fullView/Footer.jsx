@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
     View,
     StyleSheet,
@@ -8,8 +8,18 @@ import {
     UIManager,
     Platform
 } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { useSharedValue, runOnJS, withSpring, useAnimatedStyle } from "react-native-reanimated";
+import {
+    GestureDetector,
+    usePanGesture,
+    useSimultaneousGestures,
+    useTapGesture
+} from "react-native-gesture-handler";
+import Animated, {
+    useSharedValue,
+    withSpring,
+    useAnimatedStyle
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import Feather from "@react-native-vector-icons/feather/static";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons/static";
 import MaterialIcons from "@react-native-vector-icons/material-icons/static";
@@ -65,9 +75,15 @@ const RepeatButton = () => {
 const TimerButton = () => {
     const timer = usePlayer(state => state.timer);
     const [popupVisible, setPopupVisible] = useState(false);
+    const popupVisibleSV = useSharedValue(false);
     const [anchorLayout, setAnchorLayout] = useState(null);
+    const anchorLayoutRef = useRef(null);
     const timerRef = useRef(null);
     const highlightIndexRef = useRef(-1);
+
+    useEffect(() => {
+        popupVisibleSV.value = popupVisible;
+    }, [popupVisible, popupVisibleSV]);
 
     // Shared value for highlighting — passed to popup
     const highlightIndex = useSharedValue(-1);
@@ -109,7 +125,9 @@ const TimerButton = () => {
     const measureButton = useCallback(() => {
         if (timerRef.current) {
             timerRef.current.measureInWindow((x, y, width, height) => {
-                setAnchorLayout({ pageX: x, pageY: y, width, height });
+                const layout = { pageX: x, pageY: y, width, height };
+                anchorLayoutRef.current = layout;
+                setAnchorLayout(layout);
             });
         }
     }, []);
@@ -117,9 +135,12 @@ const TimerButton = () => {
     const lastHapticIdx = useRef(-1);
 
     const openPopup = useCallback(() => {
+        popupVisibleSV.value = true;
         if (timerRef.current) {
             timerRef.current.measureInWindow((x, y, width, height) => {
-                setAnchorLayout({ pageX: x, pageY: y, width, height });
+                const layout = { pageX: x, pageY: y, width, height };
+                anchorLayoutRef.current = layout;
+                setAnchorLayout(layout);
                 setPopupVisible(true);
             });
         } else {
@@ -128,24 +149,36 @@ const TimerButton = () => {
         try {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
         } catch {}
-    }, []);
+    }, [popupVisibleSV]);
 
     const closePopup = useCallback(() => {
+        popupVisibleSV.value = false;
         setPopupVisible(false);
         highlightIndex.value = -1;
         lastHapticIdx.current = -1;
-    }, []);
+    }, [highlightIndex, popupVisibleSV]);
+
+    const togglePopup = useCallback(() => {
+        if (popupVisibleSV.value) {
+            closePopup();
+        } else {
+            openPopup();
+        }
+    }, [closePopup, openPopup, popupVisibleSV]);
 
     const updateHighlightFromPageY = useCallback(
         pageY => {
-            const idx = SleepTimerPopup.getIndexFromPageY(pageY, anchorLayout);
+            const idx = SleepTimerPopup.getIndexFromPageY(
+                pageY,
+                anchorLayoutRef.current
+            );
             if (idx !== lastHapticIdx.current && idx >= 0)
                 lastHapticIdx.current = idx;
 
             highlightIndex.value = idx;
             highlightIndexRef.current = idx;
         },
-        [anchorLayout]
+        [highlightIndex]
     );
 
     const handleRelease = useCallback(() => {
@@ -156,34 +189,43 @@ const TimerButton = () => {
         highlightIndex.value = -1;
         highlightIndexRef.current = -1;
         lastHapticIdx.current = -1;
+        popupVisibleSV.value = false;
         setPopupVisible(false);
-    }, [highlightIndex]);
+    }, [highlightIndex, popupVisibleSV]);
 
-    const timerTapGesture = Gesture.Tap().onEnd(() => {
-        "worklet";
-        if (popupVisible) {
-            runOnJS(closePopup)();
-        } else {
-            runOnJS(openPopup)();
+    const timerTapConfig = useMemo(() => ({
+        onDeactivate: event => {
+            "worklet";
+            if (!event.canceled) {
+                scheduleOnRN(togglePopup);
+            }
         }
-    });
+    }), [togglePopup]);
 
-    const timerGesture = Gesture.Pan()
-        .activateAfterLongPress(LONG_PRESS_DURATION)
-        .onStart(() => {
-            "worklet";
-            runOnJS(openPopup)();
-        })
-        .onUpdate(event => {
-            "worklet";
-            runOnJS(updateHighlightFromPageY)(event.absoluteY);
-        })
-        .onEnd(() => {
-            "worklet";
-            runOnJS(handleRelease)();
-        });
+    const timerTapGesture = useTapGesture(timerTapConfig);
 
-    const composedGesture = Gesture.Simultaneous(timerGesture, timerTapGesture);
+    const timerPanConfig = useMemo(() => ({
+        activateAfterLongPress: LONG_PRESS_DURATION,
+        onActivate: () => {
+            "worklet";
+            scheduleOnRN(openPopup);
+        },
+        onUpdate: event => {
+            "worklet";
+            scheduleOnRN(updateHighlightFromPageY, event.absoluteY);
+        },
+        onDeactivate: () => {
+            "worklet";
+            scheduleOnRN(handleRelease);
+        }
+    }), [openPopup, updateHighlightFromPageY, handleRelease]);
+
+    const timerGesture = usePanGesture(timerPanConfig);
+
+    const composedGesture = useSimultaneousGestures(
+        timerGesture,
+        timerTapGesture
+    );
 
     return (
         <>

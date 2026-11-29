@@ -1,13 +1,13 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { View, Text, StyleSheet, Dimensions } from "react-native";
 import Animated, {
     useSharedValue,
     useAnimatedStyle,
     useAnimatedReaction,
-    withSpring,
-    runOnJS
+    withSpring
 } from "react-native-reanimated";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { scheduleOnRN } from "react-native-worklets";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 
 import { usePlayer, useProgress } from "@store/player";
 
@@ -65,52 +65,63 @@ const SliderContainer = ({ lightVibrant, defaultDuration }) => {
         return unsubscribe;
     }, []);
 
+    const durationSV = useSharedValue(duration || 0);
+    const durationRef = useRef(duration || 0);
     const lastFlooredSec = useSharedValue(-1);
+
+    useEffect(() => {
+        durationSV.value = duration || 0;
+        durationRef.current = duration || 0;
+    }, [duration, durationSV]);
 
     // Derive seek time from panX changes on the UI thread, bridge once
     useAnimatedReaction(
         () => ({ x: panX.value, seeking: isSeekingUI.value }),
         (current) => {
             if (current.seeking) {
-                const time = (current.x / SLIDER_WIDTH) * (duration || 0);
+                const time = (current.x / SLIDER_WIDTH) * durationSV.value;
                 const floored = Math.floor(time);
                 if (floored !== lastFlooredSec.value) {
                     lastFlooredSec.value = floored;
-                    runOnJS(setSeekTime)(time);
+                    scheduleOnRN(setSeekTime, time);
                 }
             }
         }
     );
 
-    const handleSlidingComplete = (ratio) => {
-        if (duration) {
-            seekTo(ratio * duration);
+    const handleSlidingComplete = useCallback((ratio) => {
+        const currentDuration = durationRef.current;
+        if (currentDuration) {
+            seekTo(ratio * currentDuration);
         }
         setIsSeeking(false);
-    };
+    }, [seekTo]);
 
-    const onSeekStart = () => {
+    const onSeekStart = useCallback(() => {
         setIsSeeking(true);
-    };
+    }, []);
 
-    const panGesture = Gesture.Pan()
-        .onBegin((e) => {
+    const panConfig = useMemo(() => ({
+        onBegin: (e) => {
             "worklet";
             isSeekingUI.value = true;
             thumbScale.value = withSpring(1.5, { damping: 15, stiffness: 300 });
             panX.value = clampX(e.x);
-            runOnJS(onSeekStart)();
-        })
-        .onUpdate((e) => {
+            scheduleOnRN(onSeekStart);
+        },
+        onUpdate: (e) => {
             "worklet";
             panX.value = clampX(e.x);
-        })
-        .onFinalize(() => {
+        },
+        onFinalize: () => {
             "worklet";
             isSeekingUI.value = false;
             thumbScale.value = withSpring(1, { damping: 15, stiffness: 300 });
-            runOnJS(handleSlidingComplete)(panX.value / SLIDER_WIDTH);
-        });
+            scheduleOnRN(handleSlidingComplete, panX.value / SLIDER_WIDTH);
+        },
+    }), [isSeekingUI, thumbScale, panX, onSeekStart, handleSlidingComplete]);
+
+    const panGesture = usePanGesture(panConfig);
 
     const accentColor = lightVibrant || "#FFFFFF";
 
@@ -131,7 +142,7 @@ const SliderContainer = ({ lightVibrant, defaultDuration }) => {
             )}
             
             <GestureDetector gesture={panGesture}>
-                <View style={styles.sliderHitSlop}>
+                <View style={styles.sliderHitSlop} collapsable={false}>
                     <View style={styles.sliderBackgroundTrack} />
                     <Animated.View style={[styles.sliderFilledTrack, { backgroundColor: accentColor }, trackStyle]} />
                     <Animated.View style={[styles.thumb, { backgroundColor: accentColor }, thumbStyle]} />
