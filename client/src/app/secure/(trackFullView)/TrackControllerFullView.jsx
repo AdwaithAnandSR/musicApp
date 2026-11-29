@@ -3,7 +3,6 @@ import { View, StyleSheet, Dimensions } from "react-native";
 import Animated, {
     useSharedValue,
     useAnimatedStyle,
-    useAnimatedReaction,
     withSpring,
     withTiming,
     withSequence,
@@ -56,6 +55,11 @@ const HORIZONTAL_SWIPE_VELOCITY = 520;
 const MAX_DRAG_ANGLE = 38;
 const MAX_RUBBER_BAND_ANGLE = 10;
 
+const UNDER_BASE_SCALE = 0.96;
+const UNDER_BASE_SCRIM = 0.28;
+const PARALLAX_ANGLE_RATIO = 0.3;
+const PARALLAX_TRANSLATE_MAX = vw * 0.05;
+
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2.0;
 const SPEED_STEP = 0.25;
@@ -69,8 +73,7 @@ const TrackControllerFullView = () => {
     const [trackColorsMap, setTrackColorsMap] = useState({});
     const [showVideo, setShowVideo] = useState(false);
 
-    // Swipe track-switch visual state
-    const [activeSwipeDir, setActiveSwipeDir] = useState(0); // -1 left(next), 1 right(prev), 0 idle
+    // Swipe track-switch commit state
     const [committedPreview, setCommittedPreview] = useState(null);
     const [skipCoverTransition, setSkipCoverTransition] = useState(false);
 
@@ -135,15 +138,21 @@ const TrackControllerFullView = () => {
     const prevTrackId = getId(prevTrack);
     const prevCoverUrl = prevTrack?.cover || prevTrack?.artwork;
 
-    const colors = useMemo(() => {
-        if (track?.colors && Object.keys(track.colors).length > 0) {
-            return track.colors;
-        }
-        if (trackId && trackColorsMap[trackId]) {
-            return trackColorsMap[trackId];
-        }
-        return null;
-    }, [track?.colors, trackId, trackColorsMap]);
+    const getTrackColors = useCallback(
+        target => {
+            if (target?.colors && Object.keys(target.colors).length > 0) {
+                return target.colors;
+            }
+            const id = getId(target);
+            if (id && trackColorsMap[id]) {
+                return trackColorsMap[id];
+            }
+            return null;
+        },
+        [trackColorsMap]
+    );
+
+    const colors = getTrackColors(track);
 
     // Color extraction + adjacent artwork & color prefetching
     useEffect(() => {
@@ -156,7 +165,12 @@ const TrackControllerFullView = () => {
             };
         }
 
-        const resolveAndCacheColors = (targetId, targetUrl, existingColors, syncPlayerTrack) => {
+        const resolveAndCacheColors = (
+            targetId,
+            targetUrl,
+            existingColors,
+            syncPlayerTrack
+        ) => {
             if (!targetId || !targetUrl) return;
             if (existingColors && Object.keys(existingColors).length > 0) {
                 setTrackColorsMap(prev =>
@@ -197,11 +211,21 @@ const TrackControllerFullView = () => {
 
         if (nextTrackId && nextCoverUrl) {
             Image.prefetch(nextCoverUrl, "memory-disk").catch(() => {});
-            resolveAndCacheColors(nextTrackId, nextCoverUrl, nextTrack?.colors, false);
+            resolveAndCacheColors(
+                nextTrackId,
+                nextCoverUrl,
+                nextTrack?.colors,
+                false
+            );
         }
         if (prevTrackId && prevCoverUrl) {
             Image.prefetch(prevCoverUrl, "memory-disk").catch(() => {});
-            resolveAndCacheColors(prevTrackId, prevCoverUrl, prevTrack?.colors, false);
+            resolveAndCacheColors(
+                prevTrackId,
+                prevCoverUrl,
+                prevTrack?.colors,
+                false
+            );
         }
 
         return () => {
@@ -237,7 +261,10 @@ const TrackControllerFullView = () => {
 
     const cardSizeSV = useSharedValue({ width: vw, height: vh });
     const cardAngle = useSharedValue(0);
-    const swipeDirectionSV = useSharedValue(0);
+    const underAngle = useSharedValue(0);
+    const underTranslateX = useSharedValue(0);
+    const underScale = useSharedValue(UNDER_BASE_SCALE);
+    const underScrim = useSharedValue(UNDER_BASE_SCRIM);
     const isCommittingSwipe = useSharedValue(false);
     const canGoNextSV = useSharedValue(canGoNext);
     const canGoPrevSV = useSharedValue(canGoPrev);
@@ -288,14 +315,23 @@ const TrackControllerFullView = () => {
         pendingSwipeActiveRef.current = false;
         pendingTargetIdRef.current = null;
         cardAngle.value = 0;
+        underAngle.value = 0;
+        underTranslateX.value = 0;
+        underScale.value = UNDER_BASE_SCALE;
+        underScrim.value = UNDER_BASE_SCRIM;
         isCommittingSwipe.value = false;
-        swipeDirectionSV.value = 0;
-        setActiveSwipeDir(0);
         setCommittedPreview(null);
         requestAnimationFrame(() => {
             setSkipCoverTransition(false);
         });
-    }, [cardAngle, isCommittingSwipe, swipeDirectionSV]);
+    }, [
+        cardAngle,
+        underAngle,
+        underTranslateX,
+        underScale,
+        underScrim,
+        isCommittingSwipe
+    ]);
 
     // Cleanup timers & playback rate on unmount
     useEffect(() => {
@@ -327,15 +363,6 @@ const TrackControllerFullView = () => {
             };
         }
     }, [trackId, resetSwipeVisuals]);
-
-    useAnimatedReaction(
-        () => swipeDirectionSV.value,
-        (dir, prevDir) => {
-            if (dir !== prevDir) {
-                scheduleOnRN(setActiveSwipeDir, dir);
-            }
-        }
-    );
 
     const goBack = useCallback(() => router.back(), []);
 
@@ -621,39 +648,81 @@ const TrackControllerFullView = () => {
                 const h = cardSizeSV.value.height || vh;
                 const tx = event.translationX;
                 const rawDeg = (tx / (h * 0.52)) * 57.2958;
+                const hasTarget =
+                    tx < 0 ? canGoNextSV.value : tx > 0 ? canGoPrevSV.value : false;
 
                 let deg = 0;
                 if (tx < 0) {
-                    if (canGoNextSV.value) {
-                        deg = Math.max(-MAX_DRAG_ANGLE, rawDeg);
-                    } else {
-                        deg = Math.max(-MAX_RUBBER_BAND_ANGLE, rawDeg * 0.28);
-                    }
+                    deg = hasTarget
+                        ? Math.max(-MAX_DRAG_ANGLE, rawDeg)
+                        : Math.max(-MAX_RUBBER_BAND_ANGLE, rawDeg * 0.28);
                 } else if (tx > 0) {
-                    if (canGoPrevSV.value) {
-                        deg = Math.min(MAX_DRAG_ANGLE, rawDeg);
-                    } else {
-                        deg = Math.min(MAX_RUBBER_BAND_ANGLE, rawDeg * 0.28);
-                    }
+                    deg = hasTarget
+                        ? Math.min(MAX_DRAG_ANGLE, rawDeg)
+                        : Math.min(MAX_RUBBER_BAND_ANGLE, rawDeg * 0.28);
                 }
 
+                const absDeg = Math.abs(deg);
                 cardAngle.value = deg;
-                swipeDirectionSV.value = deg < -0.5 ? -1 : deg > 0.5 ? 1 : 0;
+                underAngle.value = hasTarget
+                    ? deg * PARALLAX_ANGLE_RATIO
+                    : deg * 0.14;
+                underTranslateX.value = hasTarget
+                    ? (deg / MAX_DRAG_ANGLE) * PARALLAX_TRANSLATE_MAX
+                    : 0;
+                underScale.value = hasTarget
+                    ? interpolate(
+                          absDeg,
+                          [0, MAX_DRAG_ANGLE],
+                          [UNDER_BASE_SCALE, 0.985],
+                          Extrapolation.CLAMP
+                      )
+                    : UNDER_BASE_SCALE;
+                underScrim.value = hasTarget
+                    ? interpolate(
+                          absDeg,
+                          [0, MAX_DRAG_ANGLE],
+                          [UNDER_BASE_SCRIM, 0.08],
+                          Extrapolation.CLAMP
+                      )
+                    : 0.35;
             },
             onDeactivate: event => {
                 "worklet";
                 if (isCommittingSwipe.value) return;
+
+                const springBack = () => {
+                    cardAngle.value = withSpring(0, {
+                        damping: 20,
+                        stiffness: 260,
+                        mass: 0.9
+                    });
+                    underAngle.value = withSpring(0, {
+                        damping: 20,
+                        stiffness: 260,
+                        mass: 0.9
+                    });
+                    underTranslateX.value = withSpring(0, {
+                        damping: 20,
+                        stiffness: 260,
+                        mass: 0.9
+                    });
+                    underScale.value = withSpring(UNDER_BASE_SCALE, {
+                        damping: 20,
+                        stiffness: 260,
+                        mass: 0.9
+                    });
+                    underScrim.value = withTiming(UNDER_BASE_SCRIM, {
+                        duration: 180
+                    });
+                };
 
                 if (
                     playlistTranslateY.value < PLAYLIST_CLOSED_Y - 10 ||
                     translateY.value > 5 ||
                     isSpeedActiveSV.value
                 ) {
-                    cardAngle.value = withSpring(0, {
-                        damping: 20,
-                        stiffness: 260
-                    });
-                    swipeDirectionSV.value = 0;
+                    springBack();
                     return;
                 }
 
@@ -676,17 +745,22 @@ const TrackControllerFullView = () => {
                     const dir = commitNext ? "next" : "prev";
                     const targetAngle = commitNext ? -90 : 90;
                     const duration = Math.max(
-                        160,
-                        Math.min(235, 240 - Math.abs(vx) * 0.035)
+                        170,
+                        Math.min(240, 245 - Math.abs(vx) * 0.035)
                     );
+                    const easing = Easing.out(Easing.cubic);
 
                     isCommittingSwipe.value = true;
-                    swipeDirectionSV.value = commitNext ? -1 : 1;
                     scheduleOnRN(triggerLightHaptic);
+
+                    underAngle.value = withTiming(0, { duration, easing });
+                    underTranslateX.value = withTiming(0, { duration, easing });
+                    underScale.value = withTiming(1, { duration, easing });
+                    underScrim.value = withTiming(0, { duration, easing });
 
                     cardAngle.value = withTiming(
                         targetAngle,
-                        { duration, easing: Easing.out(Easing.cubic) },
+                        { duration, easing },
                         finished => {
                             "worklet";
                             if (finished) {
@@ -697,16 +771,7 @@ const TrackControllerFullView = () => {
                         }
                     );
                 } else {
-                    cardAngle.value = withSpring(
-                        0,
-                        { damping: 20, stiffness: 260, mass: 0.9 },
-                        finished => {
-                            "worklet";
-                            if (finished && !isCommittingSwipe.value) {
-                                swipeDirectionSV.value = 0;
-                            }
-                        }
-                    );
+                    springBack();
                 }
             }
         }),
@@ -719,7 +784,10 @@ const TrackControllerFullView = () => {
             canGoNextSV,
             canGoPrevSV,
             cardAngle,
-            swipeDirectionSV,
+            underAngle,
+            underTranslateX,
+            underScale,
+            underScrim,
             triggerLightHaptic,
             commitSwipeTrackChange
         ]
@@ -937,7 +1005,7 @@ const TrackControllerFullView = () => {
         return {
             opacity: interpolate(
                 absDeg,
-                [0, 52, 88],
+                [0, 56, 89],
                 [1, 1, 0],
                 Extrapolation.CLAMP
             ),
@@ -952,59 +1020,14 @@ const TrackControllerFullView = () => {
         };
     });
 
-    const swipeBackingStyle = useAnimatedStyle(() => {
+    const underlayAnimatedStyle = useAnimatedStyle(() => {
         "worklet";
-        const active =
-            Math.abs(cardAngle.value) > 0.05 || isCommittingSwipe.value;
+        const isDismissing =
+            translateY.value > 0.5 &&
+            Math.abs(cardAngle.value) < 0.1 &&
+            !isCommittingSwipe.value;
         return {
-            opacity: active ? 1 : 0
-        };
-    });
-
-    const previewCardAnimatedStyle = useAnimatedStyle(() => {
-        "worklet";
-        const absDeg = Math.abs(cardAngle.value);
-        const active = absDeg > 0.05 || isCommittingSwipe.value;
-        return {
-            opacity: active
-                ? interpolate(
-                      absDeg,
-                      [0, 8, 50, 90],
-                      [0.25, 0.8, 0.96, 1],
-                      Extrapolation.CLAMP
-                  )
-                : 0,
-            transform: [
-                {
-                    scale: interpolate(
-                        absDeg,
-                        [0, 35, 90],
-                        [0.91, 0.965, 1],
-                        Extrapolation.CLAMP
-                    )
-                },
-                {
-                    translateY: interpolate(
-                        absDeg,
-                        [0, 90],
-                        [16, 0],
-                        Extrapolation.CLAMP
-                    )
-                }
-            ]
-        };
-    });
-
-    const previewScrimAnimatedStyle = useAnimatedStyle(() => {
-        "worklet";
-        const absDeg = Math.abs(cardAngle.value);
-        return {
-            opacity: interpolate(
-                absDeg,
-                [0, 40, 85],
-                [0.42, 0.16, 0],
-                Extrapolation.CLAMP
-            )
+            opacity: isDismissing ? 0 : 1
         };
     });
 
@@ -1017,57 +1040,98 @@ const TrackControllerFullView = () => {
         ? makeLightColor(colors?.lightVibrant)
         : colors?.lightVibrant;
 
-    const rawPreviewTrack =
-        activeSwipeDir === -1
-            ? nextTrack
-            : activeSwipeDir === 1
-              ? prevTrack
-              : nextTrack || prevTrack;
-    const rawPreviewId = getId(rawPreviewTrack);
-    const rawPreviewColors =
-        (rawPreviewTrack?.colors &&
-        Object.keys(rawPreviewTrack.colors).length > 0
-            ? rawPreviewTrack.colors
-            : null) ||
-        (rawPreviewId ? trackColorsMap[rawPreviewId] : null) ||
-        null;
-
-    const previewTrack = committedPreview
-        ? committedPreview.track
-        : rawPreviewTrack;
-    const previewColors = committedPreview
-        ? committedPreview.colors
-        : rawPreviewColors;
-    const isLoadingNextPreview =
-        activeSwipeDir === -1 && !previewTrack && hasNextPage;
-    const showPreviewLayer =
-        canGoNext || canGoPrev || Boolean(committedPreview);
+    const sameAdjacentTrack =
+        Boolean(nextTrack && prevTrack && nextTrackId === prevTrackId);
 
     return (
         <GestureHandlerRootView style={{ flex: 1 }} unstable_forceActive>
-            <View style={styles.rootStage}>
+            <View collapsable={false} style={styles.rootStage}>
+                {/* Stacked next/previous pages underneath (hidden only during vertical dismiss) */}
                 <Animated.View
                     pointerEvents="none"
-                    style={[styles.swipeBacking, swipeBackingStyle]}
-                />
+                    collapsable={false}
+                    style={[styles.underlayContainer, underlayAnimatedStyle]}
+                >
+                    <View collapsable={false} style={styles.swipeBacking} />
 
-                {showPreviewLayer && (
-                    <FullViewCardPreview
-                        track={previewTrack}
-                        colors={previewColors}
-                        repeatMode={repeatMode}
-                        isPlaying={isPlaying}
-                        isLoadingNext={isLoadingNextPreview}
-                        cardAnimatedStyle={previewCardAnimatedStyle}
-                        scrimAnimatedStyle={previewScrimAnimatedStyle}
-                    />
-                )}
+                    {committedPreview ? (
+                        <FullViewCardPreview
+                            slot="committed"
+                            track={committedPreview.track}
+                            colors={committedPreview.colors}
+                            repeatMode={repeatMode}
+                            isPlaying={isPlaying}
+                            isLoadingNext={!committedPreview.track && hasNextPage}
+                            cardAngle={cardAngle}
+                            underAngle={underAngle}
+                            underTranslateX={underTranslateX}
+                            underScale={underScale}
+                            underScrim={underScrim}
+                            cardSizeSV={cardSizeSV}
+                        />
+                    ) : sameAdjacentTrack ? (
+                        <FullViewCardPreview
+                            slot="both"
+                            track={nextTrack}
+                            colors={getTrackColors(nextTrack)}
+                            repeatMode={repeatMode}
+                            isPlaying={isPlaying}
+                            isLoadingNext={false}
+                            cardAngle={cardAngle}
+                            underAngle={underAngle}
+                            underTranslateX={underTranslateX}
+                            underScale={underScale}
+                            underScrim={underScrim}
+                            cardSizeSV={cardSizeSV}
+                        />
+                    ) : (
+                        <>
+                            {canGoNext && (
+                                <FullViewCardPreview
+                                    slot="next"
+                                    track={nextTrack}
+                                    colors={getTrackColors(nextTrack)}
+                                    repeatMode={repeatMode}
+                                    isPlaying={isPlaying}
+                                    isLoadingNext={!nextTrack && hasNextPage}
+                                    cardAngle={cardAngle}
+                                    underAngle={underAngle}
+                                    underTranslateX={underTranslateX}
+                                    underScale={underScale}
+                                    underScrim={underScrim}
+                                    cardSizeSV={cardSizeSV}
+                                />
+                            )}
+                            {canGoPrev && (
+                                <FullViewCardPreview
+                                    slot="prev"
+                                    track={prevTrack}
+                                    colors={getTrackColors(prevTrack)}
+                                    repeatMode={repeatMode}
+                                    isPlaying={isPlaying}
+                                    isLoadingNext={false}
+                                    cardAngle={cardAngle}
+                                    underAngle={underAngle}
+                                    underTranslateX={underTranslateX}
+                                    underScale={underScale}
+                                    underScrim={underScrim}
+                                    cardSizeSV={cardSizeSV}
+                                />
+                            )}
+                        </>
+                    )}
+                </Animated.View>
 
                 <GestureDetector gesture={rootPanGesture}>
                     <Animated.View
                         collapsable={false}
                         onLayout={handleCardLayout}
-                        style={[styles.container, styles.bgBlack, animatedStyle]}
+                        style={[
+                            styles.container,
+                            styles.bgBlack,
+                            styles.frontCard,
+                            animatedStyle
+                        ]}
                     >
                         <LinearGradient
                             colors={[topColor, "#000000"]}
@@ -1177,10 +1241,24 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: "transparent"
     },
+    underlayContainer: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 1,
+        borderRadius: 26,
+        overflow: "hidden"
+    },
     swipeBacking: {
         ...StyleSheet.absoluteFillObject,
         backgroundColor: "#000000",
         borderRadius: 26
+    },
+    frontCard: {
+        zIndex: 10,
+        shadowColor: "#000000",
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: 0.65,
+        shadowRadius: 20,
+        elevation: 24
     },
     container: {
         flex: 1,

@@ -1,5 +1,5 @@
 import { View, Text, StyleSheet, Dimensions, ActivityIndicator } from "react-native";
-import Animated from "react-native-reanimated";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image } from "expo-image";
 import Entypo from "@react-native-vector-icons/entypo/static";
@@ -30,8 +30,9 @@ const formatTime = seconds => {
 };
 
 /**
- * Non-interactive preview of the adjacent Full View card rendered behind the
- * active card during horizontal angled swipes.
+ * Non-interactive stacked Full View page rendered directly under the active
+ * Full View card. Drives its own UI-thread parallax transforms and depth scrim
+ * directly from shared values so there is zero frame lag or transparent gap.
  */
 const FullViewCardPreview = ({
     track,
@@ -39,8 +40,13 @@ const FullViewCardPreview = ({
     repeatMode,
     isPlaying,
     isLoadingNext,
-    cardAnimatedStyle,
-    scrimAnimatedStyle
+    slot, // "next" | "prev" | "both" | "committed"
+    cardAngle,
+    underAngle,
+    underTranslateX,
+    underScale,
+    underScrim,
+    cardSizeSV
 }) => {
     const resolvedColors =
         colors ||
@@ -67,6 +73,62 @@ const FullViewCardPreview = ({
         firstArtist && firstArtist.toLowerCase() !== "unknown"
     );
     const isFav = Boolean(track?.isFav);
+
+    const cardAnimatedStyle = useAnimatedStyle(() => {
+        "worklet";
+        const deg = cardAngle.value;
+        const uDeg = underAngle.value;
+        const tx = underTranslateX.value;
+        const sc = underScale.value;
+
+        let visible = false;
+        if (slot === "committed" || slot === "both") {
+            visible = true;
+        } else if (slot === "next") {
+            visible = deg <= 0;
+        } else if (slot === "prev") {
+            visible = deg > 0;
+        }
+
+        if (!visible) {
+            return {
+                opacity: 0,
+                transform: [{ translateX: vw * 3 }]
+            };
+        }
+
+        const absUDeg = Math.abs(uDeg);
+        if (absUDeg < 0.01) {
+            return {
+                opacity: 1,
+                transform: [{ translateX: tx }, { scale: sc }]
+            };
+        }
+
+        const { width: w, height: h } = cardSizeSV.value;
+        const px = uDeg < 0 ? -w / 2 : w / 2;
+        const py = h / 2;
+
+        return {
+            opacity: 1,
+            transform: [
+                { translateX: tx },
+                { scale: sc },
+                { translateX: px },
+                { translateY: py },
+                { rotateZ: `${uDeg}deg` },
+                { translateX: -px },
+                { translateY: -py }
+            ]
+        };
+    });
+
+    const scrimAnimatedStyle = useAnimatedStyle(() => {
+        "worklet";
+        return {
+            opacity: underScrim.value
+        };
+    });
 
     return (
         <Animated.View
@@ -257,9 +319,10 @@ const FullViewCardPreview = ({
                 )}
             </LinearGradient>
 
-            {/* Subtle depth scrim that lifts as the top card tilts away */}
+            {/* Subtle depth shadow lifted as the active card slides away */}
             <Animated.View
                 pointerEvents="none"
+                collapsable={false}
                 style={[styles.scrim, scrimAnimatedStyle]}
             />
         </Animated.View>
