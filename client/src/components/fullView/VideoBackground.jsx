@@ -3,6 +3,13 @@ import { View, StyleSheet, AppState } from "react-native";
 import { VideoView, useVideoPlayer } from "expo-video";
 import { usePlayer, useProgress } from "@store/player";
 
+const applyVideoPlaybackRate = (videoPlayer, rate) => {
+    if (!videoPlayer) return;
+    try {
+        videoPlayer.playbackRate = rate || 1.0;
+    } catch {}
+};
+
 const ActiveVideoBackground = ({ videoUrl }) => {
     const isPlaying = usePlayer(state => state.isPlaying);
     const isBuffering = usePlayer(state => state.isBuffering);
@@ -35,6 +42,19 @@ const ActiveVideoBackground = ({ videoUrl }) => {
             }
         }
     }, [isPlaying, isBuffering, isForeground, player]);
+
+    useEffect(() => {
+        if (!player) return;
+        applyVideoPlaybackRate(player, usePlayer.getState().playbackRate);
+        const unsubscribe = usePlayer.subscribe((state, prevState) => {
+            if (state.playbackRate !== prevState?.playbackRate) {
+                applyVideoPlaybackRate(player, state.playbackRate);
+            }
+        });
+        return () => {
+            unsubscribe();
+        };
+    }, [player]);
 
     useEffect(() => {
         if (!player || !isPlaying || isBuffering || !isForeground) return;

@@ -20,7 +20,8 @@ const CoverArtwork = ({
     showVideo,
     videoUrl,
     heartScale,
-    heartOpacity
+    heartOpacity,
+    transitionDuration = 1000
 }) => {
     const track = usePlayer(state => state.currentTrack);
     const coverUrl = track?.cover || track?.artwork;
@@ -49,7 +50,8 @@ const CoverArtwork = ({
                 }
                 placeholder={blurhashPlaceholder}
                 contentFit="cover"
-                transition={1000}
+                cachePolicy="memory-disk"
+                transition={transitionDuration}
                 filter="contrast(1.25) brightness(0.8)"
                 style={[
                     styles.imageFill,
