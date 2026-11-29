@@ -1,16 +1,9 @@
 import React from "react";
 import { View } from "react-native";
 import { Stack } from "expo-router";
-import { setAudioModeAsync } from "expo-audio";
 
 import Toast from "@services/Toast.js";
 import PopUpOptions from "@components/PopUpOptions.jsx";
-
-setAudioModeAsync({
-    playsInSilentMode: true,
-    shouldPlayInBackground: true,
-    interruptionMode: "doNotMix"
-});
 
 const _layout = () => {
     return (

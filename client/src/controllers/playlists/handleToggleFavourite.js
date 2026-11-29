@@ -50,12 +50,23 @@ const handleToggleFavourite = async (songId) => {
                 }
             );
 
-            // Update queue in player store
-            const queue = usePlayer.getState().queue;
-            const newQueue = queue.map(m => 
-                (m._id || m.id) === songId ? { ...m, isFav } : m
-            );
-            usePlayer.setState({ queue: newQueue });
+            // Update queue and currentTrack in player store
+            usePlayer.setState((state) => {
+                const newQueue = state.queue.map(m =>
+                    (m._id || m.id) === songId ? { ...m, isFav } : m
+                );
+                const currentId = state.currentTrack
+                    ? (state.currentTrack._id || state.currentTrack.id)
+                    : null;
+                const newCurrentTrack =
+                    currentId === songId
+                        ? { ...state.currentTrack, isFav }
+                        : state.currentTrack;
+                return {
+                    queue: newQueue,
+                    currentTrack: newCurrentTrack
+                };
+            });
 
             return isFav;
         }

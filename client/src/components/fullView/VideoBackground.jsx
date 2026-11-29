@@ -6,7 +6,6 @@ import { usePlayer, useProgress } from "@store/player";
 const ActiveVideoBackground = ({ videoUrl }) => {
     const isPlaying = usePlayer(state => state.isPlaying);
     const isBuffering = usePlayer(state => state.isBuffering);
-    const audioPosition = useProgress(state => state.position);
 
     const [appState, setAppState] = useState(AppState.currentState);
 
@@ -38,14 +37,27 @@ const ActiveVideoBackground = ({ videoUrl }) => {
     }, [isPlaying, isBuffering, isForeground, player]);
 
     useEffect(() => {
-        if (player && isPlaying && !isBuffering && isForeground) {
+        if (!player || !isPlaying || isBuffering || !isForeground) return;
+
+        const syncTime = (position) => {
             if (player.status === "loading" || player.status === "idle") return;
-            const diff = Math.abs(player.currentTime - audioPosition);
+            const diff = Math.abs(player.currentTime - position);
             if (diff > 1.5) {
-                player.currentTime = audioPosition;
+                player.currentTime = position;
             }
-        }
-    }, [audioPosition, player, isPlaying, isBuffering, isForeground]);
+        };
+
+        syncTime(useProgress.getState().position);
+
+        const unsubscribe = useProgress.subscribe((state, prevState) => {
+            if (state.position === prevState?.position) return;
+            syncTime(state.position);
+        });
+
+        return () => {
+            unsubscribe();
+        };
+    }, [player, isPlaying, isBuffering, isForeground]);
 
     return (
         <>

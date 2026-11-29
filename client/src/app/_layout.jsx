@@ -9,6 +9,7 @@ import queryClient from "@services/queryClient.js";
 import checkIsAuth from "@controllers/auth/checkIsAuth";
 import {
     initWidgetInteractionListener,
+    refreshWidgetFromStorage,
     updateMusicWidgetSnapshot
 } from "@services/widgetService";
 import { usePlayer } from "@store/player";
@@ -24,12 +25,16 @@ const Layout = () => {
 
         const widgetSub = initWidgetInteractionListener();
 
-        // Sync initial widget state with current player state on app launch
+        // Sync initial widget state without wiping persisted track on cold launch
         const playerState = usePlayer.getState();
-        updateMusicWidgetSnapshot(
-            playerState.currentTrack,
-            playerState.isPlaying
-        );
+        if (playerState.currentTrack) {
+            updateMusicWidgetSnapshot(
+                playerState.currentTrack,
+                playerState.isPlaying
+            );
+        } else {
+            refreshWidgetFromStorage();
+        }
 
         return () => {
             widgetSub?.remove?.();

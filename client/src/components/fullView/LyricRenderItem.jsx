@@ -33,7 +33,7 @@ const LyricRenderItem = ({ item, index, lightVibrant }) => {
     }));
 
     const handleSeek = () => {
-        if (typeof item?.start === "number") {
+        if (typeof item?.start === "number" && item.start >= 0) {
             usePlayer.getState().seekTo(item.start);
         }
     };
