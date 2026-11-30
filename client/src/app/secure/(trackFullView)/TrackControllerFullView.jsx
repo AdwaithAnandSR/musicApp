@@ -985,17 +985,25 @@ const TrackControllerFullView = () => {
     );
 
     // ── Animated styles ──
-    const animatedStyle = useAnimatedStyle(() => {
+
+    // Dismiss slide — applied to the outer stage so both underlay and front
+    // card move down together during the vertical dismiss gesture.
+    const dismissAnimatedStyle = useAnimatedStyle(() => {
+        "worklet";
+        return {
+            transform: [{ translateY: translateY.value }]
+        };
+    });
+
+    // Front-card swipe rotation — bottom-corner pivot + opacity fade.
+    // Applied ONLY to the front card wrapper so the underlay stays in place.
+    const frontCardSwipeStyle = useAnimatedStyle(() => {
         "worklet";
         const deg = cardAngle.value;
-        const ty = translateY.value;
         const absDeg = Math.abs(deg);
 
         if (absDeg < 0.01) {
-            return {
-                opacity: 1,
-                transform: [{ translateY: ty }]
-            };
+            return { opacity: 1 };
         }
 
         const { width: w, height: h } = cardSizeSV.value;
@@ -1010,7 +1018,6 @@ const TrackControllerFullView = () => {
                 Extrapolation.CLAMP
             ),
             transform: [
-                { translateY: ty },
                 { translateX: px },
                 { translateY: py },
                 { rotateZ: `${deg}deg` },
@@ -1020,6 +1027,8 @@ const TrackControllerFullView = () => {
         };
     });
 
+    // Hide underlay during vertical dismiss so the home screen is revealed
+    // cleanly without stacked preview cards sliding along.
     const underlayAnimatedStyle = useAnimatedStyle(() => {
         "worklet";
         const isDismissing =
@@ -1047,16 +1056,16 @@ const TrackControllerFullView = () => {
         <GestureHandlerRootView style={{ flex: 1 }} unstable_forceActive>
             <View collapsable={false} style={styles.rootStage}>
                 <GestureDetector gesture={rootPanGesture}>
+                    {/* Outer stage — only handles vertical dismiss translateY.
+                        overflow: visible so the rotated front card is not clipped. */}
                     <Animated.View
                         collapsable={false}
                         onLayout={handleCardLayout}
-                        style={[
-                            styles.container,
-                            styles.bgBlack,
-                            animatedStyle
-                        ]}
+                        style={[styles.cardStage, dismissAnimatedStyle]}
                     >
-                        {/* Stacked next/previous pages underneath — inside GestureDetector so touches work */}
+                        {/* ── Underlay: stacked preview cards ──
+                            Stays in place during horizontal swipe so the user
+                            sees the next/prev track revealed underneath. */}
                         <Animated.View
                             pointerEvents="none"
                             collapsable={false}
@@ -1132,103 +1141,110 @@ const TrackControllerFullView = () => {
                             )}
                         </Animated.View>
 
-                        {/* Front card content — rendered on top of underlay via zIndex */}
-                        <LinearGradient
-                            colors={[topColor, "#000000"]}
-                            style={[styles.container, styles.frontCardContent]}
+                        {/* ── Front card: rotates during horizontal swipe ──
+                            Only this wrapper gets the swipe rotation so the
+                            underlay is revealed underneath as the user drags. */}
+                        <Animated.View
+                            collapsable={false}
+                            style={[styles.frontCardWrapper, frontCardSwipeStyle]}
                         >
-                            {/* Video background — self-manages position sync & player lifecycle */}
-                            <VideoBackground
-                                videoUrl={videoUrl}
-                                showVideo={showVideo}
-                            />
+                            <LinearGradient
+                                colors={[topColor, "#000000"]}
+                                style={styles.gradientFill}
+                            >
+                                {/* Video background */}
+                                <VideoBackground
+                                    videoUrl={videoUrl}
+                                    showVideo={showVideo}
+                                />
 
-                            {/* navbar */}
-                            <NavBar />
+                                {/* navbar */}
+                                <NavBar />
 
-                            {/* title — subscribes to track.title independently */}
-                            <TrackTitle />
+                                {/* title */}
+                                <TrackTitle />
 
-                            <OptionsContainer
-                                key={trackId}
-                                lightVibrant={lightColor}
-                            />
+                                <OptionsContainer
+                                    key={trackId}
+                                    lightVibrant={lightColor}
+                                />
 
-                            {/* cover art, lyrics, heart animation, side long-press speed zones */}
-                            <GestureDetector gesture={artworkGesture}>
-                                <Animated.View collapsable={false}>
-                                    <CoverArtwork
-                                        lightColor={lightColor}
-                                        shadowColor={colors?.lightMuted}
-                                        dominantColor={colors?.dominant}
-                                        showVideo={showVideo}
-                                        videoUrl={videoUrl}
-                                        heartScale={heartScale}
-                                        heartOpacity={heartOpacity}
-                                        transitionDuration={
-                                            skipCoverTransition ? 0 : 1000
-                                        }
-                                    />
-
-                                    <GestureDetector gesture={leftSpeedGesture}>
-                                        <Animated.View
-                                            collapsable={false}
-                                            style={[
-                                                styles.sideSpeedStrip,
-                                                styles.sideSpeedStripLeft,
-                                                {
-                                                    width: showLyrics
-                                                        ? LYRICS_SIDE_ZONE_WIDTH
-                                                        : SIDE_ZONE_WIDTH
-                                                }
-                                            ]}
+                                {/* cover art, lyrics, heart, side speed zones */}
+                                <GestureDetector gesture={artworkGesture}>
+                                    <Animated.View collapsable={false}>
+                                        <CoverArtwork
+                                            lightColor={lightColor}
+                                            shadowColor={colors?.lightMuted}
+                                            dominantColor={colors?.dominant}
+                                            showVideo={showVideo}
+                                            videoUrl={videoUrl}
+                                            heartScale={heartScale}
+                                            heartOpacity={heartOpacity}
+                                            transitionDuration={
+                                                skipCoverTransition ? 0 : 1000
+                                            }
                                         />
-                                    </GestureDetector>
 
-                                    <GestureDetector gesture={rightSpeedGesture}>
-                                        <Animated.View
-                                            collapsable={false}
-                                            style={[
-                                                styles.sideSpeedStrip,
-                                                styles.sideSpeedStripRight,
-                                                {
-                                                    width: showLyrics
-                                                        ? LYRICS_SIDE_ZONE_WIDTH
-                                                        : SIDE_ZONE_WIDTH
-                                                }
-                                            ]}
-                                        />
-                                    </GestureDetector>
-                                </Animated.View>
-                            </GestureDetector>
+                                        <GestureDetector gesture={leftSpeedGesture}>
+                                            <Animated.View
+                                                collapsable={false}
+                                                style={[
+                                                    styles.sideSpeedStrip,
+                                                    styles.sideSpeedStripLeft,
+                                                    {
+                                                        width: showLyrics
+                                                            ? LYRICS_SIDE_ZONE_WIDTH
+                                                            : SIDE_ZONE_WIDTH
+                                                    }
+                                                ]}
+                                            />
+                                        </GestureDetector>
 
-                            {/* slider */}
-                            <SliderContainer
-                                defaultDuration={track?.duration}
-                                lightVibrant={lightColor}
+                                        <GestureDetector gesture={rightSpeedGesture}>
+                                            <Animated.View
+                                                collapsable={false}
+                                                style={[
+                                                    styles.sideSpeedStrip,
+                                                    styles.sideSpeedStripRight,
+                                                    {
+                                                        width: showLyrics
+                                                            ? LYRICS_SIDE_ZONE_WIDTH
+                                                            : SIDE_ZONE_WIDTH
+                                                    }
+                                                ]}
+                                            />
+                                        </GestureDetector>
+                                    </Animated.View>
+                                </GestureDetector>
+
+                                {/* slider */}
+                                <SliderContainer
+                                    defaultDuration={track?.duration}
+                                    lightVibrant={lightColor}
+                                />
+
+                                {/* controllers */}
+                                <Controllers />
+
+                                {/* footer */}
+                                <Footer />
+
+                                {/* Side speed overlay */}
+                                <SpeedControlOverlay
+                                    visible={speedOverlayVisible}
+                                    side={speedSide}
+                                    displaySpeed={displaySpeed}
+                                    accentColor={lightColor || colors?.dominant}
+                                    speedEnterSV={speedEnterSV}
+                                    rawSpeedSV={rawSpeedSV}
+                                    speedSideSV={speedSideSV}
+                                    badgePulseSV={badgePulseSV}
+                                />
+                            </LinearGradient>
+                            <PlaylistBottomSheet
+                                playlistTranslateY={playlistTranslateY}
                             />
-
-                            {/* controllers */}
-                            <Controllers />
-
-                            {/* footer */}
-                            <Footer />
-
-                            {/* Side long-press speed feedback & vertical fine-tune overlay */}
-                            <SpeedControlOverlay
-                                visible={speedOverlayVisible}
-                                side={speedSide}
-                                displaySpeed={displaySpeed}
-                                accentColor={lightColor || colors?.dominant}
-                                speedEnterSV={speedEnterSV}
-                                rawSpeedSV={rawSpeedSV}
-                                speedSideSV={speedSideSV}
-                                badgePulseSV={badgePulseSV}
-                            />
-                        </LinearGradient>
-                        <PlaylistBottomSheet
-                            playlistTranslateY={playlistTranslateY}
-                        />
+                        </Animated.View>
                     </Animated.View>
                 </GestureDetector>
             </View>
@@ -1241,6 +1257,12 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: "transparent"
     },
+    cardStage: {
+        flex: 1,
+        borderRadius: 26,
+        backgroundColor: "black",
+        overflow: "visible"
+    },
     underlayContainer: {
         ...StyleSheet.absoluteFillObject,
         zIndex: -1,
@@ -1252,15 +1274,16 @@ const styles = StyleSheet.create({
         backgroundColor: "#000000",
         borderRadius: 26
     },
-    frontCardContent: {
-        zIndex: 1
+    frontCardWrapper: {
+        flex: 1,
+        zIndex: 1,
+        borderRadius: 26,
+        overflow: "hidden",
+        backgroundColor: "black"
     },
-    container: {
+    gradientFill: {
         flex: 1,
         borderRadius: 26
-    },
-    bgBlack: {
-        backgroundColor: "black"
     },
     sideSpeedStrip: {
         position: "absolute",
