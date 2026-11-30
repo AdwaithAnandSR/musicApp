@@ -1046,54 +1046,32 @@ const TrackControllerFullView = () => {
     return (
         <GestureHandlerRootView style={{ flex: 1 }} unstable_forceActive>
             <View collapsable={false} style={styles.rootStage}>
-                {/* Stacked next/previous pages underneath (hidden only during vertical dismiss) */}
-                <Animated.View
-                    pointerEvents="none"
-                    collapsable={false}
-                    style={[styles.underlayContainer, underlayAnimatedStyle]}
-                >
-                    <View collapsable={false} style={styles.swipeBacking} />
+                <GestureDetector gesture={rootPanGesture}>
+                    <Animated.View
+                        collapsable={false}
+                        onLayout={handleCardLayout}
+                        style={[
+                            styles.container,
+                            styles.bgBlack,
+                            animatedStyle
+                        ]}
+                    >
+                        {/* Stacked next/previous pages underneath — inside GestureDetector so touches work */}
+                        <Animated.View
+                            pointerEvents="none"
+                            collapsable={false}
+                            style={[styles.underlayContainer, underlayAnimatedStyle]}
+                        >
+                            <View collapsable={false} style={styles.swipeBacking} />
 
-                    {committedPreview ? (
-                        <FullViewCardPreview
-                            slot="committed"
-                            track={committedPreview.track}
-                            colors={committedPreview.colors}
-                            repeatMode={repeatMode}
-                            isPlaying={isPlaying}
-                            isLoadingNext={!committedPreview.track && hasNextPage}
-                            cardAngle={cardAngle}
-                            underAngle={underAngle}
-                            underTranslateX={underTranslateX}
-                            underScale={underScale}
-                            underScrim={underScrim}
-                            cardSizeSV={cardSizeSV}
-                        />
-                    ) : sameAdjacentTrack ? (
-                        <FullViewCardPreview
-                            slot="both"
-                            track={nextTrack}
-                            colors={getTrackColors(nextTrack)}
-                            repeatMode={repeatMode}
-                            isPlaying={isPlaying}
-                            isLoadingNext={false}
-                            cardAngle={cardAngle}
-                            underAngle={underAngle}
-                            underTranslateX={underTranslateX}
-                            underScale={underScale}
-                            underScrim={underScrim}
-                            cardSizeSV={cardSizeSV}
-                        />
-                    ) : (
-                        <>
-                            {canGoNext && (
+                            {committedPreview ? (
                                 <FullViewCardPreview
-                                    slot="next"
-                                    track={nextTrack}
-                                    colors={getTrackColors(nextTrack)}
+                                    slot="committed"
+                                    track={committedPreview.track}
+                                    colors={committedPreview.colors}
                                     repeatMode={repeatMode}
                                     isPlaying={isPlaying}
-                                    isLoadingNext={!nextTrack && hasNextPage}
+                                    isLoadingNext={!committedPreview.track && hasNextPage}
                                     cardAngle={cardAngle}
                                     underAngle={underAngle}
                                     underTranslateX={underTranslateX}
@@ -1101,12 +1079,11 @@ const TrackControllerFullView = () => {
                                     underScrim={underScrim}
                                     cardSizeSV={cardSizeSV}
                                 />
-                            )}
-                            {canGoPrev && (
+                            ) : sameAdjacentTrack ? (
                                 <FullViewCardPreview
-                                    slot="prev"
-                                    track={prevTrack}
-                                    colors={getTrackColors(prevTrack)}
+                                    slot="both"
+                                    track={nextTrack}
+                                    colors={getTrackColors(nextTrack)}
                                     repeatMode={repeatMode}
                                     isPlaying={isPlaying}
                                     isLoadingNext={false}
@@ -1117,25 +1094,48 @@ const TrackControllerFullView = () => {
                                     underScrim={underScrim}
                                     cardSizeSV={cardSizeSV}
                                 />
+                            ) : (
+                                <>
+                                    {canGoNext && (
+                                        <FullViewCardPreview
+                                            slot="next"
+                                            track={nextTrack}
+                                            colors={getTrackColors(nextTrack)}
+                                            repeatMode={repeatMode}
+                                            isPlaying={isPlaying}
+                                            isLoadingNext={!nextTrack && hasNextPage}
+                                            cardAngle={cardAngle}
+                                            underAngle={underAngle}
+                                            underTranslateX={underTranslateX}
+                                            underScale={underScale}
+                                            underScrim={underScrim}
+                                            cardSizeSV={cardSizeSV}
+                                        />
+                                    )}
+                                    {canGoPrev && (
+                                        <FullViewCardPreview
+                                            slot="prev"
+                                            track={prevTrack}
+                                            colors={getTrackColors(prevTrack)}
+                                            repeatMode={repeatMode}
+                                            isPlaying={isPlaying}
+                                            isLoadingNext={false}
+                                            cardAngle={cardAngle}
+                                            underAngle={underAngle}
+                                            underTranslateX={underTranslateX}
+                                            underScale={underScale}
+                                            underScrim={underScrim}
+                                            cardSizeSV={cardSizeSV}
+                                        />
+                                    )}
+                                </>
                             )}
-                        </>
-                    )}
-                </Animated.View>
+                        </Animated.View>
 
-                <GestureDetector gesture={rootPanGesture}>
-                    <Animated.View
-                        collapsable={false}
-                        onLayout={handleCardLayout}
-                        style={[
-                            styles.container,
-                            styles.bgBlack,
-                            styles.frontCard,
-                            animatedStyle
-                        ]}
-                    >
+                        {/* Front card content — rendered on top of underlay via zIndex */}
                         <LinearGradient
                             colors={[topColor, "#000000"]}
-                            style={styles.container}
+                            style={[styles.container, styles.frontCardContent]}
                         >
                             {/* Video background — self-manages position sync & player lifecycle */}
                             <VideoBackground
@@ -1243,7 +1243,7 @@ const styles = StyleSheet.create({
     },
     underlayContainer: {
         ...StyleSheet.absoluteFillObject,
-        zIndex: 1,
+        zIndex: -1,
         borderRadius: 26,
         overflow: "hidden"
     },
@@ -1252,13 +1252,8 @@ const styles = StyleSheet.create({
         backgroundColor: "#000000",
         borderRadius: 26
     },
-    frontCard: {
-        zIndex: 10,
-        shadowColor: "#000000",
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.65,
-        shadowRadius: 20,
-        elevation: 24
+    frontCardContent: {
+        zIndex: 1
     },
     container: {
         flex: 1,
