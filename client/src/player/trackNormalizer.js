@@ -68,6 +68,58 @@ export const fetchAppendedLocalTracks = async (
   }));
 };
 
+const reconcileTrackSource = ({
+  songId,
+  getState,
+  setState,
+  createUpdatedTrack,
+  nativeUri,
+  errorMessage,
+}) => {
+  const latest = getState();
+  const nativeIndex = latest.queue.findIndex(
+    (track) => getTrackId(track) === songId,
+  );
+  if (nativeIndex === -1) return;
+
+  const nativeTrack = latest.queue[nativeIndex];
+  if (!createUpdatedTrack(nativeTrack)) return;
+
+  if (latest.player && nativeIndex > latest.currentTrackIndex) {
+    try {
+      const uri =
+        typeof nativeUri === "function" ? nativeUri(nativeTrack) : nativeUri;
+      swapSourceAt(latest.player, nativeIndex, uri);
+    } catch (e) {
+      console.log(errorMessage, e);
+    }
+  }
+
+  setState((state) => {
+    const index = state.queue.findIndex(
+      (track) => getTrackId(track) === songId,
+    );
+    if (index === -1) return state;
+
+    const updatedTrack = createUpdatedTrack(state.queue[index]);
+    if (!updatedTrack) return state;
+
+    const queue = [...state.queue];
+    queue[index] = updatedTrack;
+    const isActive = getTrackId(state.currentTrack) === songId;
+
+    return {
+      queue,
+      ...(isActive
+        ? {
+            currentTrack:
+              createUpdatedTrack(state.currentTrack) || state.currentTrack,
+          }
+        : {}),
+    };
+  });
+};
+
 /**
  * Reconciles newly downloaded songs into either the active dedicated local playlist
  * or upcoming tracks of an active cloud playlist.
@@ -78,8 +130,13 @@ export const syncDownloadedTracks = async ({
   getEffectiveLoopMode,
   playByIndex,
 }) => {
-  const { currentPlaylistId, queue, isLocalPlaylist, playlistControllers } =
-    getState();
+  const {
+    currentPlaylistId,
+    queue,
+    isLocalPlaylist,
+    playlistControllers,
+    player,
+  } = getState();
 
   // 1. Dedicated local playlist
   if (currentPlaylistId && queue.length > 0 && isLocalPlaylist) {
@@ -100,6 +157,14 @@ export const syncDownloadedTracks = async ({
     const downloadedSongs = await getDownloadedSongs(actualPlaylistId);
 
     const fresh = getState();
+    if (
+      fresh.currentPlaylistId !== currentPlaylistId ||
+      !fresh.isLocalPlaylist ||
+      fresh.player !== player
+    ) {
+      return;
+    }
+
     if (downloadedSongs.length > fresh.queue.length) {
       const newTracks = downloadedSongs.map((song) => ({
         ...song,
@@ -123,40 +188,29 @@ export const syncDownloadedTracks = async ({
   const fresh = getState();
   if (!fresh.player || !fresh.queue.length) return;
 
-  let queueUpdated = false;
-  const updatedQueue = [...fresh.queue];
-
-  for (let i = 0; i < fresh.queue.length; i++) {
-    const track = fresh.queue[i];
+  for (const track of fresh.queue) {
     const songId = getTrackId(track);
     if (!songId) continue;
 
     const localInfo = await getLocalSongInfo(songId);
-    if (localInfo?.localUrl && !track.isLocal) {
-      queueUpdated = true;
-      const newTrack = {
-        ...track,
-        url: localInfo.localUrl,
-        isLocal: true,
-        videoUrl: localInfo.localVideoUrl || track.videoUrl,
-      };
-      updatedQueue[i] = newTrack;
+    if (!localInfo?.localUrl) continue;
 
-      const latest = getState();
-      if (i > latest.currentTrackIndex) {
-        try {
-          swapSourceAt(latest.player, i, localInfo.localUrl);
-        } catch (e) {
-          console.log("Error swapping native source for downloaded song:", e);
-        }
-      } else if (i === latest.currentTrackIndex) {
-        setState({ currentTrack: newTrack });
-      }
-    }
-  }
-
-  if (queueUpdated) {
-    setState({ queue: updatedQueue });
+    reconcileTrackSource({
+      songId,
+      getState,
+      setState,
+      nativeUri: localInfo.localUrl,
+      errorMessage: "Error swapping native source for downloaded song:",
+      createUpdatedTrack: (currentTrack) =>
+        currentTrack.isLocal
+          ? null
+          : {
+              ...currentTrack,
+              url: localInfo.localUrl,
+              isLocal: true,
+              videoUrl: localInfo.localVideoUrl || currentTrack.videoUrl,
+            },
+    });
   }
 };
 
@@ -171,46 +225,30 @@ export const revertDeletedTracks = async ({
   const { queue } = getState();
   if (!queue || !queue.length) return;
 
-  let queueUpdated = false;
-  const updatedQueue = [...queue];
-
-  for (let i = 0; i < queue.length; i++) {
-    const track = queue[i];
+  for (const track of queue) {
     const songId = getTrackId(track);
-    if (!songId) continue;
+    if (!songId || !track.isLocal) continue;
     if (deletedSongId && songId !== deletedSongId) continue;
 
-    if (track.isLocal) {
-      const localInfo = await getLocalSongInfo(songId);
-      if (!localInfo?.localUrl) {
-        queueUpdated = true;
-        const cloudUrl = track.cloudUrl || track.url;
-        const cloudVideoUrl = track.cloudVideoUrl || track.videoUrl;
-        const revertedTrack = {
-          ...track,
-          url: cloudUrl,
-          isLocal: false,
-          videoUrl: cloudVideoUrl,
-        };
-        updatedQueue[i] = revertedTrack;
+    const localInfo = await getLocalSongInfo(songId);
+    if (localInfo?.localUrl) continue;
 
-        const { player: freshPlayer, currentTrackIndex: freshIndex } =
-          getState();
-        if (freshPlayer && i > freshIndex) {
-          try {
-            swapSourceAt(freshPlayer, i, cloudUrl);
-          } catch (e) {
-            console.log("Error reverting native source for deleted song:", e);
-          }
-        } else if (i === freshIndex) {
-          setState({ currentTrack: revertedTrack });
-        }
-      }
-    }
-  }
-
-  if (queueUpdated) {
-    setState({ queue: updatedQueue });
+    reconcileTrackSource({
+      songId,
+      getState,
+      setState,
+      nativeUri: (currentTrack) => currentTrack.cloudUrl || currentTrack.url,
+      errorMessage: "Error reverting native source for deleted song:",
+      createUpdatedTrack: (currentTrack) =>
+        currentTrack.isLocal
+          ? {
+              ...currentTrack,
+              url: currentTrack.cloudUrl || currentTrack.url,
+              isLocal: false,
+              videoUrl: currentTrack.cloudVideoUrl || currentTrack.videoUrl,
+            }
+          : null,
+    });
   }
 };
 
