@@ -23,7 +23,7 @@ import {
   executeRemoveFromQueue,
   executeTrackTransition,
   getEffectiveLoopMode,
-  hasPendingLocalDownloadsAtEnd,
+  handleNaturalQueueEnd,
 } from "../player/queueManager.js";
 import {
   clearSleepTimerHandle,
@@ -73,8 +73,16 @@ export const usePlayer = create((set, get) => {
         if (playingChanged) get().updateWidget(t, status.playing);
         if (Object.keys(updates).length > 0) set(updates);
         if (Object.keys(progUpdates).length > 0) useProgress.setState(progUpdates);
-        if (ended && !current.hasEnded && hasPendingLocalDownloadsAtEnd(get())) {
-          set({ isWaitingForDownload: true });
+        if (ended) {
+          void handleNaturalQueueEnd({
+            status,
+            state: current,
+            getState: get,
+            setState: set,
+            playByIndex: get().playByIndex,
+          }).catch((err) => {
+            console.error("Natural queue advance error:", err);
+          });
         }
         if (isSleepTimerExpired(get().timer)) get().clearPlayer();
       },

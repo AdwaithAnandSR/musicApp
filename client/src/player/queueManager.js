@@ -340,16 +340,6 @@ export const prefetchNextPageIfNeeded = (state, currentIndex) => {
   }
 };
 
-export const hasPendingLocalDownloadsAtEnd = (state) => {
-  if (!state.isLocalPlaylist || state.currentTrackIndex !== state.queue.length - 1) {
-    return false;
-  }
-  const actualId = String(state.currentPlaylistId).replace(/^local-/, "");
-  const downloading =
-    useDownloadStatus.getState().downloadingPlaylists[actualId];
-  return Boolean(downloading && downloading.length > 0);
-};
-
 export const appendTracksToQueue = async ({
   playlistId,
   tracks,
@@ -421,8 +411,15 @@ export const advanceNextTrack = async ({ getState, setState, playByIndex }) => {
       } catch (e) {
         console.error("Pagination error:", e);
       }
-      if (getState().currentPlaylistId !== currentPlaylistId) return;
-      if (nextIndex < getState().queue.length) await playByIndex(nextIndex);
+      const fresh = getState();
+      if (
+        fresh.currentPlaylistId !== currentPlaylistId ||
+        fresh.currentTrackIndex !== currentTrackIndex ||
+        fresh.player !== player
+      ) {
+        return;
+      }
+      if (nextIndex < fresh.queue.length) await playByIndex(nextIndex);
       return;
     }
 
@@ -431,7 +428,16 @@ export const advanceNextTrack = async ({ getState, setState, playByIndex }) => {
         currentPlaylistId,
         queue.length,
       );
+      const fresh = getState();
+      if (
+        fresh.currentPlaylistId !== currentPlaylistId ||
+        fresh.currentTrackIndex !== currentTrackIndex ||
+        fresh.player !== player
+      ) {
+        return;
+      }
       if (newTracks) {
+        if (fresh.queue.length !== queue.length) return;
         appendSources(player, newTracks.slice(queue.length));
         setState({ queue: newTracks, isWaitingForDownload: false });
         await playByIndex(nextIndex);
@@ -475,6 +481,32 @@ export const advancePrevTrack = ({ getState, playByIndex }) => {
   }
 
   nativePrevious(player);
+};
+
+export const shouldHandleNaturalQueueEnd = (status, state) =>
+  Boolean(
+    status.didJustFinish &&
+      status.loop === "none" &&
+      !state.hasEnded &&
+      state.repeatMode !== "one" &&
+      state.currentTrackIndex >= 0 &&
+      state.currentTrackIndex === state.queue.length - 1,
+  );
+
+/**
+ * A native loop of none stops at the loaded boundary. Route that natural end
+ * through the same paging, download-waiting, and repeat policy as a manual Next.
+ */
+export const handleNaturalQueueEnd = async ({
+  status,
+  state,
+  getState,
+  setState,
+  playByIndex,
+}) => {
+  if (!shouldHandleNaturalQueueEnd(status, state)) return false;
+  await advanceNextTrack({ getState, setState, playByIndex });
+  return true;
 };
 
 export const executeTrackTransition = ({
