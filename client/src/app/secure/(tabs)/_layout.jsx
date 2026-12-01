@@ -9,10 +9,10 @@ const Layout = () => {
   const isAdmin = user?.role === "admin";
 
   return (
-    <View style={{ flex: 1, backgroundColor: "black" }}>
+    <View style={{ flex: 1 }}>
       <NativeTabs
         minimizeBehavior="onScrollDown"
-        backgroundColor="transparent"
+        
         disableAutomaticContentInsets
       >
         <NativeTabs.Trigger name="Home">
