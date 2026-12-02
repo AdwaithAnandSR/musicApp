@@ -424,10 +424,7 @@ export const advanceNextTrack = async ({ getState, setState, playByIndex }) => {
     }
 
     if (isLocalPlaylist) {
-      const newTracks = await fetchAppendedLocalTracks(
-        currentPlaylistId,
-        queue.length,
-      );
+      const newTracks = await fetchAppendedLocalTracks(currentPlaylistId);
       const fresh = getState();
       if (
         fresh.currentPlaylistId !== currentPlaylistId ||

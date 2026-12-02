@@ -593,3 +593,21 @@ test("local downloads append only missing IDs instead of a storage-order slice",
   );
   assert.deepEqual(harness.playedIndices, [2]);
 });
+
+test("local candidate reads include same-count replacements", async () => {
+  const { module } = await loadTrackNormalizer({
+    getDownloadedSongs: async () => [
+      { id: "b", localUrl: "file://b" },
+      { id: "c", localUrl: "file://c" },
+    ],
+  });
+
+  const tracks = await module.fetchAppendedLocalTracks("local-1", 2);
+
+  assert.deepEqual(
+    Array.from(tracks, (track) => track.id),
+    ["b", "c"],
+  );
+  assert.equal(tracks[0].url, "file://b");
+  assert.equal(tracks[0].isLocal, true);
+});

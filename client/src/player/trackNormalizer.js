@@ -54,13 +54,9 @@ export const normalizeTracks = async (tracks) => {
   return Promise.all(tracks.map(normalizeTrack));
 };
 
-export const fetchAppendedLocalTracks = async (
-  playlistId,
-  existingLength,
-) => {
+export const fetchAppendedLocalTracks = async (playlistId) => {
   const actualPlaylistId = String(playlistId).replace(/^local-/, "");
   const downloadedSongs = await getDownloadedSongs(actualPlaylistId);
-  if (downloadedSongs.length <= existingLength) return null;
   return downloadedSongs.map((song) => ({
     ...song,
     isLocal: true,
