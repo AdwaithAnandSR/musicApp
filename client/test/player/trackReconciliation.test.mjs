@@ -471,3 +471,49 @@ test("a stale local page fetch cannot advance a replaced playlist", async () => 
 
   assert.deepEqual(harness.playedIndices, []);
 });
+
+test("a local-library read appends without redirecting a newly selected track", async () => {
+  const pendingSongs = deferred();
+  let notifyReadStarted;
+  const readStarted = new Promise((resolve) => {
+    notifyReadStarted = resolve;
+  });
+  const harness = createHarness({
+    currentPlaylistId: "local-1",
+    isLocalPlaylist: true,
+    queue: [
+      { id: "a", url: "file://a", isLocal: true },
+      { id: "b", url: "file://b", isLocal: true },
+    ],
+    currentTrack: { id: "b", url: "file://b", isLocal: true },
+    currentTrackIndex: 1,
+    isWaitingForDownload: true,
+  });
+  const { module, appends } = await loadTrackNormalizer({
+    getDownloadedSongs: () => {
+      notifyReadStarted();
+      return pendingSongs.promise;
+    },
+  });
+
+  const syncing = module.syncDownloadedTracks({
+    ...harness,
+    getEffectiveLoopMode: () => "all",
+  });
+  await readStarted;
+  harness.setState((state) => ({
+    currentTrack: state.queue[0],
+    currentTrackIndex: 0,
+  }));
+  pendingSongs.resolve([
+    { id: "a", localUrl: "file://a" },
+    { id: "b", localUrl: "file://b" },
+    { id: "c", localUrl: "file://c" },
+  ]);
+  await syncing;
+
+  assert.deepEqual(trackIds(harness), ["a", "b", "c"]);
+  assert.equal(appends.length, 1);
+  assert.equal(harness.getState().isWaitingForDownload, false);
+  assert.deepEqual(harness.playedIndices, []);
+});

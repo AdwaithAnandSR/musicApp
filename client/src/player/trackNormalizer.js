@@ -136,6 +136,7 @@ export const syncDownloadedTracks = async ({
     isLocalPlaylist,
     playlistControllers,
     player,
+    currentTrackIndex,
   } = getState();
 
   // 1. Dedicated local playlist
@@ -143,7 +144,7 @@ export const syncDownloadedTracks = async ({
     const controller = playlistControllers[currentPlaylistId];
 
     if (controller && controller.getHasNextPage()) {
-      const { isWaitingForDownload, currentTrackIndex } = getState();
+      const { isWaitingForDownload } = getState();
       if (isWaitingForDownload) {
         try {
           await controller.fetchNextPage();
@@ -195,7 +196,9 @@ export const syncDownloadedTracks = async ({
 
       if (fresh.isWaitingForDownload) {
         setState({ isWaitingForDownload: false });
-        playByIndex(fresh.currentTrackIndex + 1);
+        if (fresh.currentTrackIndex === currentTrackIndex) {
+          playByIndex(currentTrackIndex + 1);
+        }
       }
       return;
     }
