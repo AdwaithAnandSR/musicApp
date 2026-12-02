@@ -22,6 +22,31 @@ import {
 } from "./trackNormalizer.js";
 
 const LOCAL_PAGE_SIZE = 20;
+const pendingPageFetches = new WeakMap();
+
+const fetchNextPageOnce = (controller) => {
+  const fetchNextPage = controller.fetchNextPage;
+  const pending = pendingPageFetches.get(fetchNextPage);
+  if (pending) return pending;
+
+  let request;
+  try {
+    request = Promise.resolve(
+      controller.fetchNextPage({ cancelRefetch: false }),
+    );
+  } catch (error) {
+    request = Promise.reject(error);
+  }
+
+  pendingPageFetches.set(fetchNextPage, request);
+  const clearPending = () => {
+    if (pendingPageFetches.get(fetchNextPage) === request) {
+      pendingPageFetches.delete(fetchNextPage);
+    }
+  };
+  request.then(clearPending, clearPending);
+  return request;
+};
 
 export const isSameTrackOrder = (a, b) =>
   a.length === b.length &&
@@ -334,7 +359,7 @@ export const prefetchNextPageIfNeeded = (state, currentIndex) => {
     !controller.getIsFetchingNextPage() &&
     state.queue.length - currentIndex <= 3
   ) {
-    controller.fetchNextPage().catch((e) => {
+    fetchNextPageOnce(controller).catch((e) => {
       console.error("Pagination prefetch error:", e);
     });
   }
@@ -407,7 +432,7 @@ export const advanceNextTrack = async ({ getState, setState, playByIndex }) => {
   if (nextIndex >= queue.length) {
     if (controller && controller.getHasNextPage()) {
       try {
-        await controller.fetchNextPage();
+        await fetchNextPageOnce(controller);
       } catch (e) {
         console.error("Pagination error:", e);
       }

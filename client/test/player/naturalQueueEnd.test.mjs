@@ -365,3 +365,43 @@ test("Next appends only missing local IDs instead of slicing storage order", asy
   assert.deepEqual(appendedTracks, [{ id: "a" }]);
   assert.deepEqual(harness.playedIndices, [2]);
 });
+
+test("boundary Next shares an in-flight page prefetch", async () => {
+  let resolveFetch;
+  let fetchCount = 0;
+  let isFetching = false;
+  const fetchOptions = [];
+  const controller = {
+    getHasNextPage: () => true,
+    getIsFetchingNextPage: () => isFetching,
+    fetchNextPage: (options) => {
+      fetchCount += 1;
+      isFetching = true;
+      fetchOptions.push(options);
+      return new Promise((resolve) => {
+        resolveFetch = () => {
+          isFetching = false;
+          resolve();
+        };
+      });
+    },
+  };
+  const harness = createHarness({
+    playlistControllers: { playlist: controller },
+  });
+  const { advanceNextTrack, prefetchNextPageIfNeeded } =
+    await loadQueueManager();
+
+  prefetchNextPageIfNeeded(harness.getState(), 1);
+  const advancing = advanceNextTrack(harness);
+  assert.equal(fetchCount, 1);
+
+  harness.replaceState({ queue: [...harness.getState().queue, { id: "c" }] });
+  resolveFetch();
+  await advancing;
+
+  assert.deepEqual(harness.playedIndices, [2]);
+  assert.equal(fetchCount, 1);
+  assert.equal(fetchOptions.length, 1);
+  assert.equal(fetchOptions[0].cancelRefetch, false);
+});
