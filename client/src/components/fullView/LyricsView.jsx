@@ -18,7 +18,6 @@ const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
     const showLyrics1 = useStatus(state => state.showLyrics1);
     const showLyrics2 = useStatus(state => state.showLyrics2);
     const showSyncedLyric = useStatus(state => state.showSyncedLyric);
-    const currentLyricIndex = useStatus(state => state.currentLyricIndex);
     const setCurrentLyricIndex = useStatus(state => state.setCurrentLyricIndex);
     const resetShowLyrics = useStatus(state => state.resetShowLyrics);
 
@@ -102,13 +101,25 @@ const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
     }, [track?.lyrics, showSyncedLyric, setCurrentLyricIndex]);
 
     useEffect(() => {
-        if (!showSyncedLyric || currentLyricIndex < 0) return;
-        lyricsRef.current?.scrollToIndex({
-            index: currentLyricIndex + 1,
-            animated: true,
-            viewPosition: 0.3
+        if (!showSyncedLyric) return;
+
+        const scrollToCurrentIndex = index => {
+            if (index < 0) return;
+            lyricsRef.current?.scrollToIndex({
+                index: index + 1,
+                animated: true,
+                viewPosition: 0.3
+            });
+        };
+
+        scrollToCurrentIndex(useStatus.getState().currentLyricIndex);
+        const unsubscribe = useStatus.subscribe((state, prevState) => {
+            if (state.currentLyricIndex === prevState?.currentLyricIndex) return;
+            scrollToCurrentIndex(state.currentLyricIndex);
         });
-    }, [currentLyricIndex, showSyncedLyric]);
+
+        return unsubscribe;
+    }, [showSyncedLyric]);
 
     useEffect(() => {
         lastIndexRef.current = -1;
