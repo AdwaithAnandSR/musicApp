@@ -183,15 +183,22 @@ export const syncDownloadedTracks = async ({
       return;
     }
 
-    if (downloadedSongs.length > fresh.queue.length) {
-      const newTracks = downloadedSongs.map((song) => ({
+    const queuedIds = new Set(fresh.queue.map(getTrackId).filter(Boolean));
+    const tracksToAppend = [];
+    for (const song of downloadedSongs) {
+      const songId = getTrackId(song);
+      if (!songId || queuedIds.has(songId)) continue;
+      queuedIds.add(songId);
+      tracksToAppend.push({
         ...song,
         isLocal: true,
         url: song.localUrl,
-      }));
+      });
+    }
 
-      appendSources(fresh.player, newTracks.slice(fresh.queue.length));
-      setState({ queue: newTracks });
+    if (tracksToAppend.length > 0) {
+      appendSources(fresh.player, tracksToAppend);
+      setState({ queue: [...fresh.queue, ...tracksToAppend] });
       setLoopMode(fresh.player, getEffectiveLoopMode());
 
       if (fresh.isWaitingForDownload) {

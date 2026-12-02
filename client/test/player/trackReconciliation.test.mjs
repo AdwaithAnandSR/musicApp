@@ -517,3 +517,79 @@ test("a local-library read appends without redirecting a newly selected track", 
   assert.equal(harness.getState().isWaitingForDownload, false);
   assert.deepEqual(harness.playedIndices, []);
 });
+
+test("local downloads preserve shuffled order and existing track metadata", async () => {
+  const firstTrack = {
+    id: "b",
+    url: "file://b",
+    isLocal: true,
+    isFav: true,
+  };
+  const harness = createHarness({
+    currentPlaylistId: "local-1",
+    isLocalPlaylist: true,
+    queue: [
+      firstTrack,
+      { id: "a", url: "file://a", isLocal: true },
+    ],
+    currentTrack: { id: "a", url: "file://a", isLocal: true },
+    currentTrackIndex: 1,
+    isWaitingForDownload: true,
+  });
+  const { module, appends } = await loadTrackNormalizer({
+    getDownloadedSongs: async () => [
+      { id: "a", localUrl: "file://a" },
+      { id: "b", localUrl: "file://b", isFav: false },
+      { id: "c", localUrl: "file://c" },
+    ],
+  });
+
+  await module.syncDownloadedTracks({
+    ...harness,
+    getEffectiveLoopMode: () => "all",
+  });
+
+  assert.deepEqual(trackIds(harness), ["b", "a", "c"]);
+  assert.equal(harness.getState().queue[0], firstTrack);
+  assert.equal(harness.getState().queue[0].isFav, true);
+  assert.equal(appends.length, 1);
+  assert.deepEqual(
+    Array.from(appends[0], (track) => track.id),
+    ["c"],
+  );
+  assert.deepEqual(harness.playedIndices, [2]);
+});
+
+test("local downloads append only missing IDs instead of a storage-order slice", async () => {
+  const harness = createHarness({
+    currentPlaylistId: "local-1",
+    isLocalPlaylist: true,
+    queue: [
+      { id: "b", url: "file://b", isLocal: true },
+      { id: "c", url: "file://c", isLocal: true },
+    ],
+    currentTrack: { id: "c", url: "file://c", isLocal: true },
+    currentTrackIndex: 1,
+    isWaitingForDownload: true,
+  });
+  const { module, appends } = await loadTrackNormalizer({
+    getDownloadedSongs: async () => [
+      { id: "a", localUrl: "file://a" },
+      { id: "b", localUrl: "file://b" },
+      { id: "c", localUrl: "file://c" },
+    ],
+  });
+
+  await module.syncDownloadedTracks({
+    ...harness,
+    getEffectiveLoopMode: () => "all",
+  });
+
+  assert.deepEqual(trackIds(harness), ["b", "c", "a"]);
+  assert.equal(appends.length, 1);
+  assert.deepEqual(
+    Array.from(appends[0], (track) => track.id),
+    ["a"],
+  );
+  assert.deepEqual(harness.playedIndices, [2]);
+});
