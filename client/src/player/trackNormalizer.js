@@ -145,10 +145,27 @@ export const syncDownloadedTracks = async ({
     if (controller && controller.getHasNextPage()) {
       const { isWaitingForDownload, currentTrackIndex } = getState();
       if (isWaitingForDownload) {
+        try {
+          await controller.fetchNextPage();
+        } catch (e) {
+          console.error("Pagination resume error:", e);
+          return;
+        }
+
+        const fresh = getState();
+        if (
+          fresh.currentPlaylistId !== currentPlaylistId ||
+          !fresh.isLocalPlaylist ||
+          fresh.player !== player ||
+          fresh.currentTrackIndex !== currentTrackIndex
+        ) {
+          return;
+        }
+
+        const nextIndex = currentTrackIndex + 1;
+        if (nextIndex >= fresh.queue.length) return;
         setState({ isWaitingForDownload: false });
-        controller.fetchNextPage().then(() => {
-          playByIndex(currentTrackIndex + 1);
-        });
+        await playByIndex(nextIndex);
       }
       return;
     }

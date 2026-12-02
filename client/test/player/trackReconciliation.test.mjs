@@ -333,3 +333,141 @@ test("a current local-library read appends new downloads and resumes waiting pla
   assert.deepEqual(harness.playedIndices, [1]);
   assert.equal(harness.getState().isWaitingForDownload, false);
 });
+
+test("a completed local page fetch resumes the waiting track", async () => {
+  const harness = createHarness({
+    currentPlaylistId: "local-1",
+    isLocalPlaylist: true,
+    queue: [
+      { id: "a", url: "file://a", isLocal: true },
+      { id: "b", url: "file://b", isLocal: true },
+    ],
+    currentTrack: { id: "b", url: "file://b", isLocal: true },
+    currentTrackIndex: 1,
+    isWaitingForDownload: true,
+  });
+  harness.setState({
+    playlistControllers: {
+      "local-1": {
+        getHasNextPage: () => true,
+        fetchNextPage: async () => {
+          harness.setState((state) => ({
+            queue: [
+              ...state.queue,
+              { id: "c", url: "file://c", isLocal: true },
+            ],
+          }));
+        },
+      },
+    },
+  });
+  const { module } = await loadTrackNormalizer();
+
+  await module.syncDownloadedTracks({
+    ...harness,
+    getEffectiveLoopMode: () => "all",
+  });
+
+  assert.deepEqual(harness.playedIndices, [2]);
+  assert.equal(harness.getState().isWaitingForDownload, false);
+});
+
+test("a stale local page fetch cannot advance a newly selected track", async () => {
+  const pendingFetch = deferred();
+  let notifyFetchStarted;
+  const fetchStarted = new Promise((resolve) => {
+    notifyFetchStarted = resolve;
+  });
+  const harness = createHarness({
+    currentPlaylistId: "local-1",
+    isLocalPlaylist: true,
+    queue: [
+      { id: "a", url: "file://a", isLocal: true },
+      { id: "b", url: "file://b", isLocal: true },
+    ],
+    currentTrack: { id: "b", url: "file://b", isLocal: true },
+    currentTrackIndex: 1,
+    isWaitingForDownload: true,
+  });
+  harness.setState({
+    playlistControllers: {
+      "local-1": {
+        getHasNextPage: () => true,
+        fetchNextPage: () => {
+          notifyFetchStarted();
+          return pendingFetch.promise;
+        },
+      },
+    },
+  });
+  const { module } = await loadTrackNormalizer();
+
+  const syncing = module.syncDownloadedTracks({
+    ...harness,
+    getEffectiveLoopMode: () => "all",
+  });
+  await fetchStarted;
+  harness.setState((state) => ({
+    currentTrack: state.queue[0],
+    currentTrackIndex: 0,
+    isWaitingForDownload: false,
+    queue: [
+      ...state.queue,
+      { id: "c", url: "file://c", isLocal: true },
+    ],
+  }));
+  pendingFetch.resolve();
+  await syncing;
+
+  assert.deepEqual(harness.playedIndices, []);
+});
+
+test("a stale local page fetch cannot advance a replaced playlist", async () => {
+  const pendingFetch = deferred();
+  let notifyFetchStarted;
+  const fetchStarted = new Promise((resolve) => {
+    notifyFetchStarted = resolve;
+  });
+  const harness = createHarness({
+    currentPlaylistId: "local-1",
+    isLocalPlaylist: true,
+    queue: [
+      { id: "a", url: "file://a", isLocal: true },
+      { id: "b", url: "file://b", isLocal: true },
+    ],
+    currentTrack: { id: "b", url: "file://b", isLocal: true },
+    currentTrackIndex: 1,
+    isWaitingForDownload: true,
+  });
+  harness.setState({
+    playlistControllers: {
+      "local-1": {
+        getHasNextPage: () => true,
+        fetchNextPage: () => {
+          notifyFetchStarted();
+          return pendingFetch.promise;
+        },
+      },
+    },
+  });
+  const { module } = await loadTrackNormalizer();
+
+  const syncing = module.syncDownloadedTracks({
+    ...harness,
+    getEffectiveLoopMode: () => "all",
+  });
+  await fetchStarted;
+  harness.setState({
+    currentPlaylistId: "other",
+    isLocalPlaylist: false,
+    queue: [{ id: "x", url: "https://x", isLocal: false }],
+    currentTrack: { id: "x", url: "https://x", isLocal: false },
+    currentTrackIndex: 0,
+    isWaitingForDownload: false,
+    player: { id: "other-player" },
+  });
+  pendingFetch.resolve();
+  await syncing;
+
+  assert.deepEqual(harness.playedIndices, []);
+});
