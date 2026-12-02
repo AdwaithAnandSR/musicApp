@@ -296,3 +296,72 @@ test("a stale page fetch cannot advance a newly selected track", async () => {
 
   assert.deepEqual(harness.playedIndices, []);
 });
+
+test("Next preserves shuffled local order when appending a download", async () => {
+  const firstTrack = { id: "b", isFav: true };
+  const appendedTracks = [];
+  const harness = createHarness({
+    currentPlaylistId: "local-1",
+    isLocalPlaylist: true,
+    isWaitingForDownload: true,
+    queue: [firstTrack, { id: "a" }],
+  });
+  const { advanceNextTrack } = await loadQueueManager({
+    audioEngine: {
+      appendSources: (_player, tracksToAppend) => {
+        appendedTracks.push(...tracksToAppend);
+      },
+    },
+    trackNormalizer: {
+      fetchAppendedLocalTracks: async () => [
+        { id: "a" },
+        { id: "b", isFav: false },
+        { id: "c" },
+      ],
+    },
+  });
+
+  await advanceNextTrack(harness);
+
+  assert.deepEqual(
+    Array.from(harness.getState().queue, (track) => track.id),
+    ["b", "a", "c"],
+  );
+  assert.equal(harness.getState().queue[0], firstTrack);
+  assert.equal(harness.getState().queue[0].isFav, true);
+  assert.deepEqual(appendedTracks, [{ id: "c" }]);
+  assert.deepEqual(harness.playedIndices, [2]);
+});
+
+test("Next appends only missing local IDs instead of slicing storage order", async () => {
+  const appendedTracks = [];
+  const harness = createHarness({
+    currentPlaylistId: "local-1",
+    isLocalPlaylist: true,
+    isWaitingForDownload: true,
+    queue: [{ id: "b" }, { id: "c" }],
+  });
+  const { advanceNextTrack } = await loadQueueManager({
+    audioEngine: {
+      appendSources: (_player, tracksToAppend) => {
+        appendedTracks.push(...tracksToAppend);
+      },
+    },
+    trackNormalizer: {
+      fetchAppendedLocalTracks: async () => [
+        { id: "a" },
+        { id: "b" },
+        { id: "c" },
+      ],
+    },
+  });
+
+  await advanceNextTrack(harness);
+
+  assert.deepEqual(
+    Array.from(harness.getState().queue, (track) => track.id),
+    ["b", "c", "a"],
+  );
+  assert.deepEqual(appendedTracks, [{ id: "a" }]);
+  assert.deepEqual(harness.playedIndices, [2]);
+});

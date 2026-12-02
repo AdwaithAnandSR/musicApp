@@ -438,10 +438,24 @@ export const advanceNextTrack = async ({ getState, setState, playByIndex }) => {
       }
       if (newTracks) {
         if (fresh.queue.length !== queue.length) return;
-        appendSources(player, newTracks.slice(queue.length));
-        setState({ queue: newTracks, isWaitingForDownload: false });
-        await playByIndex(nextIndex);
-        return;
+        const queuedIds = new Set(fresh.queue.map(getTrackId).filter(Boolean));
+        const tracksToAppend = [];
+        for (const track of newTracks) {
+          const trackId = getTrackId(track);
+          if (!trackId || queuedIds.has(trackId)) continue;
+          queuedIds.add(trackId);
+          tracksToAppend.push(track);
+        }
+
+        if (tracksToAppend.length > 0) {
+          appendSources(player, tracksToAppend);
+          setState({
+            queue: [...fresh.queue, ...tracksToAppend],
+            isWaitingForDownload: false,
+          });
+          await playByIndex(nextIndex);
+          return;
+        }
       }
       const actualId = String(currentPlaylistId).replace(/^local-/, "");
       const downloading =
