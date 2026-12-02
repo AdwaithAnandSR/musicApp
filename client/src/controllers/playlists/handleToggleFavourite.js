@@ -3,7 +3,7 @@ import Toast from "@services/Toast.js";
 import queryClient from "@services/queryClient";
 import { usePlayer } from "@store/player";
 
-const handleToggleFavourite = async (songId) => {
+const performToggleFavourite = async (songId) => {
     if (!songId) return;
 
     try {
@@ -75,6 +75,26 @@ const handleToggleFavourite = async (songId) => {
         Toast.show("Failed to update favourite", "error");
     }
     return null;
+};
+
+const pendingToggles = new Map();
+
+const handleToggleFavourite = async (songId) => {
+    if (!songId) return;
+
+    const previous = pendingToggles.get(songId);
+    const request = previous
+        ? previous.catch(() => null).then(() => performToggleFavourite(songId))
+        : performToggleFavourite(songId);
+    pendingToggles.set(songId, request);
+
+    try {
+        return await request;
+    } finally {
+        if (pendingToggles.get(songId) === request) {
+            pendingToggles.delete(songId);
+        }
+    }
 };
 
 export default handleToggleFavourite;
