@@ -29,6 +29,7 @@ import * as Haptics from "expo-haptics";
 import { usePlayer } from "@store/player";
 import SleepTimerPopup from "./SleepTimerPopup.jsx";
 import handleToggleFavourite from "../../controllers/playlists/handleToggleFavourite.js";
+import { updateCurrentTrackFavourite } from "../../player/favouriteState.js";
 
 const ICON_SIZE = 25;
 const LONG_PRESS_DURATION = 250; // ms
@@ -283,22 +284,14 @@ const FavoriteButton = () => {
             scale.value = withSpring(1);
         });
 
-        // Optimistic update
-        usePlayer.setState(state => ({
-            currentTrack: { ...state.currentTrack, isFav: !isFav }
-        }));
+        const previousFav = Boolean(track.isFav);
+        const trackId = track._id || track.id;
+        updateCurrentTrackFavourite(usePlayer.setState, trackId, !previousFav);
 
-        const newFavState = await handleToggleFavourite(track._id || track.id);
+        const newFavState = await handleToggleFavourite(trackId);
 
-        // Revert if failed (or just sync with server state)
         if (newFavState === null) {
-            usePlayer.setState(state => ({
-                currentTrack: { ...state.currentTrack, isFav: isFav }
-            }));
-        } else if (newFavState !== !isFav) {
-            usePlayer.setState(state => ({
-                currentTrack: { ...state.currentTrack, isFav: newFavState }
-            }));
+            updateCurrentTrackFavourite(usePlayer.setState, trackId, previousFav);
         }
     };
 

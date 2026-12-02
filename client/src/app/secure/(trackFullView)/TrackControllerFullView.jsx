@@ -43,6 +43,7 @@ import FullViewCardPreview from "@components/fullView/FullViewCardPreview.jsx";
 import SpeedControlOverlay from "@components/fullView/SpeedControlOverlay.jsx";
 import { isDarkColor, makeLightColor } from "@services/colors";
 import handleToggleFavourite from "../../../controllers/playlists/handleToggleFavourite.js";
+import { updateCurrentTrackFavourite } from "../../../player/favouriteState.js";
 
 const { height: vh, width: vw } = Dimensions.get("window");
 
@@ -491,23 +492,14 @@ const TrackControllerFullView = () => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
 
-    const isFav = currentTrack?.isFav || false;
-    usePlayer.setState((state) => ({
-      currentTrack: { ...state.currentTrack, isFav: true },
-    }));
+    const isFav = currentTrack.isFav || false;
+    const trackId = currentTrack._id || currentTrack.id;
+    updateCurrentTrackFavourite(usePlayer.setState, trackId, true);
 
-    const newFavState = await handleToggleFavourite(
-      currentTrack._id || currentTrack.id,
-    );
+    const newFavState = await handleToggleFavourite(trackId);
 
     if (newFavState === null) {
-      usePlayer.setState((state) => ({
-        currentTrack: { ...state.currentTrack, isFav: isFav },
-      }));
-    } else if (newFavState !== true) {
-      usePlayer.setState((state) => ({
-        currentTrack: { ...state.currentTrack, isFav: newFavState },
-      }));
+      updateCurrentTrackFavourite(usePlayer.setState, trackId, isFav);
     }
   }, []);
 
