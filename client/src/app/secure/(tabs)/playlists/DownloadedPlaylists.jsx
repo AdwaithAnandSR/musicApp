@@ -15,34 +15,41 @@ const DownloadedPlaylists = () => {
     const [scrollY] = useState(() => new Animated.Value(0));
     const [playlists, setPlaylists] = useState([]);
     const inFlightRef = useRef(false);
+    const reloadQueuedRef = useRef(false);
 
     const loadPlaylists = useCallback(async () => {
-        if (inFlightRef.current) return;
+        if (inFlightRef.current) {
+            reloadQueuedRef.current = true;
+            return;
+        }
         inFlightRef.current = true;
         try {
-            const fetchedPlaylists = await getDownloadedPlaylists();
-            const playlistsWithCovers = await Promise.all(
-                fetchedPlaylists.map(async p => {
-                    const rawId = String(p.id || p._id || "");
-                    const pId = rawId.replace(/^local-/, "");
-                    const songs = await getDownloadedSongs(pId);
-                    return {
-                        ...p,
-                        id: pId,
-                        _id: pId,
-                        songCount: songs.length,
-                        sizeBytes: songs.reduce((acc, s) => acc + (s.totalBytes || 0), 0) || p.sizeBytes || 0,
-                        isLocalFolder: true,
-                        cover: (songs && songs.length > 0 ? (songs[0].cover || songs[0].artwork) : null) || p.cover
-                    };
-                })
-            );
-            setPlaylists(prev => {
-                const prevSig = prev.map(p => `${p.id || p._id}:${p.songCount || 0}:${p.sizeBytes || 0}:${p.cover || ''}`).join('|');
-                const newSig = playlistsWithCovers.map(p => `${p.id || p._id}:${p.songCount || 0}:${p.sizeBytes || 0}:${p.cover || ''}`).join('|');
-                if (prevSig === newSig) return prev;
-                return playlistsWithCovers;
-            });
+            do {
+                reloadQueuedRef.current = false;
+                const fetchedPlaylists = await getDownloadedPlaylists();
+                const playlistsWithCovers = await Promise.all(
+                    fetchedPlaylists.map(async p => {
+                        const rawId = String(p.id || p._id || "");
+                        const pId = rawId.replace(/^local-/, "");
+                        const songs = await getDownloadedSongs(pId);
+                        return {
+                            ...p,
+                            id: pId,
+                            _id: pId,
+                            songCount: songs.length,
+                            sizeBytes: songs.reduce((acc, s) => acc + (s.totalBytes || 0), 0) || p.sizeBytes || 0,
+                            isLocalFolder: true,
+                            cover: (songs && songs.length > 0 ? (songs[0].cover || songs[0].artwork) : null) || p.cover
+                        };
+                    })
+                );
+                setPlaylists(prev => {
+                    const prevSig = prev.map(p => `${p.id || p._id}:${p.songCount || 0}:${p.sizeBytes || 0}:${p.cover || ''}`).join('|');
+                    const newSig = playlistsWithCovers.map(p => `${p.id || p._id}:${p.songCount || 0}:${p.sizeBytes || 0}:${p.cover || ''}`).join('|');
+                    if (prevSig === newSig) return prev;
+                    return playlistsWithCovers;
+                });
+            } while (reloadQueuedRef.current);
         } finally {
             inFlightRef.current = false;
         }
@@ -56,14 +63,10 @@ const DownloadedPlaylists = () => {
     );
 
     const downloadVersion = useDownloadStatus(state => state.downloadVersion);
-    // Reload when downloads start or finish (count changes), not on every progress tick
-    const downloadingCount = useDownloadStatus(state =>
-        Object.values(state.downloadingPlaylists).reduce((acc, songs) => acc + songs.length, 0)
-    );
 
     useEffect(() => {
         loadPlaylists();
-    }, [downloadVersion, downloadingCount, loadPlaylists]);
+    }, [downloadVersion, loadPlaylists]);
 
     const totalBytes = playlists.reduce((acc, p) => acc + (p.sizeBytes || 0), 0);
     let formattedSpace = "";

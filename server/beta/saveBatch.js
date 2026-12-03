@@ -1,15 +1,69 @@
 import dotenv from "dotenv";
 import mongoose from "mongoose";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectDB } from "../config/mongodb.config.js";
 import musicModel from "../models/musics.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const completedPath = path.resolve(__dirname, "completedBatch.json");
-const pendingPath = path.resolve(__dirname, "pendingBatch.json");
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
+
+// Same flag handling as fetchBatch.js: positional id or --id / --id=...
+const KNOWN_FLAGS = new Set(["id"]);
+
+const parseArgs = (argv) => {
+  const positionals = [];
+  const flags = {};
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+
+    if (arg.startsWith("--")) {
+      const separator = arg.indexOf("=");
+      const name = separator === -1 ? arg.slice(2) : arg.slice(2, separator);
+      if (!KNOWN_FLAGS.has(name)) continue;
+
+      if (separator !== -1) {
+        flags[name] = arg.slice(separator + 1);
+        continue;
+      }
+
+      const next = argv[index + 1];
+      if (next !== undefined && !next.startsWith("--")) {
+        flags[name] = next;
+        index += 1;
+      }
+      continue;
+    }
+
+    positionals.push(arg);
+  }
+
+  return { positionals, flags };
+};
+
+// Ids become part of a file name, so only allow safe characters.
+const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+const normalizeId = (value) => {
+  if (value === undefined || value === null || value === "") return null;
+  const id = String(value).trim();
+  if (!ID_PATTERN.test(id)) {
+    console.error(
+      `Invalid id "${value}": only letters, digits, "-" and "_" are allowed.`,
+    );
+    process.exit(1);
+  }
+  return id;
+};
+
+const { positionals, flags } = parseArgs(process.argv.slice(2));
+const id = normalizeId(flags.id ?? positionals[0]);
+const completedFileName = id ? `completedBatch.${id}.json` : "completedBatch.json";
+const pendingFileName = id ? `pendingBatch.${id}.json` : "pendingBatch.json";
+const completedPath = path.resolve(__dirname, completedFileName);
+const pendingPath = path.resolve(__dirname, pendingFileName);
 
 const metadataFields = [
   "title", "original_title", "artists", "composers", "lyricists",
@@ -85,16 +139,32 @@ function validateMetadata(item) {
   }
 }
 
+// Missing pending file is not fatal: the DB push already succeeded.
+const readJsonFile = async (filePath) => {
+  try {
+    return JSON.parse(await readFile(filePath, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+};
+
 try {
   await connectDB();
 
-  const items = JSON.parse(await readFile(completedPath, "utf8"));
+  let items;
+  try {
+    items = JSON.parse(await readFile(completedPath, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      throw new Error(`Completed batch file not found: ${completedFileName}`);
+    }
+    throw error;
+  }
   if (!Array.isArray(items)) {
-    throw new Error("completedBatch.json must contain a JSON array");
+    throw new Error(`${completedFileName} must contain a JSON array`);
   }
 
-  const cleanedLyricsById = new Map();
-  const lyricCandidateIds = [];
   for (const item of items) {
     if (!mongoose.isValidObjectId(item?._id)) {
       throw new Error(`Invalid song ObjectId: ${item?._id}`);
@@ -107,44 +177,12 @@ try {
       throw new Error(`Invalid metadata for song: ${item._id}`);
     }
     validateMetadata(item);
-
-    const cleanedLyrics = Array.isArray(item.lyricsAsText)
-      ? item.lyricsAsText
-          .filter((line) => typeof line === "string")
-          .map((line) => line.trim())
-          .filter(Boolean)
-      : [];
-    cleanedLyricsById.set(item._id, cleanedLyrics);
-    if (item.needsLyrics === true && cleanedLyrics.length > 0) {
-      lyricCandidateIds.push(item._id);
-    }
   }
-
-  const existingLyrics = lyricCandidateIds.length
-    ? await musicModel
-        .find({
-          _id: { $in: lyricCandidateIds },
-          "lyricsAsText.0": { $exists: true },
-        })
-        .select("_id")
-        .lean()
-    : [];
-  const existingLyricsIds = new Set(
-    existingLyrics.map((song) => song._id.toString()),
-  );
 
   const operations = items.map((item) => {
     const updateFields = {
       metadata: { ...item.metadata, generated_at: new Date() },
     };
-    const cleanedLyrics = cleanedLyricsById.get(item._id);
-    if (
-      item.needsLyrics === true &&
-      cleanedLyrics.length > 0 &&
-      !existingLyricsIds.has(item._id)
-    ) {
-      updateFields.lyricsAsText = cleanedLyrics;
-    }
 
     return {
       updateOne: {
@@ -165,20 +203,37 @@ try {
   });
 
   const processedIds = new Set(items.map((item) => item._id));
-  const pending = JSON.parse(await readFile(pendingPath, "utf8"));
+  const pending = await readJsonFile(pendingPath);
   const remainingPending = Array.isArray(pending)
     ? pending.filter((song) => !processedIds.has(song._id))
     : [];
-  await Promise.all([
-    writeFile(pendingPath, `${JSON.stringify(remainingPending, null, 2)}\n`),
-    writeFile(completedPath, "[]\n"),
-  ]);
+
+  if (id) {
+    // Per-process files: the completed batch was pushed to the DB, so remove
+    // it. The pending file is kept only while it still holds unprocessed songs.
+    await rm(completedPath, { force: true });
+    if (remainingPending.length === 0) {
+      await rm(pendingPath, { force: true });
+    } else {
+      await writeFile(
+        pendingPath,
+        `${JSON.stringify(remainingPending, null, 2)}\n`,
+      );
+    }
+  } else {
+    await Promise.all([
+      writeFile(pendingPath, `${JSON.stringify(remainingPending, null, 2)}\n`),
+      writeFile(completedPath, "[]\n"),
+    ]);
+  }
 
   console.log(
     JSON.stringify({
       matched: result.matchedCount,
       modified: result.modifiedCount,
       remainingUnprocessed,
+      id,
+      completedFile: id ? null : completedFileName,
     }),
   );
 } finally {
