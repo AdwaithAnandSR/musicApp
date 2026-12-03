@@ -40,6 +40,7 @@ import Footer from "@components/fullView/Footer.jsx";
 import OptionsContainer from "@components/fullView/OptionsContainer.jsx";
 import PlaylistBottomSheet from "@components/fullView/PlaylistBottomSheet.jsx";
 import FullViewCardPreview from "@components/fullView/FullViewCardPreview.jsx";
+import { MAX_DRAG_ANGLE } from "@components/fullView/cardSwipeMotion.js";
 import SpeedControlOverlay from "@components/fullView/SpeedControlOverlay.jsx";
 import { isDarkColor, makeLightColor } from "@services/colors";
 import handleToggleFavourite from "../../../controllers/playlists/handleToggleFavourite.js";
@@ -53,16 +54,7 @@ const PLAYLIST_MID = vh * 0.35;
 
 const HORIZONTAL_SWIPE_THRESHOLD = vw * 0.24;
 const HORIZONTAL_SWIPE_VELOCITY = 520;
-const MAX_DRAG_ANGLE = 38;
 const MAX_RUBBER_BAND_ANGLE = 10;
-
-const PARALLAX_ANGLE_RATIO = 0.3;
-
-const UNDER_BASE_SCALE = 0.9;
-const UNDER_DRAG_MAX_SCALE = 0.96;
-const UNDER_BASE_SCRIM = 0.5;
-const UNDER_DRAG_MIN_SCRIM = 0.16;
-const PARALLAX_TRANSLATE_MAX = vw * 0.07;
 
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2.0;
@@ -72,25 +64,11 @@ const SIDE_ZONE_WIDTH = vw * 0.22;
 const LYRICS_SIDE_ZONE_WIDTH = vw * 0.075;
 const getId = (item) => item?._id || item?.id;
 
-function springBackHorizontal(
-  cardAngle,
-  underAngle,
-  underTranslateX,
-  underScale,
-  underScrim,
-) {
+function springBackHorizontal(cardAngle) {
   "worklet";
-  const springCfg = { damping: 20, stiffness: 260, mass: 0.9 };
-  const angle = cardAngle.get();
-  const returnSign = angle < 0 ? 1 : angle > 0 ? -1 : 0;
-
-  cardAngle.set(withSpring(0, springCfg));
-  underAngle.set(withSpring(0, springCfg));
-  underTranslateX.set(
-    withSpring(returnSign * PARALLAX_TRANSLATE_MAX, springCfg),
+  cardAngle.set(
+    withSpring(0, { damping: 20, stiffness: 260, mass: 0.9 }),
   );
-  underScale.set(withSpring(UNDER_BASE_SCALE, springCfg));
-  underScrim.set(withTiming(UNDER_BASE_SCRIM, { duration: 180 }));
 }
 
 const TrackControllerFullView = () => {
@@ -281,10 +259,6 @@ const TrackControllerFullView = () => {
 
   const cardSizeSV = useSharedValue({ width: vw, height: vh });
   const cardAngle = useSharedValue(0);
-  const underAngle = useSharedValue(0);
-  const underTranslateX = useSharedValue(0);
-  const underScale = useSharedValue(UNDER_BASE_SCALE);
-  const underScrim = useSharedValue(UNDER_BASE_SCRIM);
   const isCommittingSwipe = useSharedValue(false);
   const canGoNextSV = useSharedValue(canGoNext);
   const canGoPrevSV = useSharedValue(canGoPrev);
@@ -335,23 +309,12 @@ const TrackControllerFullView = () => {
     pendingSwipeActiveRef.current = false;
     pendingTargetIdRef.current = null;
     cardAngle.value = 0;
-    underAngle.value = 0;
-    underTranslateX.value = 0;
-    underScale.value = UNDER_BASE_SCALE;
-    underScrim.value = UNDER_BASE_SCRIM;
     isCommittingSwipe.value = false;
     setCommittedPreview(null);
     requestAnimationFrame(() => {
       setSkipCoverTransition(false);
     });
-  }, [
-    cardAngle,
-    underAngle,
-    underTranslateX,
-    underScale,
-    underScrim,
-    isCommittingSwipe,
-  ]);
+  }, [cardAngle, isCommittingSwipe]);
 
   // Cleanup timers & playback rate on unmount
   useEffect(() => {
@@ -663,42 +626,7 @@ const TrackControllerFullView = () => {
         : Math.min(MAX_RUBBER_BAND_ANGLE, rawDeg * 0.28);
     }
 
-    const absDeg = Math.abs(deg);
-    const dirSign = tx < 0 ? 1 : -1;
-
     cardAngle.set(deg);
-    underAngle.set(0);
-    underTranslateX.set(
-      hasTarget
-        ? dirSign *
-            interpolate(
-              absDeg,
-              [0, MAX_DRAG_ANGLE],
-              [PARALLAX_TRANSLATE_MAX, PARALLAX_TRANSLATE_MAX * 0.25],
-              Extrapolation.CLAMP,
-            )
-        : 0,
-    );
-    underScale.set(
-      hasTarget
-        ? interpolate(
-            absDeg,
-            [0, MAX_DRAG_ANGLE],
-            [UNDER_BASE_SCALE, UNDER_DRAG_MAX_SCALE],
-            Extrapolation.CLAMP,
-          )
-        : UNDER_BASE_SCALE,
-    );
-    underScrim.set(
-      hasTarget
-        ? interpolate(
-            absDeg,
-            [0, MAX_DRAG_ANGLE],
-            [UNDER_BASE_SCRIM, UNDER_DRAG_MIN_SCRIM],
-            Extrapolation.CLAMP,
-          )
-        : 0.55,
-    );
   },
   onDeactivate: (event) => {
     "worklet";
@@ -709,13 +637,7 @@ const TrackControllerFullView = () => {
       translateY.get() > 5 ||
       isSpeedActiveSV.get()
     ) {
-      springBackHorizontal(
-        cardAngle,
-        underAngle,
-        underTranslateX,
-        underScale,
-        underScrim,
-      );
+      springBackHorizontal(cardAngle);
       return;
     }
 
@@ -746,11 +668,6 @@ const TrackControllerFullView = () => {
       isCommittingSwipe.set(true);
       scheduleOnRN(triggerLightHaptic);
 
-      underAngle.set(withTiming(0, { duration, easing }));
-      underTranslateX.set(withTiming(0, { duration, easing }));
-      underScale.set(withTiming(1, { duration, easing }));
-      underScrim.set(withTiming(0, { duration, easing }));
-
       cardAngle.set(
         withTiming(targetAngle, { duration, easing }, (finished) => {
           "worklet";
@@ -762,13 +679,7 @@ const TrackControllerFullView = () => {
         }),
       );
     } else {
-      springBackHorizontal(
-        cardAngle,
-        underAngle,
-        underTranslateX,
-        underScale,
-        underScrim,
-      );
+      springBackHorizontal(cardAngle);
     }
   },
 });
@@ -1068,11 +979,6 @@ const TrackControllerFullView = () => {
               isPlaying={isPlaying}
               isLoadingNext={item.isLoadingNext}
               cardAngle={cardAngle}
-              underAngle={underAngle}
-              underTranslateX={underTranslateX}
-              underScale={underScale}
-              underScrim={underScrim}
-              cardSizeSV={cardSizeSV}
             />
           ))}
         </Animated.View>

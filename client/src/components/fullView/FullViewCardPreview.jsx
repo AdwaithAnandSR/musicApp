@@ -5,7 +5,10 @@ import {
   Dimensions,
   ActivityIndicator,
 } from "react-native";
-import Animated, { useAnimatedStyle } from "react-native-reanimated";
+import Animated, {
+  useAnimatedStyle,
+  useDerivedValue,
+} from "react-native-reanimated";
 import { LinearGradient } from "expo-linear-gradient";
 import { Image } from "expo-image";
 import Entypo from "@react-native-vector-icons/entypo/static";
@@ -16,6 +19,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import MaterialIcons from "@react-native-vector-icons/material-icons/static";
 
 import { isDarkColor, makeLightColor } from "@services/colors";
+import { getUnderlayMotion } from "./cardSwipeMotion.js";
 
 const { height: vh, width: vw } = Dimensions.get("window");
 
@@ -48,11 +52,6 @@ const FullViewCardPreview = ({
   isLoadingNext,
   slot, // "next" | "prev" | "both" | "committed"
   cardAngle,
-  underAngle,
-  underTranslateX,
-  underScale,
-  underScrim,
-  cardSizeSV,
 }) => {
   const resolvedColors =
     colors ||
@@ -80,11 +79,18 @@ const FullViewCardPreview = ({
   );
   const isFav = Boolean(track?.isFav);
 
+  const underlayMotion = useDerivedValue(() => {
+    "worklet";
+    const deg = cardAngle.get();
+    const direction =
+      slot === "prev" ? -1 : slot === "next" ? 1 : deg > 0 ? -1 : 1;
+    return getUnderlayMotion(deg, direction, vw);
+  });
+
   const cardAnimatedStyle = useAnimatedStyle(() => {
     "worklet";
     const deg = cardAngle.get();
-    const tx = underTranslateX.get();
-    const sc = underScale.get();
+    const motion = underlayMotion.value;
 
     let visible = false;
     if (slot === "committed" || slot === "both") {
@@ -104,15 +110,14 @@ const FullViewCardPreview = ({
 
     return {
       opacity: 1,
-      transform: [{ translateX: tx }, { scale: sc }],
+      transform: [{ translateX: motion.translateX }, { scale: motion.scale }],
     };
   });
 
-  
   const scrimAnimatedStyle = useAnimatedStyle(() => {
     "worklet";
     return {
-      opacity: underScrim.value,
+      opacity: underlayMotion.value.scrim,
     };
   });
 
