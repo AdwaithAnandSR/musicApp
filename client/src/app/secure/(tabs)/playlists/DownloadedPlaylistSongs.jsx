@@ -36,25 +36,37 @@ const DownloadedPlaylistSongs = () => {
     const [debouncedSearch, setDebouncedSearch] = useState("");
     const searchTimeout = useRef(null);
 
-    // Select only the set of downloading IDs (a string), not the full array.
-    // Also check downloadingPlaylists with and without local- prefix.
-    const downloadingSongIds = useDownloadStatus(
-        state => {
-            const list = state.downloadingPlaylists[playlistId] || state.downloadingPlaylists[`local-${playlistId}`] || EMPTY_ARRAY;
-            return list.map(s => s.id || s._id).join(',');
-        }
+    // Progress updates keep this array reference stable. Only add/remove
+    // operations replace it, so this subscription ignores progress ticks.
+    const downloadingPlaylistSongs = useDownloadStatus(
+        state => state.downloadingPlaylists[playlistId] || state.downloadingPlaylists[`local-${playlistId}`] || EMPTY_ARRAY
     );
-    // Derive the full array from getState() — React Compiler handles caching
-    const downloadingPlaylistSongs = downloadingSongIds
-        ? (useDownloadStatus.getState().downloadingPlaylists[playlistId] || useDownloadStatus.getState().downloadingPlaylists[`local-${playlistId}`] || EMPTY_ARRAY)
-        : EMPTY_ARRAY;
 
     const [syncedDownloading, setSyncedDownloading] = useState(downloadingPlaylistSongs);
+    const loadPromiseRef = useRef(null);
 
-    const loadSongs = useCallback(async () => {
-        if (!playlistId) return;
-        const fetched = await getDownloadedSongs(playlistId);
-        setDownloadedSongsState(fetched);
+    const loadSongs = useCallback(() => {
+        if (!playlistId) return Promise.resolve();
+        if (loadPromiseRef.current?.playlistId === playlistId) {
+            return loadPromiseRef.current.promise;
+        }
+
+        const request = { playlistId, promise: null };
+        request.promise = (async () => {
+            const fetched = await getDownloadedSongs(playlistId);
+            if (loadPromiseRef.current === request) {
+                setDownloadedSongsState(fetched);
+            }
+        })();
+        loadPromiseRef.current = request;
+
+        const clearRequest = () => {
+            if (loadPromiseRef.current === request) {
+                loadPromiseRef.current = null;
+            }
+        };
+        request.promise.then(clearRequest, clearRequest);
+        return request.promise;
     }, [playlistId]);
 
     const downloadVersion = useDownloadStatus(state => state.downloadVersion);
@@ -72,14 +84,13 @@ const DownloadedPlaylistSongs = () => {
         }
 
         let isMounted = true;
-        getDownloadedSongs(playlistId).then(fetched => {
+        loadSongs().then(() => {
             if (!isMounted) return;
-            setDownloadedSongsState(fetched);
             setSyncedDownloading(downloadingPlaylistSongs);
         });
 
         return () => { isMounted = false; };
-    }, [downloadingPlaylistSongs, syncedDownloading, playlistId]);
+    }, [downloadingPlaylistSongs, syncedDownloading, loadSongs]);
 
     const songs = [...downloadedSongsState];
     const downloadedIdSet = new Set(downloadedSongsState.map(s => s.id || s._id));
