@@ -6,7 +6,6 @@ import {
     Host,
     LoadingIndicator as Loader,
     DockedSearchBar,
-    SearchBar,
     Text as ComposeText
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
@@ -31,18 +30,21 @@ const ArtistsPlaylists = () => {
     const scrollOffsetY = useRef(0);
     const onEndReachedCalledDuringMomentum = useRef(false);
 
+    useEffect(() => {
+        const listenerId = scrollY.addListener(({ value: y }) => {
+            scrollOffsetY.current = y;
+            if (y > 20) {
+                hasUserScrolled.current = true;
+            }
+        });
+        return () => {
+            scrollY.removeListener(listenerId);
+        };
+    }, [scrollY]);
+
     const onScroll = Animated.event(
         [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-        {
-            useNativeDriver: true,
-            listener: (event) => {
-                const y = event?.nativeEvent?.contentOffset?.y ?? 0;
-                scrollOffsetY.current = y;
-                if (y > 20) {
-                    hasUserScrolled.current = true;
-                }
-            }
-        }
+        { useNativeDriver: true }
     );
 
     const handleScrollBeginDrag = () => {

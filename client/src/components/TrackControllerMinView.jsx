@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useRef } from "react";
 import {
   Text,
   StyleSheet,
@@ -7,9 +7,10 @@ import {
   View,
 } from "react-native";
 import { Image } from "expo-image";
-import { getColors } from "react-native-image-colors";
 
 import handleSwipe from "@controllers/handleMinViewSwipes.js";
+import { useTrackTheme } from "@hooks/fullView/useTrackTheme.js";
+import { getTrackId } from "@services/trackColorsService.js";
 import { usePlayer } from "@store/player";
 import { useStatus } from "@store/appState.store.js";
 import Equalizer from "./Equalizer.jsx";
@@ -20,57 +21,36 @@ const IMG_SIZE = Math.max(40, vh * 0.06);
 const IMG_RADIUS = IMG_SIZE / 2;
 const TAB_BAR_HEIGHT = 110;
 
+const MiniPlayOverlay = ({ eqColor }) => {
+  const isPlaying = usePlayer(
+    (state) => state.isPlaying || state.isBuffering,
+  );
+
+  return (
+    <View style={styles.anim}>
+      <Equalizer isPlaying={isPlaying} color={eqColor} size={35} />
+    </View>
+  );
+};
+
 const TrackControllerMinView = () => {
   const isFullViewOpen = useStatus((state) => state.isFullViewOpen);
-  const playPause = usePlayer((state) => state.playPause);
-  const [swipeStartPos, setSwipeStartPos] = useState({});
-  const [colors, setColors] = useState(null);
+  const swipeStartPosRef = useRef({});
 
-  const track = usePlayer((state) => state.currentTrack);
+  const trackId = usePlayer((state) => getTrackId(state.currentTrack));
+  const coverUrl = usePlayer(
+    (state) => state.currentTrack?.cover || state.currentTrack?.artwork,
+  );
+  const title = usePlayer((state) => state.currentTrack?.title);
+  const hasUrl = usePlayer((state) => Boolean(state.currentTrack?.url));
   const isStopped = usePlayer((state) => state.isStopped);
-  const isPlaying = usePlayer((state) => state.isPlaying || state.isBuffering);
 
-  useEffect(() => {
-    let isCurrent = true;
-    const url = track?.cover || track?.artwork;
-    const trackId = track?._id || track?.id;
+  const { colors } = useTrackTheme(trackId, coverUrl, {
+    prefetchAdjacent: false,
+    fallback: "#712958",
+  });
 
-    if (!url) {
-      setColors(null);
-    } else if (track?.colors && Object.keys(track.colors).length > 0) {
-      setColors(track.colors);
-    } else {
-      getColors(url, {
-        fallback: "#712958",
-        cache: true,
-        key: trackId || url,
-      })
-        .then((c) => {
-          if (!isCurrent) return;
-          setColors(c);
-          if (!track?.colors) {
-            usePlayer.setState((state) => {
-              if (!state.currentTrack) return state;
-              const currentId = state.currentTrack._id || state.currentTrack.id;
-              if (currentId !== trackId) return state;
-              return {
-                currentTrack: { ...state.currentTrack, colors: c },
-              };
-            });
-          }
-        })
-        .catch(() => {
-          if (!isCurrent) return;
-          setColors(null);
-        });
-    }
-
-    return () => {
-      isCurrent = false;
-    };
-  }, [track?._id, track?.id, track?.cover, track?.artwork, track?.colors]);
-
-  if (!track || !track.url || isStopped) return null;
+  if (!trackId || !hasUrl || isStopped) return null;
 
   const eqColor = colors?.lightVibrant || colors?.dominant || "white";
   const bgColor =
@@ -80,49 +60,40 @@ const TrackControllerMinView = () => {
     <TouchableOpacity
       pointerEvents={isFullViewOpen ? "none" : "auto"}
       activeOpacity={0.9}
-      onPressIn={(e) =>
-        setSwipeStartPos({
+      onPressIn={(e) => {
+        swipeStartPosRef.current = {
           x: e.nativeEvent.pageX,
           y: e.nativeEvent.pageY,
-        })
-      }
-      onPressOut={(e) => handleSwipe(e, swipeStartPos)}
+        };
+      }}
+      onPressOut={(e) => handleSwipe(e, swipeStartPosRef.current)}
       style={[
         styles.container,
         { bottom: TAB_BAR_HEIGHT, backgroundColor: bgColor },
       ]}
     >
       <TouchableOpacity
-        style={{
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-        onPress={playPause}
+        style={styles.artworkBtn}
+        onPress={() => usePlayer.getState().playPause()}
         activeOpacity={0.85}
       >
         <Image
           source={
-            track?.cover || track?.artwork
-              ? { uri: track.cover || track.artwork }
+            coverUrl
+              ? { uri: coverUrl }
               : require("../assets/images/images.jpeg")
           }
-          style={{
-            width: IMG_SIZE,
-            height: IMG_SIZE,
-            borderRadius: IMG_RADIUS,
-          }}
+          style={styles.artworkImg}
           placeholder={{ blurhash: "LKO2?U%2Tw=w]~RBVZRi};RPxuwH" }}
           contentFit="cover"
           transition={1000}
         />
 
-        <View style={styles.anim}>
-          <Equalizer isPlaying={isPlaying} color={eqColor} size={35} />
-        </View>
+        <MiniPlayOverlay eqColor={eqColor} />
       </TouchableOpacity>
 
       <Text numberOfLines={2} style={styles.title}>
-        {track?.title}
+        {title}
       </Text>
     </TouchableOpacity>
   );
@@ -141,6 +112,15 @@ const styles = StyleSheet.create({
     position: "absolute",
     zIndex: 99999,
     paddingHorizontal: 8,
+  },
+  artworkBtn: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  artworkImg: {
+    width: IMG_SIZE,
+    height: IMG_SIZE,
+    borderRadius: IMG_RADIUS,
   },
   anim: {
     width: 35,

@@ -14,6 +14,7 @@ import { router } from "expo-router";
 import { usePlayer } from "@store/player.js";
 import queryClient from "@services/queryClient";
 import addSongsToPlaylist from "@controllers/playlists/addSongsToPlaylist.js";
+import { filterAddablePlaylists } from "@utils/playlistUtils.js";
 import {
     NAVBAR_GAP,
     NAVBAR_HEIGHT,
@@ -39,21 +40,7 @@ const NavBar = () => {
     const [showPlaylist, setShowPlaylist] = useState(false);
 
     const playlists =
-        (queryClient
-            .getQueryData(["playlists"])
-            ?.pages.flatMap(page => page.playlists) || [])
-            .filter(item => {
-                const name = item?.name?.toLowerCase()?.trim();
-                const id = (item?._id || item?.id || "")?.toString()?.toLowerCase();
-                return (
-                    name !== "recently added" &&
-                    name !== "recently-added" &&
-                    name !== "recentlyadded" &&
-                    id !== "recently-added" &&
-                    id !== "recently_added" &&
-                    id !== "recentlyadded"
-                );
-            });
+        showMenu && showPlaylist ? filterAddablePlaylists(queryClient) : [];
 
 
     const handleClose = () => {

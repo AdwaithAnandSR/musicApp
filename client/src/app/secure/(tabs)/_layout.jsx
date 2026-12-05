@@ -1,18 +1,17 @@
 import { View } from "react-native";
 import { NativeTabs } from "expo-router/native-tabs";
 
-import { getUser } from "@services/storage.js";
+import { useAppStatus } from "@store/appState.store.js";
 import TrackControllerMinView from "../../../components/TrackControllerMinView.jsx";
 
 const Layout = () => {
-  const user = getUser();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = useAppStatus((state) => state.user?.role === "admin");
 
   return (
-    <View style={{ flex: 1, background: 'black'}}>
+    <View style={{ flex: 1, backgroundColor: "black" }}>
       <NativeTabs
         minimizeBehavior="onScrollDown"
-        backgroundColor='black'
+        backgroundColor="black"
         disableAutomaticContentInsets
       >
         <NativeTabs.Trigger name="Home">

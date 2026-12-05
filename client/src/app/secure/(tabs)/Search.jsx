@@ -1,48 +1,31 @@
 import React, { useState, useRef, useEffect } from "react";
-import {
-    View,
-    Text,
-    StyleSheet,
-    Dimensions,
-    TouchableOpacity,
-    Alert
-} from "react-native";
-import { SafeAreaView } from 'react-native-safe-area-context';;
+import { View, Text, StyleSheet } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { FlashList } from "@shopify/flash-list";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
     Host,
     LoadingIndicator as Loader,
     DockedSearchBar,
-    SearchBar,
     Text as ComposeText
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
 import ListItem from "@components/ListItem.jsx";
-import PopUpOptions from "@components/PopUpOptions.jsx";
+import SearchSelectionBar from "@components/search/SearchSelectionBar.jsx";
 import searchSongs from "@controllers/search.controller.js";
-import queryClient from "@services/queryClient";
-import { useMultiSelect, useAppStatus } from "@store/appState.store.js";
+import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
 import { usePlayer } from "@store/player.js";
-import { deleteSongsPermanentBatch } from "@controllers/admin.js";
-import Toast from "@services/Toast.js";
-
-const { height: vh, width: vw } = Dimensions.get("window");
+import { normalizeSongs } from "@utils/playlistUtils.js";
 
 const LIMIT = 25;
 
 const Search = () => {
-    const [text, setText] = useState("");
     const [debouncedText, setDebouncedText] = useState("");
     const typingTimeout = useRef(null);
 
     const hasUserScrolled = useRef(false);
     const onEndReachedCalledDuringMomentum = useRef(false);
-
-    const selectedSongsCount = useMultiSelect(state => state.selectedSongs.length);
-    const resetMultiSelect = useMultiSelect(state => state.reset);
-    const isAdmin = useAppStatus(state => state.user?.role === "admin");
 
     const {
         data: songs = [],
@@ -68,35 +51,20 @@ const Search = () => {
             return lastPage.nextPage ?? undefined;
         },
         select: data =>
-            data.pages.flatMap(
-                page =>
-                    page.musics?.map(({ _id, cover, ...rest }) => ({
-                        id: _id,
-                        _id,
-                        artwork: cover,
-                        cover,
-                        ...rest
-                    })) || []
-            ),
+            data.pages.flatMap(page => normalizeSongs(page.musics)),
         enabled: debouncedText.length >= 3
     });
 
-    useEffect(() => {
-        if (!debouncedText || debouncedText.length < 3) return;
-        const searchId = `SEARCH-${debouncedText}`;
-        usePlayer.getState().setPlaylistController(searchId, {
-            fetchNextPage,
-            getHasNextPage: () => hasNextPage,
-            getIsFetchingNextPage: () => isFetchingNextPage
-        });
-        return () => {
-            const { playlistControllers } = usePlayer.getState();
-            if (playlistControllers[searchId]) {
-                const { [searchId]: _, ...rest } = playlistControllers;
-                usePlayer.setState({ playlistControllers: rest });
-            }
-        };
-    }, [debouncedText, fetchNextPage, hasNextPage, isFetchingNextPage]);
+    const searchControllerId =
+        debouncedText && debouncedText.length >= 3
+            ? `SEARCH-${debouncedText}`
+            : null;
+
+    usePlaylistControllerRegistration(searchControllerId, {
+        fetchNextPage,
+        hasNextPage,
+        isFetchingNextPage
+    });
 
     useEffect(() => {
         if (debouncedText && debouncedText.length >= 3 && songs && songs.length > 0) {
@@ -123,7 +91,6 @@ const Search = () => {
 
     const handleChangeText = txt => {
         const val = typeof txt === "string" ? txt : "";
-        setText(val);
         hasUserScrolled.current = false;
         onEndReachedCalledDuringMomentum.current = false;
         if (typingTimeout.current) clearTimeout(typingTimeout.current);
@@ -159,44 +126,6 @@ const Search = () => {
         fetchNextPage();
     };
 
-    const handleBatchDelete = async () => {
-        const selectedSongs = useMultiSelect.getState().selectedSongs;
-        const songIds = selectedSongs.map(s => s.id || s._id).filter(Boolean);
-        if (!songIds.length) return;
-
-        Alert.alert(
-            `Delete ${songIds.length} Songs`,
-            `Are you sure you want to permanently delete ${songIds.length} selected song(s) from the database?`,
-            [
-                { text: "Cancel", style: "cancel" },
-                {
-                    text: "Delete All",
-                    style: "destructive",
-                    onPress: async () => {
-                        resetMultiSelect();
-                        Toast.show("Deleting Songs", "pending");
-                        try {
-                            const res = await deleteSongsPermanentBatch(songIds);
-                            if (res?.success) {
-                                Toast.show("Songs Deleted", "success");
-                                usePlayer.getState().removeFromQueue(songIds);
-                                queryClient.invalidateQueries({ queryKey: [`SEARCH-${debouncedText}`] });
-                                queryClient.invalidateQueries({ queryKey: ["HOME"] });
-                            } else {
-                                Toast.show("Delete Failed", "error");
-                            }
-                        } catch (err) {
-                            Toast.show(
-                                err?.response?.data?.message || "Delete Failed",
-                                "error"
-                            );
-                        }
-                    }
-                }
-            ]
-        );
-    };
-
     return (
         <SafeAreaView top={true} style={styles.container}>
             <View style={styles.searchContainer}>
@@ -218,30 +147,7 @@ const Search = () => {
                 </Host>
             </View>
 
-            {selectedSongsCount > 0 && (
-                <View style={styles.actionRow}>
-                    <TouchableOpacity
-                        onPress={resetMultiSelect}
-                        activeOpacity={0.7}
-                    >
-                        <Text style={styles.selectedText}>
-                            Selected: {selectedSongsCount} ✕
-                        </Text>
-                    </TouchableOpacity>
-
-                    {isAdmin && (
-                        <TouchableOpacity
-                            style={styles.deleteBtn}
-                            onPress={handleBatchDelete}
-                            activeOpacity={0.7}
-                        >
-                            <Text style={styles.deleteBtnText}>
-                                Delete ({selectedSongsCount})
-                            </Text>
-                        </TouchableOpacity>
-                    )}
-                </View>
-            )}
+            <SearchSelectionBar debouncedText={debouncedText} />
 
             <FlashList
                 keyExtractor={item => item.id || item._id}
@@ -285,7 +191,6 @@ const styles = StyleSheet.create({
         flex: 1,
         position: "relative",
         top: 0,
-        
         backgroundColor: "black"
     },
     searchContainer: {
@@ -295,30 +200,6 @@ const styles = StyleSheet.create({
     },
     searchHost: {
         width: "100%"
-    },
-    actionRow: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        paddingHorizontal: vw * 0.05,
-        marginTop: 10,
-        marginBottom: 4
-    },
-    selectedText: {
-        color: "white",
-        fontWeight: "bold",
-        fontSize: 16
-    },
-    deleteBtn: {
-        backgroundColor: "#990000",
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 12
-    },
-    deleteBtnText: {
-        color: "white",
-        fontWeight: "bold",
-        fontSize: 13
     },
     statusText: {
         color: "#fac3ec",

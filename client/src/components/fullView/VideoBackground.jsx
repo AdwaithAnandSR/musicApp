@@ -10,6 +10,20 @@ const applyVideoPlaybackRate = (videoPlayer, rate) => {
     } catch {}
 };
 
+const syncVideoPosition = (videoPlayer, position) => {
+    if (
+        !videoPlayer ||
+        videoPlayer.status === "loading" ||
+        videoPlayer.status === "idle"
+    ) {
+        return;
+    }
+    const diff = Math.abs(videoPlayer.currentTime - position);
+    if (diff > 1.5) {
+        videoPlayer.currentTime = position;
+    }
+};
+
 const ActiveVideoBackground = ({ videoUrl }) => {
     const isPlaying = usePlayer(state => state.isPlaying);
     const isBuffering = usePlayer(state => state.isBuffering);
@@ -60,11 +74,7 @@ const ActiveVideoBackground = ({ videoUrl }) => {
         if (!player || !isPlaying || isBuffering || !isForeground) return;
 
         const syncTime = (position) => {
-            if (player.status === "loading" || player.status === "idle") return;
-            const diff = Math.abs(player.currentTime - position);
-            if (diff > 1.5) {
-                player.currentTime = position;
-            }
+            syncVideoPosition(player, position);
         };
 
         syncTime(useProgress.getState().position);

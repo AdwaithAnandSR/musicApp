@@ -16,7 +16,7 @@ import MaterialIcons from "@react-native-vector-icons/material-icons/static";
 const { height: vh } = Dimensions.get("window");
 
 import { usePlayer } from "@store/player";
-import { isDarkColor, makeLightColor } from "@services/colors";
+import { deriveTrackTheme } from "@services/trackColorsService.js";
 import {
   ARTWORK_MARGIN_Y,
   ARTWORK_RADIUS,
@@ -73,26 +73,27 @@ import {
  * Full View card, matching the front card's exact vertical section geometry.
  */
 
-const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
+const PreviewPlayIcon = () => {
   const isPlaying = usePlayer((state) => state.isPlaying);
+  return (
+    <Ionicons
+      name={isPlaying ? "pause" : "play"}
+      size={isPlaying ? CONTROLS_PAUSE_ICON_SIZE : CONTROLS_PLAY_ICON_SIZE}
+      color="white"
+    />
+  );
+};
+
+const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
   const resolvedColors =
     colors ||
     (track?.colors && Object.keys(track.colors).length > 0
       ? track.colors
       : null);
-  const topColor =
-    resolvedColors?.darkVibrant ||
-    resolvedColors?.dominant ||
-    resolvedColors?.average ||
-    "#111111";
-
-  const lightColor = isDarkColor(resolvedColors?.lightVibrant)
-    ? makeLightColor(resolvedColors?.lightVibrant)
-    : resolvedColors?.lightVibrant;
+  const { topColor, lightColor, accentColor, shadowColor } =
+    deriveTrackTheme(resolvedColors);
 
   const activeLyricColor = lightColor ?? "rgb(246,7,135)";
-  const accentColor = lightColor || "#FFFFFF";
-  const shadowColor = resolvedColors?.lightMuted;
 
   const coverUrl = track?.cover || track?.artwork;
   const firstArtist = getTrackArtists(track?.artist)[0];
@@ -251,13 +252,7 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
               />
             </View>
             <View style={styles.ctrlBtn}>
-              <Ionicons
-                name={isPlaying ? "pause" : "play"}
-                size={
-                  isPlaying ? CONTROLS_PAUSE_ICON_SIZE : CONTROLS_PLAY_ICON_SIZE
-                }
-                color="white"
-              />
+              <PreviewPlayIcon />
             </View>
             <View style={styles.ctrlBtn}>
               <AntDesign

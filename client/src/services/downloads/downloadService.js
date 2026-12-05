@@ -525,7 +525,12 @@ export const downloadSongToLocal = async (song, playlistId, downloadVideo = fals
                     progress: 1,
                     status: "downloading"
                 });
-                return { localUrl: localAudioUrl, localCoverUrl, localVideoUrl };
+                return {
+                    localUrl: localAudioUrl,
+                    localCoverUrl,
+                    localVideoUrl,
+                    totalBytes: existingSong.totalBytes || 1
+                };
             }
         }
 
@@ -694,7 +699,11 @@ export const downloadSongToLocal = async (song, playlistId, downloadVideo = fals
             } catch (e) {}
         }
 
-        return downloadSuccess ? { localUrl: localAudioUrl, localCoverUrl, localVideoUrl } : null;
+        const totalBytes =
+            (audioTotalBytes + videoTotalBytes) ||
+            (audioBytesWritten + videoBytesWritten) ||
+            (existingSong?.totalBytes || 0);
+        return downloadSuccess ? { localUrl: localAudioUrl, localCoverUrl, localVideoUrl, totalBytes } : null;
     } catch (e) {
         console.log("Download error:", e, e?.message);
         return null;
@@ -810,13 +819,7 @@ export const downloadPlaylistSongs = async (
             useDownloadStatus.getState().removeDownloadingSong(songId);
 
             if (downloadResult && downloadResult.localUrl) {
-                const { localUrl, localCoverUrl, localVideoUrl } = downloadResult;
-                const progressData =
-                    useDownloadStatus
-                        .getState()
-                        .downloadingPlaylists[
-                            playlistId
-                        ]?.find(s => (s.id || s._id) === songId) || {};
+                const { localUrl, localCoverUrl, localVideoUrl, totalBytes } = downloadResult;
 
                 const { lyrics, lyricsAsText, ...cleanSong } = song;
                 const songToSave = {
@@ -827,7 +830,7 @@ export const downloadPlaylistSongs = async (
                     localUrl,
                     isLocal: true,
                     url: localUrl,
-                    totalBytes: progressData.totalBytes || 0
+                    totalBytes: totalBytes || 0
                 };
                 
                 if (localCoverUrl) {

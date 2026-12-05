@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, useMemo } from "react";
+import { useRef, useState } from "react";
 import { View, Text, StyleSheet, Animated } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -8,10 +8,10 @@ import { fetchSongs } from "@controllers/song.controller.js";
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
 
+import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
 import { usePlayer } from "@store/player";
 import queryClient from "@services/queryClient";
-
-import PopUpOptions from "@components/PopUpOptions.jsx";
+import { normalizeSong } from "@utils/playlistUtils.js";
 
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
 const HEADER_HEIGHT = 200;
@@ -40,34 +40,16 @@ const Home = () => {
             ...new Map(
                 data.pages
                     .flatMap(p => p.musics || [])
-                    .map(song => [
-                        song._id,
-                        {
-                            id: song._id,
-                            _id: song._id,
-                            artwork: song.cover,
-                            cover: song.cover,
-                            ...song
-                        }
-                    ])
+                    .map(song => [song._id, normalizeSong(song)])
             ).values()
         ]
     });
 
-    useEffect(() => {
-        usePlayer.getState().setPlaylistController("HOME", {
-            fetchNextPage,
-            getHasNextPage: () => hasNextPage,
-            getIsFetchingNextPage: () => isFetchingNextPage
-        });
-        return () => {
-            const { playlistControllers } = usePlayer.getState();
-            if (playlistControllers["HOME"]) {
-                const { HOME: _, ...rest } = playlistControllers;
-                usePlayer.setState({ playlistControllers: rest });
-            }
-        };
-    }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
+    usePlaylistControllerRegistration("HOME", {
+        fetchNextPage,
+        hasNextPage,
+        isFetchingNextPage
+    });
 
     const handleRefresh = () => {
         queryClient.resetQueries({ queryKey: ["HOME"] });

@@ -1,23 +1,15 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import {
-    View,
-    StyleSheet,
-    TouchableOpacity,
-    Text,
-    findNodeHandle,
-    UIManager,
-    Platform
-} from "react-native";
+import { useState, useEffect, useRef } from "react";
+import { View, StyleSheet, TouchableOpacity, Text } from "react-native";
 import {
     GestureDetector,
     usePanGesture,
     useSimultaneousGestures,
-    useTapGesture
+    useTapGesture,
 } from "react-native-gesture-handler";
 import Animated, {
     useSharedValue,
     withSpring,
-    useAnimatedStyle
+    useAnimatedStyle,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import Feather from "@react-native-vector-icons/feather/static";
@@ -27,6 +19,10 @@ import Entypo from "@react-native-vector-icons/entypo/static";
 import * as Haptics from "expo-haptics";
 
 import { usePlayer } from "@store/player";
+import {
+    formatRemainingTimer,
+    getNextTimerTickMs,
+} from "@utils/timeUtils.js";
 import SleepTimerPopup from "./SleepTimerPopup.jsx";
 import handleToggleFavourite from "../../controllers/playlists/handleToggleFavourite.js";
 import { updateCurrentTrackFavourite } from "../../player/favouriteState.js";
@@ -36,23 +32,22 @@ import {
     FOOTER_HEART_ICON_SIZE,
     FOOTER_ICON_SIZE,
     FOOTER_MARGIN_TOP,
-    FOOTER_PADDING_X
+    FOOTER_PADDING_X,
 } from "./fullViewLayout.js";
 
 const LONG_PRESS_DURATION = 250; // ms
 
 const RepeatButton = () => {
-    const repeatMode = usePlayer(state => state.repeatMode);
-    const updateRepeatMode = usePlayer(state => state.updateRepeatMode);
+    const repeatMode = usePlayer((state) => state.repeatMode);
 
     const handlePress = () => {
-        if (repeatMode === "queue") {
-            updateRepeatMode("one");
-        } else if (repeatMode === "one") {
-            updateRepeatMode("off");
-        } else {
-            updateRepeatMode("queue");
-        }
+        const nextMode =
+            repeatMode === "queue"
+                ? "one"
+                : repeatMode === "one"
+                  ? "off"
+                  : "queue";
+        usePlayer.getState().updateRepeatMode(nextMode);
     };
 
     return (
@@ -84,36 +79,10 @@ const RepeatButton = () => {
     );
 };
 
-const TimerButton = () => {
-    const timer = usePlayer(state => state.timer);
-    const [popupVisible, setPopupVisible] = useState(false);
-    const popupVisibleSV = useSharedValue(false);
-    const [anchorLayout, setAnchorLayout] = useState(null);
-    const anchorLayoutRef = useRef(null);
-    const timerRef = useRef(null);
-    const highlightIndexRef = useRef(-1);
-
-    useEffect(() => {
-        popupVisibleSV.value = popupVisible;
-    }, [popupVisible, popupVisibleSV]);
-
-    // Shared value for highlighting — passed to popup
-    const highlightIndex = useSharedValue(-1);
-
-    const getRemainingStr = targetTimer => {
-        if (!targetTimer) return "";
-        const rem = targetTimer - Date.now();
-        if (rem <= 0) return "";
-        const totalSec = Math.floor(rem / 1000);
-        const mins = Math.floor(totalSec / 60);
-        const hrs = Math.floor(mins / 60);
-        if (hrs > 0) return `${hrs}h`;
-        if (mins > 0) return `${mins}m`;
-        return `${totalSec}s`;
-    };
-
+const TimerCountdownBadge = () => {
+    const timer = usePlayer((state) => state.timer);
     const [timeLeftStr, setTimeLeftStr] = useState(() =>
-        getRemainingStr(timer)
+        formatRemainingTimer(timer),
     );
 
     useEffect(() => {
@@ -122,19 +91,52 @@ const TimerButton = () => {
             return;
         }
 
-        const update = () => {
-            setTimeLeftStr(getRemainingStr(timer));
+        let timeoutId = null;
+        const scheduleTick = () => {
+            const now = Date.now();
+            setTimeLeftStr(formatRemainingTimer(timer, now));
+            const nextMs = getNextTimerTickMs(timer, now);
+            if (nextMs != null) {
+                timeoutId = setTimeout(scheduleTick, nextMs);
+            }
         };
 
-        update();
-        const interval = setInterval(update, 1000);
-        return () => clearInterval(interval);
+        scheduleTick();
+        return () => {
+            if (timeoutId) clearTimeout(timeoutId);
+        };
     }, [timer]);
 
-    const isTimerActive = !!timeLeftStr;
+    const isTimerActive = Boolean(timeLeftStr);
 
-    // Measure the button position for popup anchoring
-    const measureButton = useCallback(() => {
+    return (
+        <>
+            <Feather
+                name="clock"
+                size={FOOTER_ICON_SIZE}
+                color={isTimerActive ? "#22c55e" : "white"}
+            />
+            {isTimerActive && (
+                <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{timeLeftStr}</Text>
+                </View>
+            )}
+        </>
+    );
+};
+
+const TimerButton = () => {
+    const [popupVisible, setPopupVisible] = useState(false);
+    const popupVisibleRef = useRef(false);
+    const [anchorLayout, setAnchorLayout] = useState(null);
+    const anchorLayoutRef = useRef(null);
+    const timerRef = useRef(null);
+    const highlightIndexRef = useRef(-1);
+    const lastHapticIdx = useRef(-1);
+
+    const highlightIndex = useSharedValue(-1);
+
+    const measureButton = () => {
         if (timerRef.current) {
             timerRef.current.measureInWindow((x, y, width, height) => {
                 const layout = { pageX: x, pageY: y, width, height };
@@ -142,12 +144,10 @@ const TimerButton = () => {
                 setAnchorLayout(layout);
             });
         }
-    }, []);
+    };
 
-    const lastHapticIdx = useRef(-1);
-
-    const openPopup = useCallback(() => {
-        popupVisibleSV.value = true;
+    const openPopup = () => {
+        popupVisibleRef.current = true;
         if (timerRef.current) {
             timerRef.current.measureInWindow((x, y, width, height) => {
                 const layout = { pageX: x, pageY: y, width, height };
@@ -161,39 +161,37 @@ const TimerButton = () => {
         try {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
         } catch {}
-    }, [popupVisibleSV]);
+    };
 
-    const closePopup = useCallback(() => {
-        popupVisibleSV.value = false;
+    const closePopup = () => {
+        popupVisibleRef.current = false;
         setPopupVisible(false);
         highlightIndex.value = -1;
         lastHapticIdx.current = -1;
-    }, [highlightIndex, popupVisibleSV]);
+    };
 
-    const togglePopup = useCallback(() => {
-        if (popupVisibleSV.value) {
+    const togglePopup = () => {
+        if (popupVisibleRef.current) {
             closePopup();
         } else {
             openPopup();
         }
-    }, [closePopup, openPopup, popupVisibleSV]);
+    };
 
-    const updateHighlightFromPageY = useCallback(
-        pageY => {
-            const idx = SleepTimerPopup.getIndexFromPageY(
-                pageY,
-                anchorLayoutRef.current
-            );
-            if (idx !== lastHapticIdx.current && idx >= 0)
-                lastHapticIdx.current = idx;
+    const updateHighlightFromPageY = (pageY) => {
+        const idx = SleepTimerPopup.getIndexFromPageY(
+            pageY,
+            anchorLayoutRef.current,
+        );
+        if (idx !== lastHapticIdx.current && idx >= 0) {
+            lastHapticIdx.current = idx;
+        }
 
-            highlightIndex.value = idx;
-            highlightIndexRef.current = idx;
-        },
-        [highlightIndex]
-    );
+        highlightIndex.value = idx;
+        highlightIndexRef.current = idx;
+    };
 
-    const handleRelease = useCallback(() => {
+    const handleRelease = () => {
         const idx = highlightIndexRef.current;
         if (idx >= 0) {
             SleepTimerPopup.handleSelection(idx);
@@ -201,42 +199,38 @@ const TimerButton = () => {
         highlightIndex.value = -1;
         highlightIndexRef.current = -1;
         lastHapticIdx.current = -1;
-        popupVisibleSV.value = false;
+        popupVisibleRef.current = false;
         setPopupVisible(false);
-    }, [highlightIndex, popupVisibleSV]);
+    };
 
-    const timerTapConfig = useMemo(() => ({
-        onDeactivate: event => {
+    const timerTapGesture = useTapGesture({
+        onDeactivate: (event) => {
             "worklet";
             if (!event.canceled) {
                 scheduleOnRN(togglePopup);
             }
-        }
-    }), [togglePopup]);
+        },
+    });
 
-    const timerTapGesture = useTapGesture(timerTapConfig);
-
-    const timerPanConfig = useMemo(() => ({
+    const timerGesture = usePanGesture({
         activateAfterLongPress: LONG_PRESS_DURATION,
         onActivate: () => {
             "worklet";
             scheduleOnRN(openPopup);
         },
-        onUpdate: event => {
+        onUpdate: (event) => {
             "worklet";
             scheduleOnRN(updateHighlightFromPageY, event.absoluteY);
         },
         onDeactivate: () => {
             "worklet";
             scheduleOnRN(handleRelease);
-        }
-    }), [openPopup, updateHighlightFromPageY, handleRelease]);
-
-    const timerGesture = usePanGesture(timerPanConfig);
+        },
+    });
 
     const composedGesture = useSimultaneousGestures(
         timerGesture,
-        timerTapGesture
+        timerTapGesture,
     );
 
     return (
@@ -248,16 +242,7 @@ const TimerButton = () => {
                     onLayout={measureButton}
                     collapsable={false}
                 >
-                    <Feather
-                        name="clock"
-                        size={FOOTER_ICON_SIZE}
-                        color={isTimerActive ? "#22c55e" : "white"}
-                    />
-                    {isTimerActive && (
-                        <View style={styles.badge}>
-                            <Text style={styles.badgeText}>{timeLeftStr}</Text>
-                        </View>
-                    )}
+                    <TimerCountdownBadge />
                 </Animated.View>
             </GestureDetector>
 
@@ -272,13 +257,12 @@ const TimerButton = () => {
 };
 
 const FavoriteButton = () => {
-    const isFav = usePlayer(state => !!state.currentTrack?.isFav);
-
+    const isFav = usePlayer((state) => Boolean(state.currentTrack?.isFav));
     const scale = useSharedValue(1);
-    
+
     const animatedStyle = useAnimatedStyle(() => {
         return {
-            transform: [{ scale: scale.value }]
+            transform: [{ scale: scale.get() }],
         };
     });
 
@@ -290,24 +274,24 @@ const FavoriteButton = () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         } catch {}
 
-        // Bounce animation
-        scale.value = withSpring(1.3, { damping: 10, stiffness: 300 }, () => {
-            scale.value = withSpring(1);
-        });
+        scale.set(
+            withSpring(1.3, { damping: 10, stiffness: 300 }, () => {
+                scale.set(withSpring(1));
+            }),
+        );
 
         const previousFav = Boolean(track.isFav);
         const trackId = track._id || track.id;
         updateCurrentTrackFavourite(usePlayer.setState, trackId, !previousFav);
 
         const newFavState = await handleToggleFavourite(trackId);
-
         if (newFavState === null) {
             updateCurrentTrackFavourite(usePlayer.setState, trackId, previousFav);
         }
     };
 
     return (
-        <TouchableOpacity   
+        <TouchableOpacity
             style={styles.iconBtnContainer}
             onPress={handlePress}
             activeOpacity={0.7}
@@ -342,26 +326,25 @@ const styles = StyleSheet.create({
         paddingHorizontal: FOOTER_PADDING_X,
         gap: FOOTER_GAP,
         marginTop: FOOTER_MARGIN_TOP,
-      
     },
     repeatBtnContainer: {
         width: FOOTER_BUTTON_SIZE,
         height: FOOTER_BUTTON_SIZE,
         alignItems: "center",
-        justifyContent: "center"
+        justifyContent: "center",
     },
     timerBtnContainer: {
         width: FOOTER_BUTTON_SIZE,
         height: FOOTER_BUTTON_SIZE,
         position: "relative",
         alignItems: "center",
-        justifyContent: "center"
+        justifyContent: "center",
     },
     iconBtnContainer: {
         width: FOOTER_BUTTON_SIZE,
         height: FOOTER_BUTTON_SIZE,
         alignItems: "center",
-        justifyContent: "center"
+        justifyContent: "center",
     },
     badge: {
         position: "absolute",
@@ -373,13 +356,13 @@ const styles = StyleSheet.create({
         paddingVertical: 1,
         minWidth: 16,
         alignItems: "center",
-        justifyContent: "center"
+        justifyContent: "center",
     },
     badgeText: {
         color: "#000000",
         fontSize: 9,
-        fontWeight: "bold"
-    }
+        fontWeight: "bold",
+    },
 });
 
 export default Footer;

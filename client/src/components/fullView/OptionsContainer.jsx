@@ -16,27 +16,22 @@ import {
     OPTIONS_TEXT_LINE_HEIGHT,
     OPTIONS_TEXT_SIZE,
     OPTIONS_USER_ICON_SIZE,
-    getTrackArtists
+    getTrackArtists,
 } from "./fullViewLayout.js";
 
-const OptionsContainer = ({ lightVibrant }) => {
+const ArtistPill = ({ lightVibrant }) => {
     const [artistIndex, setArtistIndex] = useState(0);
+    const artist = usePlayer((state) => state.currentTrack?.artist);
 
-    const showLyrics1 = useStatus(state => state.showLyrics1);
-    const showLyrics2 = useStatus(state => state.showLyrics2);
-    const showSyncedLyric = useStatus(state => state.showSyncedLyric);
-    const setShowLyrics1 = useStatus(state => state.setShowLyrics1);
-    const setShowLyrics2 = useStatus(state => state.setShowLyrics2);
-    const setShowSyncedLyric = useStatus(state => state.setShowSyncedLyric);
-    const track = usePlayer(state => state.currentTrack);
-
-    const artists = getTrackArtists(track?.artist);
+    const artists = getTrackArtists(artist);
     const displayedArtist =
         artists.length > 0 ? artists[artistIndex % artists.length] : null;
 
+    if (!displayedArtist) return null;
+
     const handleShowArtist = () => {
         if (artistIndex < artists.length - 1) {
-            setArtistIndex(prev => prev + 1);
+            setArtistIndex((prev) => prev + 1);
         } else {
             setArtistIndex(0);
         }
@@ -45,114 +40,130 @@ const OptionsContainer = ({ lightVibrant }) => {
     const activeLyricColor = lightVibrant ?? "rgb(246,7,135)";
 
     return (
+        <TouchableOpacity
+            onPress={handleShowArtist}
+            style={[styles.options, { borderColor: activeLyricColor }]}
+        >
+            <Feather name="user" size={OPTIONS_USER_ICON_SIZE} color="white" />
+            <Text
+                adjustsFontSizeToFit
+                numberOfLines={1}
+                style={styles.optionsText}
+            >
+                {displayedArtist}
+            </Text>
+        </TouchableOpacity>
+    );
+};
+
+const LyricTogglePills = ({ lightVibrant }) => {
+    const isSynced = usePlayer((state) => Boolean(state.currentTrack?.synced));
+    const hasLyrics1 = usePlayer((state) =>
+        Boolean(state.currentTrack?.lyrics?.length),
+    );
+    const hasLyrics2 = usePlayer((state) =>
+        Boolean(state.currentTrack?.lyricsAsText?.length),
+    );
+
+    const showLyrics1 = useStatus((state) => state.showLyrics1);
+    const showLyrics2 = useStatus((state) => state.showLyrics2);
+    const showSyncedLyric = useStatus((state) => state.showSyncedLyric);
+
+    const activeLyricColor = lightVibrant ?? "rgb(246,7,135)";
+
+    return (
+        <View style={styles.right}>
+            {isSynced && showLyrics1 && (
+                <TouchableOpacity
+                    onPress={() => useStatus.getState().setShowSyncedLyric()}
+                    style={[
+                        styles.options,
+                        {
+                            borderColor: showSyncedLyric
+                                ? activeLyricColor
+                                : "white",
+                        },
+                    ]}
+                >
+                    <MaterialCommunityIcons
+                        name="music-circle"
+                        size={OPTIONS_LYRIC_ICON_SIZE}
+                        color="white"
+                    />
+                    <Text
+                        adjustsFontSizeToFit
+                        numberOfLines={1}
+                        style={styles.optionsText}
+                    >
+                        sync
+                    </Text>
+                </TouchableOpacity>
+            )}
+
+            {hasLyrics1 && (
+                <TouchableOpacity
+                    onPress={() => useStatus.getState().setShowLyrics1()}
+                    style={[
+                        styles.options,
+                        {
+                            borderColor: showLyrics1
+                                ? activeLyricColor
+                                : "white",
+                        },
+                    ]}
+                >
+                    <MaterialCommunityIcons
+                        name="music-circle"
+                        size={OPTIONS_LYRIC_ICON_SIZE}
+                        color="white"
+                    />
+                    <Text
+                        adjustsFontSizeToFit
+                        numberOfLines={1}
+                        style={styles.optionsText}
+                    >
+                        Lyric 1
+                    </Text>
+                </TouchableOpacity>
+            )}
+
+            {hasLyrics2 && (
+                <TouchableOpacity
+                    onPress={() => useStatus.getState().setShowLyrics2()}
+                    style={[
+                        styles.options,
+                        {
+                            borderColor: showLyrics2
+                                ? activeLyricColor
+                                : "white",
+                        },
+                    ]}
+                >
+                    <MaterialCommunityIcons
+                        name="music-circle"
+                        size={OPTIONS_LYRIC_ICON_SIZE}
+                        color={showLyrics2 ? activeLyricColor : "white"}
+                    />
+                    <Text
+                        adjustsFontSizeToFit
+                        numberOfLines={1}
+                        style={styles.optionsText}
+                    >
+                        lyric 2
+                    </Text>
+                </TouchableOpacity>
+            )}
+        </View>
+    );
+};
+
+const OptionsContainer = ({ lightVibrant }) => {
+    return (
         <View style={styles.optionsContainer}>
             <View>
-                {displayedArtist && (
-                    <TouchableOpacity
-                        onPress={handleShowArtist}
-                        style={[
-                            styles.options,
-                            { borderColor: activeLyricColor }
-                        ]}
-                    >
-                        <Feather
-                            name="user"
-                            size={OPTIONS_USER_ICON_SIZE}
-                            color={"white"}
-                        />
-                        <Text
-                            adjustsFontSizeToFit
-                            numberOfLines={1}
-                            style={styles.optionsText}
-                        >
-                            {displayedArtist}
-                        </Text>
-                    </TouchableOpacity>
-                )}
+                <ArtistPill lightVibrant={lightVibrant} />
             </View>
-
-            <View style={styles.right}>
-                {track?.synced && showLyrics1 && (
-                    <TouchableOpacity
-                        onPress={setShowSyncedLyric}
-                        style={[
-                            styles.options,
-                            {
-                                borderColor: showSyncedLyric
-                                    ? activeLyricColor
-                                    : "white"
-                            }
-                        ]}
-                    >
-                        <MaterialCommunityIcons
-                            name="music-circle"
-                            size={OPTIONS_LYRIC_ICON_SIZE}
-                            color={"white"}
-                        />
-                        <Text
-                            adjustsFontSizeToFit
-                            numberOfLines={1}
-                            style={styles.optionsText}
-                        >
-                            sync
-                        </Text>
-                    </TouchableOpacity>
-                )}
-
-                {track?.lyrics?.length > 0 && (
-                    <TouchableOpacity
-                        onPress={setShowLyrics1}
-                        style={[
-                            styles.options,
-                            {
-                                borderColor: showLyrics1
-                                    ? activeLyricColor
-                                    : "white"
-                            }
-                        ]}
-                    >
-                        <MaterialCommunityIcons
-                            name="music-circle"
-                            size={OPTIONS_LYRIC_ICON_SIZE}
-                            color={"white"}
-                        />
-                        <Text
-                            adjustsFontSizeToFit
-                            numberOfLines={1}
-                            style={styles.optionsText}
-                        >
-                            Lyric 1
-                        </Text>
-                    </TouchableOpacity>
-                )}
-
-                {track?.lyricsAsText?.length > 0 && (
-                    <TouchableOpacity
-                        onPress={setShowLyrics2}
-                        style={[
-                            styles.options,
-                            {
-                                borderColor: showLyrics2
-                                    ? activeLyricColor
-                                    : "white"
-                            }
-                        ]}
-                    >
-                        <MaterialCommunityIcons
-                            name="music-circle"
-                            size={OPTIONS_LYRIC_ICON_SIZE}
-                            color={showLyrics2 ? activeLyricColor : "white"}
-                        />
-                        <Text
-                            adjustsFontSizeToFit
-                            numberOfLines={1}
-                            style={styles.optionsText}
-                        >
-                            lyric 2
-                        </Text>
-                    </TouchableOpacity>
-                )}
-            </View>
+            <LyricTogglePills lightVibrant={lightVibrant} />
         </View>
     );
 };
@@ -163,13 +174,13 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "space-between",
         paddingHorizontal: OPTIONS_PADDING_X,
-        height: OPTIONS_CONTAINER_HEIGHT
+        height: OPTIONS_CONTAINER_HEIGHT,
     },
     right: {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: OPTIONS_RIGHT_GAP
+        gap: OPTIONS_RIGHT_GAP,
     },
     options: {
         paddingHorizontal: OPTIONS_PILL_PADDING_X,
@@ -178,15 +189,15 @@ const styles = StyleSheet.create({
         borderRadius: OPTIONS_PILL_RADIUS,
         flexDirection: "row",
         alignItems: "center",
-        gap: 3
+        gap: 3,
     },
     optionsText: {
         color: "white",
         fontSize: OPTIONS_TEXT_SIZE,
         lineHeight: OPTIONS_TEXT_LINE_HEIGHT,
         includeFontPadding: false,
-        fontWeight: "600"
-    }
+        fontWeight: "600",
+    },
 });
 
 export default OptionsContainer;

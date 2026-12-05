@@ -128,11 +128,27 @@ export const usePlayer = create((set, get) => {
     playlistControllers: {},
 
     setPlaylistController: (id, controller) => {
-      set((state) => ({
-        playlistControllers: { ...state.playlistControllers, [id]: controller },
-      }));
+      if (get().playlistControllers[id] !== controller) {
+        set((state) => ({
+          playlistControllers: { ...state.playlistControllers, [id]: controller },
+        }));
+      }
       const { player, currentPlaylistId } = get();
       if (player && id === currentPlaylistId) {
+        setLoopMode(player, get().getEffectiveLoopMode());
+      }
+    },
+
+    unregisterPlaylistController: (id) => {
+      const current = get().playlistControllers;
+      if (!current[id]) return;
+      const { [id]: _, ...rest } = current;
+      set({ playlistControllers: rest });
+    },
+
+    syncLoopMode: (id) => {
+      const { player, currentPlaylistId } = get();
+      if (player && (!id || id === currentPlaylistId)) {
         setLoopMode(player, get().getEffectiveLoopMode());
       }
     },

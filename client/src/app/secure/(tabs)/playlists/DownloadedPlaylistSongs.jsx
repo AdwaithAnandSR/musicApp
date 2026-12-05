@@ -1,22 +1,20 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, Animated, Alert } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
-import { useLocalSearchParams, router } from 'expo-router';
-import { useFocusEffect } from 'expo-router';
+import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
 import {
     Host,
     DockedSearchBar,
-    SearchBar,
     Text as ComposeText
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
 import Header from "@components/ListHeader.jsx";
 import ListItem from "@components/ListItem.jsx";
-import PopUpOptions from "@components/PopUpOptions.jsx";
 import { getDownloadedSongs, deleteDownloadedPlaylist } from "@services/downloads/downloadService.js";
 import { usePlayer } from "@store/player.js";
 import { useAppStatus, useDownloadStatus } from "@store/appState.store.js";
+import { filterSongsByQuery } from "@utils/playlistUtils.js";
 
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
 const HEADER_HEIGHT = 250;
@@ -32,7 +30,6 @@ const DownloadedPlaylistSongs = () => {
     const playlistName = params.playlistName || currentSelectedPlaylist?.name || "Downloaded Playlist";
     const [downloadedSongsState, setDownloadedSongsState] = useState([]);
 
-    const [searchQuery, setSearchQuery] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
     const searchTimeout = useRef(null);
 
@@ -45,7 +42,7 @@ const DownloadedPlaylistSongs = () => {
     const [syncedDownloading, setSyncedDownloading] = useState(downloadingPlaylistSongs);
     const loadPromiseRef = useRef(null);
 
-    const loadSongs = useCallback(() => {
+    const loadSongs = () => {
         if (!playlistId) return Promise.resolve();
         if (loadPromiseRef.current?.playlistId === playlistId) {
             return loadPromiseRef.current.promise;
@@ -67,13 +64,27 @@ const DownloadedPlaylistSongs = () => {
         };
         request.promise.then(clearRequest, clearRequest);
         return request.promise;
-    }, [playlistId]);
+    };
 
     const downloadVersion = useDownloadStatus(state => state.downloadVersion);
+    const lastSyncRef = useRef({ downloadVersion, playlistId });
 
     useEffect(() => {
+        if (
+            lastSyncRef.current.downloadVersion === downloadVersion &&
+            lastSyncRef.current.playlistId === playlistId
+        ) {
+            return;
+        }
+        lastSyncRef.current = { downloadVersion, playlistId };
         loadSongs();
-    }, [downloadVersion, loadSongs]);
+    }, [downloadVersion, playlistId]);
+
+    useEffect(() => {
+        return () => {
+            if (searchTimeout.current) clearTimeout(searchTimeout.current);
+        };
+    }, []);
 
     useEffect(() => {
         if (downloadingPlaylistSongs === syncedDownloading) return;
@@ -90,7 +101,7 @@ const DownloadedPlaylistSongs = () => {
         });
 
         return () => { isMounted = false; };
-    }, [downloadingPlaylistSongs, syncedDownloading, loadSongs]);
+    }, [downloadingPlaylistSongs, syncedDownloading, playlistId]);
 
     const songs = [...downloadedSongsState];
     const downloadedIdSet = new Set(downloadedSongsState.map(s => s.id || s._id));
@@ -103,7 +114,6 @@ const DownloadedPlaylistSongs = () => {
 
     const handleSearchChange = (query) => {
         const text = typeof query === "string" ? query : "";
-        setSearchQuery(text);
         if (searchTimeout.current) clearTimeout(searchTimeout.current);
         if (!text.trim()) {
             setDebouncedSearch("");
@@ -115,13 +125,7 @@ const DownloadedPlaylistSongs = () => {
     };
 
     const cleanSearch = debouncedSearch.trim().toLowerCase();
-    const displayedSongs = cleanSearch
-        ? songs.filter(song => {
-              const title = song.title?.toLowerCase() || "";
-              const artist = song.artist?.toLowerCase() || "";
-              return title.includes(cleanSearch) || artist.includes(cleanSearch);
-          })
-        : songs;
+    const displayedSongs = filterSongsByQuery(songs, cleanSearch);
 
     useFocusEffect(
         useCallback(() => {
@@ -192,7 +196,6 @@ const DownloadedPlaylistSongs = () => {
             <AnimatedFlashList
                 ref={flashListRef}
                 data={displayedSongs}
-                estimatedItemSize={60}
                 keyExtractor={item => item.id || item._id}
                 renderItem={({ item }) => (
                     <ListItem

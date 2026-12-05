@@ -1,10 +1,11 @@
-import { useRef, useEffect, useMemo } from "react";
+import { useRef, useEffect } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 
 import SyncedRenderItem from "@components/fullView/LyricRenderItem.jsx";
 import { useStatus } from "@store/appState.store.js";
 import { useProgress } from "@store/player";
+import { findActiveLyricIndex } from "@utils/lyricsUtils.js";
 
 const LyricItemAsText = ({ item }) => {
     return (
@@ -15,29 +16,12 @@ const LyricItemAsText = ({ item }) => {
 };
 
 const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
-    const showLyrics1 = useStatus(state => state.showLyrics1);
-    const showLyrics2 = useStatus(state => state.showLyrics2);
-    const showSyncedLyric = useStatus(state => state.showSyncedLyric);
-    const setCurrentLyricIndex = useStatus(state => state.setCurrentLyricIndex);
-    const resetShowLyrics = useStatus(state => state.resetShowLyrics);
+    const showLyrics1 = useStatus((state) => state.showLyrics1);
+    const showLyrics2 = useStatus((state) => state.showLyrics2);
+    const showSyncedLyric = useStatus((state) => state.showSyncedLyric);
 
     const lyricsRef = useRef();
     const lastIndexRef = useRef(-1);
-
-    // Memoize the data array so FlashList doesn't re-diff on every render
-    const syncedData = useMemo(() => {
-        if (!track?.lyrics || track.lyrics.length === 0) return [];
-        return [
-            { end: -1, start: -1, line: "" },
-            ...track.lyrics,
-            { end: -1, start: -1, line: "" }
-        ];
-    }, [track?.lyrics]);
-
-    const textData = useMemo(() => {
-        if (!track?.lyricsAsText || track.lyricsAsText.length === 0) return [];
-        return ["", ...track.lyricsAsText, ""];
-    }, [track?.lyricsAsText]);
 
     // Track lyric progress without subscribing React state to 2 Hz position ticks
     useEffect(() => {
@@ -45,70 +29,41 @@ const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
             !showSyncedLyric ||
             !Array.isArray(track?.lyrics) ||
             track.lyrics.length === 0
-        )
+        ) {
             return;
+        }
 
         const lyrics = track.lyrics;
 
         const unsubscribe = useProgress.subscribe((state, prevState) => {
             if (state.position === prevState?.position) return;
-            const currentTime = state.position;
 
-            let index = -1;
-
-            // Start searching from the last known index for O(1) in normal playback
-            const start = Math.max(0, lastIndexRef.current);
-            for (let i = start; i < lyrics.length; i++) {
-                const item = lyrics[i];
-                if (!item) continue;
-                const nextItem = lyrics[i + 1];
-                const startTime = (item.start ?? 0) - 0.5;
-                const endTime = nextItem
-                    ? (nextItem.start ?? 0) - 0.5
-                    : (item.end ?? startTime + 10);
-                if (currentTime >= startTime && currentTime < endTime) {
-                    index = i;
-                    break;
-                }
-            }
-
-            // If not found forward (e.g. user seeked backward), search from start
-            if (index === -1 && start > 0) {
-                for (let i = 0; i < start; i++) {
-                    const item = lyrics[i];
-                    if (!item) continue;
-                    const nextItem = lyrics[i + 1];
-                    const startTime = (item.start ?? 0) - 0.5;
-                    const endTime = nextItem
-                        ? (nextItem.start ?? 0) - 0.5
-                        : (item.end ?? startTime + 10);
-                    if (currentTime >= startTime && currentTime < endTime) {
-                        index = i;
-                        break;
-                    }
-                }
-            }
+            const index = findActiveLyricIndex(
+                lyrics,
+                state.position,
+                lastIndexRef.current,
+            );
 
             if (index !== -1 && index !== useStatus.getState().currentLyricIndex) {
                 lastIndexRef.current = index;
-                setCurrentLyricIndex(index);
+                useStatus.getState().setCurrentLyricIndex(index);
             }
         });
 
         return () => {
             unsubscribe();
         };
-    }, [track?.lyrics, showSyncedLyric, setCurrentLyricIndex]);
+    }, [track?.lyrics, showSyncedLyric]);
 
     useEffect(() => {
         if (!showSyncedLyric) return;
 
-        const scrollToCurrentIndex = index => {
+        const scrollToCurrentIndex = (index) => {
             if (index < 0) return;
             lyricsRef.current?.scrollToIndex({
                 index: index + 1,
                 animated: true,
-                viewPosition: 0.3
+                viewPosition: 0.3,
             });
         };
 
@@ -124,17 +79,25 @@ const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
     useEffect(() => {
         lastIndexRef.current = -1;
         if (!track?._id && !track?.id) {
-            resetShowLyrics();
+            useStatus.getState().resetShowLyrics();
         }
-    }, [track?._id, track?.id, resetShowLyrics]);
+    }, [track?._id, track?.id]);
 
-    if (!showLyrics1 && !showLyrics2 && !showSyncedLyric) return;
+    if (!showLyrics1 && !showLyrics2 && !showSyncedLyric) return null;
 
     const data =
         showLyrics1 || showSyncedLyric
-            ? syncedData
+            ? track?.lyrics?.length
+                ? [
+                      { end: -1, start: -1, line: "" },
+                      ...track.lyrics,
+                      { end: -1, start: -1, line: "" },
+                  ]
+                : []
             : showLyrics2
-              ? textData
+              ? track?.lyricsAsText?.length
+                  ? ["", ...track.lyricsAsText, ""]
+                  : []
               : [];
 
     if (data.length === 0) return null;
@@ -144,8 +107,8 @@ const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
             style={[
                 styles.container,
                 {
-                    backgroundColor: !showVideo ? "#000000b0" : "transparent"
-                }
+                    backgroundColor: !showVideo ? "#000000b0" : "transparent",
+                },
             ]}
         >
             <FlashList
@@ -180,20 +143,19 @@ const styles = StyleSheet.create({
         top: "50%",
         left: "50%",
         transform: [{ translateX: "-50%" }, { translateY: "-50%" }],
-
-        paddingHorizontal: "2%"
+        paddingHorizontal: "2%",
     },
     lyricCont: {
         width: "100%",
         height: 100,
-        justifyContent: "center"
+        justifyContent: "center",
     },
     lyricText: {
         color: "white",
         textAlign: "center",
         fontWeight: "bold",
-        fontSize: 28
-    }
+        fontSize: 28,
+    },
 });
 
 export default LyricsView;

@@ -632,6 +632,11 @@ export const executeChangePlaylistAndPlay = async ({
     randomSeed,
     setPlaylistController: getState().setPlaylistController,
     clearPlaylistController: (id) => {
+      const unregister = getState().unregisterPlaylistController;
+      if (unregister) {
+        unregister(id);
+        return;
+      }
       const { playlistControllers } = getState();
       if (playlistControllers[id]) {
         const { [id]: _, ...rest } = playlistControllers;

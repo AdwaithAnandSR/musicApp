@@ -8,25 +8,24 @@ import {
     Host,
     LoadingIndicator as Loader,
     DockedSearchBar,
-    SearchBar,
     Text as ComposeText
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
 import DownloadOptionsModal from "@components/playlists/DownloadOptionsModal.jsx";
-import {
-    downloadPlaylistSongs,
-    getDownloadedSongs
-} from "@services/downloads/downloadService.js";
-import Toast from "@services/Toast.js";
-
-import { useAppStatus, useDownloadStatus } from "@store/appState.store.js";
+import { downloadPendingPlaylistSongs } from "@controllers/downloads/downloadActions.js";
+import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
+import { useAppStatus } from "@store/appState.store.js";
 import { usePlayer } from "@store/player";
 import { getPlaylistSongs } from "@controllers/playlists/fetch";
 import queryClient from "@services/queryClient";
+import {
+    filterSongsByQuery,
+    getRecentlyAddedHeaderLabel,
+    normalizeSongs
+} from "@utils/playlistUtils.js";
 
 import ListItem from "@components/ListItem.jsx";
-import PopUpOptions from "@components/PopUpOptions.jsx";
 import Header from "@components/ListHeader.jsx";
 
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
@@ -34,13 +33,28 @@ const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
 const limit = 50,
     HEADER_HEIGHT = 250;
 
+const RecentlyAddedSeparator = ({ leadingItem, trailingItem }) => {
+    if (!leadingItem || !trailingItem) return null;
+
+    const leadingLabel = getRecentlyAddedHeaderLabel(leadingItem.createdAt);
+    const trailingLabel = getRecentlyAddedHeaderLabel(trailingItem.createdAt);
+
+    if (leadingLabel && trailingLabel && leadingLabel !== trailingLabel) {
+        return (
+            <View style={styles.headerContainer}>
+                <Text style={styles.headerText}>{trailingLabel}</Text>
+            </View>
+        );
+    }
+    return null;
+};
+
 const PlaylistSongs = () => {
     const [scrollY] = useState(() => new Animated.Value(0));
     const flashListRef = useRef();
     const { playlistId, playlistName, artistName } = useLocalSearchParams();
     const computedPlaylistId = artistName ? `artist_${artistName}` : playlistId;
 
-    const [searchQuery, setSearchQuery] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
     const searchTimeout = useRef(null);
 
@@ -97,7 +111,6 @@ const PlaylistSongs = () => {
         fetchNextPage,
         hasNextPage,
         isFetchingNextPage,
-        refetch,
         isFetching
     } = useInfiniteQuery({
         queryKey,
@@ -115,22 +128,12 @@ const PlaylistSongs = () => {
         getNextPageParam: lastPage => lastPage?.nextCursor ?? undefined,
 
         select: data =>
-            data.pages.flatMap(
-                page =>
-                    page.musics?.map(({ _id, cover, ...rest }) => ({
-                        id: _id,
-                        _id,
-                        artwork: cover,
-                        cover,
-                        ...rest
-                    })) || []
-            )
+            data.pages.flatMap(page => normalizeSongs(page.musics))
     });
 
     // Handle search query change with 300ms debounce
-    const handleSearchChange = (query) => {
+    const handleSearchChange = query => {
         const text = typeof query === "string" ? query : "";
-        setSearchQuery(text);
         hasUserScrolled.current = false;
         scrollOffsetY.current = 0;
         onEndReachedCalledDuringMomentum.current = false;
@@ -143,6 +146,12 @@ const PlaylistSongs = () => {
             }, 300);
         }
     };
+
+    useEffect(() => {
+        return () => {
+            if (searchTimeout.current) clearTimeout(searchTimeout.current);
+        };
+    }, []);
 
     useEffect(() => {
         hasUserScrolled.current = false;
@@ -159,13 +168,7 @@ const PlaylistSongs = () => {
     const cleanSearch = debouncedSearch.trim().toLowerCase();
 
     // 1. First search among already loaded playlist songs
-    const localMatches = cleanSearch
-        ? songs.filter(song => {
-              const title = song.title?.toLowerCase() || "";
-              const artist = song.artist?.toLowerCase() || "";
-              return title.includes(cleanSearch) || artist.includes(cleanSearch);
-          })
-        : [];
+    const localMatches = cleanSearch ? filterSongsByQuery(songs, cleanSearch) : [];
 
     // 2. Only if not found among loaded songs (and search query is not empty), make server request
     const isSearchingServer = Boolean(cleanSearch && localMatches.length === 0);
@@ -183,15 +186,7 @@ const PlaylistSongs = () => {
                 search: cleanSearch,
                 signal
             });
-            return (
-                data?.musics?.map(({ _id, cover, ...rest }) => ({
-                    id: _id,
-                    _id,
-                    artwork: cover,
-                    cover,
-                    ...rest
-                })) || []
-            );
+            return normalizeSongs(data?.musics);
         },
         enabled: isSearchingServer
     });
@@ -235,9 +230,10 @@ const PlaylistSongs = () => {
         const newSeed = Math.random();
         const newQueryKey = [computedPlaylistId, "random", newSeed];
         let targetTracks = [];
+        let data = null;
 
         try {
-            const data = await queryClient.fetchInfiniteQuery({
+            data = await queryClient.fetchInfiniteQuery({
                 queryKey: newQueryKey,
                 queryFn: ({ pageParam = null }) =>
                     getPlaylistSongs({
@@ -251,18 +247,13 @@ const PlaylistSongs = () => {
                 initialPageParam: null,
                 getNextPageParam: lastPage => lastPage?.nextCursor ?? undefined
             });
-
-            const firstPage = data?.pages?.[0];
-            targetTracks =
-                firstPage?.musics?.map(({ _id, cover, ...rest }) => ({
-                    id: _id,
-                    _id,
-                    artwork: cover,
-                    cover,
-                    ...rest
-                })) || [];
         } catch (err) {
             console.log("Error in handlePlayShuffled fetch:", err);
+        }
+
+        if (data) {
+            const firstPage = data.pages?.[0];
+            targetTracks = normalizeSongs(firstPage?.musics);
         }
 
         setSeed(newSeed);
@@ -298,64 +289,21 @@ const PlaylistSongs = () => {
         }
     };
 
-    useEffect(() => {
-        usePlayer.getState().setPlaylistController(computedPlaylistId, {
-            fetchNextPage,
-            getHasNextPage: () => hasNextPage,
-            getIsFetchingNextPage: () => isFetchingNextPage
-        });
-        return () => {
-            const { playlistControllers } = usePlayer.getState();
-            if (playlistControllers[computedPlaylistId]) {
-                const { [computedPlaylistId]: _, ...rest } = playlistControllers;
-                usePlayer.setState({ playlistControllers: rest });
-            }
-        };
-    }, [computedPlaylistId, fetchNextPage, hasNextPage, isFetchingNextPage]);
+    usePlaylistControllerRegistration(computedPlaylistId, {
+        fetchNextPage,
+        hasNextPage,
+        isFetchingNextPage
+    });
 
     useEffect(() => {
+        const list = flashListRef.current;
+        if (!list) return;
         try {
-            flashListRef.current?.scrollToOffset({ offset: 0, animated: true });
+            list.scrollToOffset({ offset: 0, animated: true });
         } catch (e) {}
     }, [isRandom, seed]);
 
     const isRecentlyAdded = playlistId === "6a3e689cfba948ae55682fe3";
-
-    const getHeaderLabel = dateString => {
-        if (!dateString) return null;
-        const date = new Date(dateString);
-        const today = new Date();
-        const yesterday = new Date();
-        yesterday.setDate(yesterday.getDate() - 1);
-
-        const isSameDate = (d1, d2) =>
-            d1.getFullYear() === d2.getFullYear() &&
-            d1.getMonth() === d2.getMonth() &&
-            d1.getDate() === d2.getDate();
-
-        if (isSameDate(date, today)) return "Today";
-        if (isSameDate(date, yesterday)) return "Yesterday";
-        return date.toLocaleDateString("en-US", {
-            month: "long",
-            year: "numeric"
-        });
-    };
-
-    const ItemSeparator = ({ leadingItem, trailingItem }) => {
-        if (!isRecentlyAdded || !leadingItem || !trailingItem) return null;
-
-        const leadingLabel = getHeaderLabel(leadingItem.createdAt);
-        const trailingLabel = getHeaderLabel(trailingItem.createdAt);
-
-        if (leadingLabel && trailingLabel && leadingLabel !== trailingLabel) {
-            return (
-                <View style={styles.headerContainer}>
-                    <Text style={styles.headerText}>{trailingLabel}</Text>
-                </View>
-            );
-        }
-        return null;
-    };
 
     const scrollToMiddle = targetIndex => {
         if (typeof targetIndex === "number") {
@@ -386,59 +334,38 @@ const PlaylistSongs = () => {
         }
     };
 
-    const handleDownloadSelect = async (numSongs, concurrency = 1, downloadVideo = false) => {
-        if (!songs || songs.length === 0) {
-            Toast.show("No songs to download", "error");
-            return;
-        }
+    const handleDownloadSelect = (numSongs, concurrency = 1, downloadVideo = false) =>
+        downloadPendingPlaylistSongs({
+            computedPlaylistId,
+            playlistName,
+            description,
+            artistName,
+            cover: currentSelectedPlaylist?.cover || null,
+            songs,
+            numSongs,
+            concurrency,
+            downloadVideo
+        });
 
-        try {
-            const downloadedSongs = await getDownloadedSongs(computedPlaylistId);
-            const downloadedIds = new Set(
-                downloadedSongs.map(s => s.id || s._id)
-            );
-            const downloadingTasks = useDownloadStatus.getState().downloadTasks;
-
-            const pendingSongs = songs.filter(s => {
-                const sId = s.id || s._id;
-                return (
-                    !downloadedIds.has(sId) &&
-                    !downloadingTasks[`${computedPlaylistId}:${sId}`]
-                );
-            });
-
-            if (pendingSongs.length === 0) {
-                Toast.show("All songs already downloaded", "info");
-                return;
+    useEffect(() => {
+        const listenerId = scrollY.addListener(({ value: y }) => {
+            if (useAppStatus.getState().popUpOption.y !== -1) {
+                useAppStatus.getState().setPopUpOption(-1, null, null);
             }
-
-            const playlistToSave = {
-                id: computedPlaylistId,
-                _id: computedPlaylistId,
-                name: playlistName,
-                cover: currentSelectedPlaylist?.cover || null,
-                desc: description,
-                artistName
-            };
-
-            const songsToDownload = pendingSongs.slice(0, numSongs);
-
-            await downloadPlaylistSongs(
-                playlistToSave,
-                songsToDownload,
-                concurrency,
-                (current, total, progress) => {
-                    // progress tracking
-                },
-                downloadVideo
-            );
-            Toast.show("Download Complete!", "success");
-        } catch (error) {
-            Toast.show("Download Failed", "error");
-        }
-    };
+            scrollOffsetY.current = y;
+            if (y > 20) {
+                hasUserScrolled.current = true;
+            }
+        });
+        return () => {
+            scrollY.removeListener(listenerId);
+        };
+    }, [scrollY]);
 
     const handleScrollBeginDrag = () => {
+        if (useAppStatus.getState().popUpOption.y !== -1) {
+            useAppStatus.getState().setPopUpOption(-1, null, null);
+        }
         hasUserScrolled.current = true;
         onEndReachedCalledDuringMomentum.current = false;
     };
@@ -502,7 +429,7 @@ const PlaylistSongs = () => {
                         randomSeed={seed}
                     />
                 )}
-                ItemSeparatorComponent={ItemSeparator}
+                ItemSeparatorComponent={isRecentlyAdded ? RecentlyAddedSeparator : null}
                 ListHeaderComponent={
                     <View>
                         <View style={styles.searchContainer}>
@@ -527,7 +454,7 @@ const PlaylistSongs = () => {
                         {isRecentlyAdded && displayedSongs.length > 0 && (
                             <View style={styles.headerContainer}>
                                 <Text style={styles.headerText}>
-                                    {getHeaderLabel(displayedSongs[0].createdAt)}
+                                    {getRecentlyAddedHeaderLabel(displayedSongs[0].createdAt)}
                                 </Text>
                             </View>
                         )}
@@ -569,21 +496,7 @@ const PlaylistSongs = () => {
                 }}
                 onScroll={Animated.event(
                     [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-                    {
-                        useNativeDriver: true,
-                        listener: (event) => {
-                            if (useAppStatus.getState().popUpOption.y !== -1) {
-                                useAppStatus
-                                    .getState()
-                                    .setPopUpOption(-1, null, null);
-                            }
-                            const y = event?.nativeEvent?.contentOffset?.y ?? 0;
-                            scrollOffsetY.current = y;
-                            if (y > 20) {
-                                hasUserScrolled.current = true;
-                            }
-                        }
-                    }
+                    { useNativeDriver: true }
                 )}
                 scrollEventThrottle={16}
                 refreshing={isFetching && !isFetchingNextPage && !isLoading}

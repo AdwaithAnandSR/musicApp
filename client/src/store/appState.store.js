@@ -6,8 +6,8 @@ import { getUser, setUser, removeUser } from "@services/storage";
 // which is required to detect single-device invalidation.
 export const useAppStatus = create(set => ({
     user: getUser() ?? {},
+    isAuthenticated: false,
     currentSelectedPlaylist: {},
-    isTimerSelecting: false,
     popUpOption: {
         y: -1,
         songId: null,
@@ -27,24 +27,35 @@ export const useAppStatus = create(set => ({
     setIsAuthenticated: val => set(() => ({ isAuthenticated: val })),
     setCurrentSelectedPlaylist: playlist =>
         set({ currentSelectedPlaylist: playlist }),
-    toggleTimerSelect: () =>
-        set(state => ({ isTimerSelecting: !state.isTimerSelecting })),
     setPopUpOption: (y, songId, playId, song = null) =>
         set({ popUpOption: { y, songId, playId, song } })
 }));
 
 export const useMultiSelect = create((set, get) => ({
     selectedSongs: [],
-    reset: () => set(() => ({ selectedSongs: [] })),
+    selectedIds: {},
+    reset: () => set(() => ({ selectedSongs: [], selectedIds: {} })),
     updateSelectedSongs: item => {
         if (!item) return;
         const itemId = item.id || item._id;
+        if (!itemId) return;
         set(state => {
-            const exists = state.selectedSongs.some(i => (i.id || i._id) === itemId);
-            const updated = exists
-                ? state.selectedSongs.filter(i => (i.id || i._id) !== itemId)
-                : [...state.selectedSongs, item];
-            return { selectedSongs: updated };
+            if (state.selectedIds[itemId]) {
+                const { [itemId]: _, ...restIds } = state.selectedIds;
+                return {
+                    selectedSongs: state.selectedSongs.filter(
+                        i => (i.id || i._id) !== itemId
+                    ),
+                    selectedIds: restIds
+                };
+            }
+            return {
+                selectedSongs: [...state.selectedSongs, item],
+                selectedIds: {
+                    ...state.selectedIds,
+                    [itemId]: true
+                }
+            };
         });
     }
 }));
@@ -123,6 +134,7 @@ export const useDownloadStatus = create((set, get) => ({
             const newSongsFiltered = songsWithState.filter(
                 newSong => !existingSongs.find(es => (es.id || es._id) === (newSong.id || newSong._id))
             );
+            if (newSongsFiltered.length === 0) return state;
             
             const newDownloadingSongs = { ...state.downloadingSongs };
             newSongsFiltered.forEach(song => {
@@ -143,20 +155,20 @@ export const useDownloadStatus = create((set, get) => ({
             const playlistSongs = state.downloadingPlaylists[playlistId];
             if (!playlistSongs) return state;
 
-            // Mutate the target song in-place so the downloadingPlaylists array
-            // reference stays stable — subscribers to the array won't re-render.
-            // Per-song progress is read from downloadingSongs by ListItem.
-            const target = playlistSongs.find(s => (s.id || s._id) === songId);
-            if (target) {
-                Object.assign(target, progressData);
+            // Keep downloadingPlaylists immutable; live progress/status lives exclusively in downloadingSongs.
+            const nextStatus = progressData?.status || 'downloading';
+            const nextProgress = progressData?.progress || 0;
+            const prev = state.downloadingSongs[songId];
+            if (prev?.status === nextStatus && prev?.progress === nextProgress) {
+                return state;
             }
 
             return {
                 downloadingSongs: {
                     ...state.downloadingSongs,
                     [songId]: {
-                        status: progressData.status || 'downloading',
-                        progress: progressData.progress || 0
+                        status: nextStatus,
+                        progress: nextProgress
                     }
                 }
             };
@@ -168,6 +180,12 @@ export const useDownloadStatus = create((set, get) => ({
             if (!playlistSongs) return state;
             
             const newPlaylistSongs = playlistSongs.filter(s => (s.id || s._id) !== songId);
+            if (
+                newPlaylistSongs.length === playlistSongs.length &&
+                !(songId in state.downloadingSongs)
+            ) {
+                return state;
+            }
             
             const { [songId]: _, ...restDownloadingSongs } = state.downloadingSongs;
 
@@ -181,18 +199,28 @@ export const useDownloadStatus = create((set, get) => ({
         }),
         
     setDownloadingSong: (songId, status) =>
-        set(state => ({
-            downloadingSongs: {
-                ...state.downloadingSongs,
-                [songId]: {
-                    status,
-                    progress: state.downloadingSongs[songId]?.progress || 0
-                }
+        set(state => {
+            const nextProgress = state.downloadingSongs[songId]?.progress || 0;
+            if (
+                state.downloadingSongs[songId]?.status === status &&
+                state.downloadingSongs[songId]?.progress === nextProgress
+            ) {
+                return state;
             }
-        })),
+            return {
+                downloadingSongs: {
+                    ...state.downloadingSongs,
+                    [songId]: {
+                        status,
+                        progress: nextProgress
+                    }
+                }
+            };
+        }),
         
     removeDownloadingSong: (songId) =>
         set(state => {
+            if (!(songId in state.downloadingSongs)) return state;
             const { [songId]: _, ...rest } = state.downloadingSongs;
             return { downloadingSongs: rest };
         })

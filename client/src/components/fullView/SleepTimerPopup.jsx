@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect } from "react";
 import {
     View,
     StyleSheet,
@@ -74,13 +74,11 @@ const SleepTimerPopup = ({
     }, [visible]);
 
     useEffect(() => {
+        if (!visible) return;
         const onBackPress = () => {
-            if (visible) {
-                popupScale.value = withTiming(0, { duration: 100 });
-                if (onClose) onClose();
-                return true;
-            }
-            return false;
+            popupScale.value = withTiming(0, { duration: 100 });
+            if (onClose) onClose();
+            return true;
         };
 
         const subscription = BackHandler.addEventListener(

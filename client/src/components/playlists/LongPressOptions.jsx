@@ -1,4 +1,4 @@
-import React, { useEffect, useCallback } from "react";
+import React, { useEffect } from "react";
 import {
     View,
     Text,
@@ -31,12 +31,12 @@ const LongPressOptions = ({ id, visible, onClose, isLocal, playlistName }) => {
     const translateY = useSharedValue(300);
     const backdropOpacity = useSharedValue(0);
 
-    const close = useCallback(() => {
+    const close = () => {
         translateY.value = withTiming(300, { duration: 200 });
         backdropOpacity.value = withTiming(0, { duration: 200 }, () => {
             runOnJS(onClose)();
         });
-    }, [onClose]);
+    };
 
     useEffect(() => {
         if (visible) {

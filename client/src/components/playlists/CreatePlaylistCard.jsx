@@ -1,4 +1,4 @@
-import React, { memo } from "react";
+import React from "react";
 import {
     View,
     Text,
@@ -103,4 +103,4 @@ const styles = StyleSheet.create({
     }
 });
 
-export default memo(CreatePlaylistCard);
+export default CreatePlaylistCard;

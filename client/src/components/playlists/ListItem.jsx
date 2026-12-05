@@ -1,4 +1,4 @@
-import { useState, memo } from "react";
+import { useState } from "react";
 import {
     View,
     Text,
@@ -22,15 +22,32 @@ const AnimatedExpoImage = Animated.createAnimatedComponent(Image);
 const CARD_HEIGHT = 150;
 const CARD_MARGIN = 15;
 
+const AddToPlaylistButton = ({ playlistId }) => {
+    const isSelecting = useMultiSelect(
+        state => state.selectedSongs.length > 0
+    );
+
+    if (!isSelecting) return null;
+
+    return (
+        <TouchableOpacity
+            onPress={() =>
+                addSongsToPlaylist({
+                    id: playlistId,
+                    selectedSongs: useMultiSelect.getState().selectedSongs,
+                    reset: () => useMultiSelect.getState().reset()
+                })
+            }
+            style={styles.btn}
+        >
+            <Entypo name="plus" size={15} color="white" />
+            <Text style={styles.text}>Add</Text>
+        </TouchableOpacity>
+    );
+};
+
 const ListItem = ({ item, index = 0, scrollY }) => {
     const [showOptions, setShowOptions] = useState(false);
-    const isSelecting = useMultiSelect(
-        state => state.selectedSongs?.length > 0
-    );
-    const setCurrentSelectedPlaylist = useAppStatus(
-        state => state.setCurrentSelectedPlaylist
-    );
-    const reset = useMultiSelect(state => state.reset);
 
     const handleLongPress = () => {
         if (
@@ -55,7 +72,7 @@ const ListItem = ({ item, index = 0, scrollY }) => {
             return;
         }
 
-        setCurrentSelectedPlaylist(item);
+        useAppStatus.getState().setCurrentSelectedPlaylist(item);
         if (item.isLocalFolder) {
             router.push({
                 pathname: "secure/playlists/DownloadedPlaylistSongs",
@@ -93,66 +110,53 @@ const ListItem = ({ item, index = 0, scrollY }) => {
     const coverUrl = item.cover;
 
     return (
-    <>
-        <TouchableOpacity
-            onPress={handleRoute}
-            onLongPress={handleLongPress}
-            style={styles.cardContainer}
-            activeOpacity={0.9}
-        >
-            <View style={styles.imageContainer}>
-                <AnimatedExpoImage
-                    source={
-                        coverUrl
-                            ? { uri: coverUrl }
-                            : require("@assets/images/DefaultImage.jpeg")
-                    }
-                    placeholder={{ blurhash: "L10U~q%M00t7%MRj00of00RjRjRj" }}
-                    contentFit="cover"
-                    transition={200}
-                    recyclingKey={item._id || item.id}
-                    style={[
-                        styles.parallaxImage,
-                        { transform: [{ translateY }] }
-                    ]}
-                />
+        <>
+            <TouchableOpacity
+                onPress={handleRoute}
+                onLongPress={handleLongPress}
+                style={styles.cardContainer}
+                activeOpacity={0.9}
+            >
+                <View style={styles.imageContainer}>
+                    <AnimatedExpoImage
+                        source={
+                            coverUrl
+                                ? { uri: coverUrl }
+                                : require("@assets/images/DefaultImage.jpeg")
+                        }
+                        placeholder={{ blurhash: "L10U~q%M00t7%MRj00of00RjRjRj" }}
+                        contentFit="cover"
+                        transition={200}
+                        recyclingKey={item._id || item.id}
+                        style={[
+                            styles.parallaxImage,
+                            { transform: [{ translateY }] }
+                        ]}
+                    />
 
-                {/* Overlay for text readability */}
-                <View style={styles.overlay}>
-                    <Text style={styles.name}>{item?.name}</Text>
-                    {isSelecting && 
-                        !item.isLocalDownloadsFolder && 
-                        item._id !== "6a3e689cfba948ae55682fe3" && 
-                        item._id !== "ARTISTS_PLAYLIST_ID" && 
-                        !item.isArtistPlaylist && (
-                        <TouchableOpacity
-                            onPress={() =>
-                                addSongsToPlaylist({
-                                    id: item._id,
-                                    selectedSongs: useMultiSelect.getState().selectedSongs,
-                                    reset
-                                })
-                            }
-                            style={styles.btn}
-                        >
-                            <Entypo name="plus" size={15} color="white" />
-                            <Text style={styles.text}>Add</Text>
-                        </TouchableOpacity>
-                    )}
+                    {/* Overlay for text readability */}
+                    <View style={styles.overlay}>
+                        <Text style={styles.name}>{item?.name}</Text>
+                        {!item.isLocalDownloadsFolder &&
+                            item._id !== "6a3e689cfba948ae55682fe3" &&
+                            item._id !== "ARTISTS_PLAYLIST_ID" &&
+                            !item.isArtistPlaylist && (
+                                <AddToPlaylistButton playlistId={item._id} />
+                            )}
+                    </View>
                 </View>
-            </View>
-        </TouchableOpacity>
+            </TouchableOpacity>
 
-        {showOptions && (
-            <LongPressOptions
-                id={item?._id}
-                visible={showOptions}
-                onClose={() => setShowOptions(false)}
-                isLocal={item?.isLocalFolder}
-                playlistName={item?.name}
-            />
-        )}
-    </>
+            {showOptions && (
+                <LongPressOptions
+                    id={item?._id}
+                    visible={showOptions}
+                    onClose={() => setShowOptions(false)}
+                    isLocal={item?.isLocalFolder}
+                    playlistName={item?.name}
+                />
+            )}
+        </>
     );
 };
 
@@ -214,4 +218,4 @@ const styles = StyleSheet.create({
     }
 });
 
-export default memo(ListItem);
+export default ListItem;

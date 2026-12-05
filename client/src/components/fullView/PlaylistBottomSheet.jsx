@@ -22,6 +22,7 @@ import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { usePlayer } from "@store/player.js";
 import queryClient from "@services/queryClient";
 import addSongsToPlaylist from "@controllers/playlists/addSongsToPlaylist.js";
+import { filterAddablePlaylists } from "@utils/playlistUtils.js";
 
 const { height: vh, width: vw } = Dimensions.get("window");
 
@@ -55,22 +56,7 @@ const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
         }
     );
 
-    const playlists = (
-        queryClient
-            .getQueryData(["playlists"])
-            ?.pages.flatMap(page => page.playlists) || []
-    ).filter(item => {
-        const name = item?.name?.toLowerCase()?.trim();
-        const id = (item?._id || item?.id || "")?.toString()?.toLowerCase();
-        return (
-            name !== "recently added" &&
-            name !== "recently-added" &&
-            name !== "recentlyadded" &&
-            id !== "recently-added" &&
-            id !== "recently_added" &&
-            id !== "recentlyadded"
-        );
-    });
+    const playlists = isOpen ? filterAddablePlaylists(queryClient) : [];
 
     const animatedStyle = useAnimatedStyle(() => ({
         transform: [{ translateY: playlistTranslateY.value }]
@@ -90,38 +76,40 @@ const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
             id: item._id || item.id,
             selectedSongs: [usePlayer.getState().currentTrack],
             reset: () => {
-                playlistTranslateY.value = withTiming(
-                    PLAYLIST_CLOSED_Y,
-                    { duration: 200 },
-                    finished => {
-                        if (finished && closeSheet) {
-                            scheduleOnRN(closeSheet);
+                playlistTranslateY.set(
+                    withTiming(
+                        PLAYLIST_CLOSED_Y,
+                        { duration: 200 },
+                        finished => {
+                            if (finished && closeSheet) {
+                                scheduleOnRN(closeSheet);
+                            }
                         }
-                    }
+                    )
                 );
             }
         });
     };
 
     const handleClose = () => {
-        playlistTranslateY.value = withTiming(
-            PLAYLIST_CLOSED_Y,
-            { duration: 200 },
-            finished => {
-                if (finished && closeSheet) {
-                    scheduleOnRN(closeSheet);
+        playlistTranslateY.set(
+            withTiming(
+                PLAYLIST_CLOSED_Y,
+                { duration: 200 },
+                finished => {
+                    if (finished && closeSheet) {
+                        scheduleOnRN(closeSheet);
+                    }
                 }
-            }
+            )
         );
     };
 
     useEffect(() => {
+        if (!isOpen) return;
         const onBackPress = () => {
-            if (isOpen) {
-                handleClose();
-                return true;
-            }
-            return false;
+            handleClose();
+            return true;
         };
 
         const subscription = BackHandler.addEventListener(
