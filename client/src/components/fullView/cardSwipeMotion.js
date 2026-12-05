@@ -5,6 +5,14 @@ export const UNDER_BASE_SCRIM = 0.5;
 export const UNDER_DRAG_MIN_SCRIM = 0.16;
 export const PARALLAX_TRANSLATE_RATIO = 0.07;
 
+export const getFrontCardMotion = (angle, cardHeight) => {
+  "worklet";
+  return {
+    translateX: (angle / 57.2958) * cardHeight * 0.52,
+    rotateZ: angle * 0.22,
+  };
+};
+
 const mix = (from, to, progress) => {
   "worklet";
   return from + (to - from) * progress;

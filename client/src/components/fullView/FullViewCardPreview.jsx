@@ -50,6 +50,7 @@ const FullViewCardPreview = ({
   repeatMode,
   isPlaying,
   isLoadingNext,
+  isActive,
   slot, // "next" | "prev" | "both" | "committed"
   cardAngle,
 }) => {
@@ -89,25 +90,7 @@ const FullViewCardPreview = ({
 
   const cardAnimatedStyle = useAnimatedStyle(() => {
     "worklet";
-    const deg = cardAngle.get();
     const motion = underlayMotion.value;
-
-    let visible = false;
-    if (slot === "committed" || slot === "both") {
-      visible = true;
-    } else if (slot === "next") {
-      visible = deg <= 0;
-    } else if (slot === "prev") {
-      visible = deg > 0;
-    }
-
-    if (!visible) {
-      return {
-        opacity: 0,
-        transform: [{ translateX: vw * 3 }],
-      };
-    }
-
     return {
       opacity: 1,
       transform: [{ translateX: motion.translateX }, { scale: motion.scale }],
@@ -125,8 +108,23 @@ const FullViewCardPreview = ({
     <Animated.View
       pointerEvents="none"
       collapsable={false}
-      style={[styles.wrapper, cardAnimatedStyle]}
+      style={[
+        styles.wrapper,
+        {zIndex: 9999,},
+        cardAnimatedStyle,
+        // { zIndex: isActive ? 1 : -10 },
+        // { zIndex: 999 },
+      ]}
+      style={[StyleSheet.absoluteFillObject]}
     >
+      {console.log(isActive)}
+
+      {/* Subtle depth shadow lifted as the active card slides away */}
+      <Animated.View
+        pointerEvents="none"
+        collapsable={false}
+        style={[styles.scrim, scrimAnimatedStyle]}
+      />
       <LinearGradient colors={[topColor, "#000000"]} style={styles.container}>
         {isLoadingNext && !track ? (
           <View style={styles.loadingFallback}>
@@ -299,13 +297,6 @@ const FullViewCardPreview = ({
           </>
         )}
       </LinearGradient>
-
-      {/* Subtle depth shadow lifted as the active card slides away */}
-      <Animated.View
-        pointerEvents="none"
-        collapsable={false}
-        style={[styles.scrim, scrimAnimatedStyle]}
-      />
     </Animated.View>
   );
 };
@@ -315,7 +306,11 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     borderRadius: 26,
     overflow: "hidden",
-    backgroundColor: "#000000",
+    left: 0,
+    top: 0,
+    width: vw,
+    height: vh,
+    backgroundColor: "yellow",
   },
   container: {
     flex: 1,

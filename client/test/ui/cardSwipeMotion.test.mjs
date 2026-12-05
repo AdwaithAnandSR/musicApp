@@ -43,6 +43,22 @@ test("underlay starts stacked and dimmed, then reaches full scale and brightness
   assert.ok(Math.abs(completed.translateX) < 1e-10);
 });
 
+test("front card translates by the real gesture distance with limited rotation", async () => {
+  const { getFrontCardMotion } = await loadMotion();
+  const height = 800;
+  const angle = -22;
+  const motion = getFrontCardMotion(angle, height);
+  const expectedTranslate = (angle / 57.2958) * height * 0.52;
+
+  assert.ok(Math.abs(motion.translateX - expectedTranslate) < 1e-10);
+  assert.equal(motion.rotateZ, angle * 0.22);
+  assert.equal(getFrontCardMotion(0, height).translateX, 0);
+
+  const completed = getFrontCardMotion(-90, height);
+  assert.ok(completed.translateX < -400);
+  assert.equal(completed.rotateZ, -90 * 0.22);
+});
+
 test("previous-card parallax is mirrored and completed motion is clamped", async () => {
   const { getUnderlayMotion, PARALLAX_TRANSLATE_RATIO } = await loadMotion();
   const width = 400;

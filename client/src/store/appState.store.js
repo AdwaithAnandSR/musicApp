@@ -54,8 +54,10 @@ export const useStatus = create(set => ({
     showLyrics2: false,
     showSyncedLyric: false,
     currentLyricIndex: -1,
+    isFullViewOpen: false,
 
     setCurrentLyricIndex: index => set({ currentLyricIndex: index }),
+    setFullViewOpen: isOpen => set({ isFullViewOpen: isOpen }),
     setShowLyrics1: () =>
         set(state => {
             const next1 = !state.showLyrics1;

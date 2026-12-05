@@ -11,6 +11,7 @@ import { getColors } from "react-native-image-colors";
 
 import handleSwipe from "@controllers/handleMinViewSwipes.js";
 import { usePlayer } from "@store/player";
+import { useStatus } from "@store/appState.store.js";
 import Equalizer from "./Equalizer.jsx";
 
 const { height: vh, width: vw } = Dimensions.get("window");
@@ -20,6 +21,7 @@ const IMG_RADIUS = IMG_SIZE / 2;
 const TAB_BAR_HEIGHT = 110;
 
 const TrackControllerMinView = () => {
+  const isFullViewOpen = useStatus((state) => state.isFullViewOpen);
   const playPause = usePlayer((state) => state.playPause);
   const [swipeStartPos, setSwipeStartPos] = useState({});
   const [colors, setColors] = useState(null);
@@ -76,6 +78,7 @@ const TrackControllerMinView = () => {
 
   return (
     <TouchableOpacity
+      pointerEvents={isFullViewOpen ? "none" : "auto"}
       activeOpacity={0.9}
       onPressIn={(e) =>
         setSwipeStartPos({
