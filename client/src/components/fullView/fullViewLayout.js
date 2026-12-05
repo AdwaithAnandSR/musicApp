@@ -1,0 +1,96 @@
+import { Dimensions } from "react-native";
+
+const { height: vh, width: vw } = Dimensions.get("window");
+
+export const VIEWPORT_WIDTH = vw;
+export const VIEWPORT_HEIGHT = vh;
+
+export const CARD_BORDER_RADIUS = 26;
+
+// NavBar
+export const NAVBAR_HEIGHT = "10%";
+export const NAVBAR_PADDING_X = vw * 0.05;
+export const NAVBAR_GAP = vw * 0.05;
+export const NAVBAR_ICON_SIZE = 24;
+
+// TrackTitle
+export const TITLE_FONT_SIZE = vw * 0.045;
+export const TITLE_LINE_HEIGHT = Math.ceil(TITLE_FONT_SIZE * 1.3);
+export const TITLE_ROW_MARGIN_TOP = vh * 0.03;
+// Lock wrapper height to 2 lines + top spacing so 1-line and 2-line titles never shift lower sections.
+export const TITLE_WRAPPER_HEIGHT = Math.max(
+  vh * 0.08,
+  TITLE_ROW_MARGIN_TOP + TITLE_LINE_HEIGHT * 2 + 4,
+);
+export const TITLE_ROW_GAP = vw * 0.015;
+export const TITLE_VIDEO_ICON_SIZE = vw * 0.04;
+
+// OptionsContainer
+export const OPTIONS_CONTAINER_HEIGHT = Math.max(vh * 0.05, 32);
+export const OPTIONS_PADDING_X = vw * 0.075;
+export const OPTIONS_RIGHT_GAP = vw * 0.03;
+export const OPTIONS_PILL_PADDING_X = vw * 0.02;
+export const OPTIONS_PILL_PADDING_Y = vh * 0.004;
+export const OPTIONS_PILL_RADIUS = 22;
+export const OPTIONS_TEXT_SIZE = 11;
+export const OPTIONS_TEXT_LINE_HEIGHT = 14;
+export const OPTIONS_USER_ICON_SIZE = 15;
+export const OPTIONS_LYRIC_ICON_SIZE = 12;
+
+// CoverArtwork
+export const ARTWORK_SIZE = vw * 0.85;
+export const ARTWORK_RADIUS = vw * 0.1;
+export const ARTWORK_MARGIN_Y = vh * 0.03;
+
+export const BLURHASH_PLACEHOLDER = {
+  blurhash:
+    "|rF?hV%2WCj[ayj[a|j[az_NaeWBj@ayfRayfQfQM{M|azj[azf6fQfQfQIpWXofj[ayj[j[fQayWCoeoeaya}j[ayfQa{oLj?j[WVj[ayayj[fQoff7azayj[ayj[j[ayofayayayj[fQj[ayayj[ayfjj[j[ayjuayj[",
+};
+
+// SliderContainer
+export const SLIDER_WIDTH = vw * 0.65;
+export const SLIDER_MARGIN_Y = vh * 0.04;
+export const SLIDER_HIT_HEIGHT = 40;
+export const SLIDER_TRACK_HEIGHT = 4;
+export const SLIDER_THUMB_SIZE = 15;
+export const SLIDER_TIME_WIDTH = 45;
+export const SLIDER_TIME_FONT_SIZE = 12;
+export const SLIDER_TIME_LINE_HEIGHT = 16;
+
+// ControllersContainer
+export const CONTROLS_HEIGHT = 60;
+export const CONTROLS_MARGIN_Y = 10;
+export const CONTROLS_ROW_WIDTH = "70%";
+export const CONTROLS_BTN_PADDING = 12;
+export const CONTROLS_PLAY_ICON_SIZE = 28;
+export const CONTROLS_PAUSE_ICON_SIZE = CONTROLS_PLAY_ICON_SIZE + 5;
+export const CONTROLS_SKIP_ICON_SIZE = 33;
+
+// Footer
+export const FOOTER_PADDING_X = 50;
+export const FOOTER_GAP = 50;
+export const FOOTER_MARGIN_TOP = 25;
+export const FOOTER_BUTTON_SIZE = 32;
+export const FOOTER_ICON_SIZE = 25;
+export const FOOTER_HEART_ICON_SIZE = FOOTER_ICON_SIZE + 5;
+
+export const formatTrackTime = (seconds) => {
+  if (!seconds || seconds < 0) return "00:00";
+  const minutes = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds - minutes * 60);
+  return (
+    (minutes < 10 ? `0${minutes}` : minutes) +
+    ":" +
+    (secs < 10 ? `0${secs}` : secs)
+  );
+};
+
+export const getTrackArtists = (artist) => {
+  if (!artist || typeof artist !== "string") return [];
+  const trimmed = artist.trim();
+  if (!trimmed || trimmed.toLowerCase() === "unknown") return [];
+  return trimmed
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part && part.toLowerCase() !== "unknown");
+};

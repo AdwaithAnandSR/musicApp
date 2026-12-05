@@ -3,7 +3,6 @@ import {
     View,
     TouchableOpacity,
     StyleSheet,
-    Dimensions,
     Text,
     ScrollView,
     Modal,
@@ -15,8 +14,14 @@ import { router } from "expo-router";
 import { usePlayer } from "@store/player.js";
 import queryClient from "@services/queryClient";
 import addSongsToPlaylist from "@controllers/playlists/addSongsToPlaylist.js";
-
-const { height: vh, width: vw } = Dimensions.get("window");
+import {
+    NAVBAR_GAP,
+    NAVBAR_HEIGHT,
+    NAVBAR_ICON_SIZE,
+    NAVBAR_PADDING_X,
+    VIEWPORT_HEIGHT,
+    VIEWPORT_WIDTH
+} from "./fullViewLayout.js";
 
 const MenuItem = ({ label, icon, onPress }) => (
     <TouchableOpacity
@@ -60,12 +65,16 @@ const NavBar = () => {
         <View style={styles.navbar}>
             <View style={styles.right}>
                 <TouchableOpacity onPress={() => router.back()}>
-                    <Entypo name="chevron-down" size={24} color="white" />
+                    <Entypo
+                        name="chevron-down"
+                        size={NAVBAR_ICON_SIZE}
+                        color="white"
+                    />
                 </TouchableOpacity>
                 <TouchableOpacity onPress={() => setShowMenu(true)}>
                     <Entypo
                         name="dots-three-vertical"
-                        size={24}
+                        size={NAVBAR_ICON_SIZE}
                         color="white"
                     />
                 </TouchableOpacity>
@@ -138,16 +147,16 @@ const NavBar = () => {
 const styles = StyleSheet.create({
     navbar: {
         width: "100%",
-        height: "10%",
+        height: NAVBAR_HEIGHT,
         flexDirection: "row",
         justifyContent: "flex-end",
         alignItems: "flex-end",
-        paddingHorizontal: vw * 0.05
+        paddingHorizontal: NAVBAR_PADDING_X
     },
     right: {
         flexDirection: "row",
         alignItems: "center",
-        gap: vw * 0.05
+        gap: NAVBAR_GAP
     },
     modalOverlay: {
         flex: 1,
@@ -157,12 +166,12 @@ const styles = StyleSheet.create({
         backgroundColor: "#000000d2",
         borderColor: "#2a2a32",
         borderWidth: 1,
-        minWidth: vw * 0.5,
-        maxWidth: vw * 0.75,
+        minWidth: VIEWPORT_WIDTH * 0.5,
+        maxWidth: VIEWPORT_WIDTH * 0.75,
         borderRadius: 18,
         position: "absolute",
-        top: vh * 0.08,
-        right: vw * 0.05,
+        top: VIEWPORT_HEIGHT * 0.08,
+        right: NAVBAR_PADDING_X,
         overflow: "hidden",
         shadowColor: "#000",
         shadowOffset: { width: 0, height: 6 },
@@ -203,7 +212,7 @@ const styles = StyleSheet.create({
     menuItem: {
         flexDirection: "row",
         alignItems: "center",
-        gap: vw * 0.02,
+        gap: VIEWPORT_WIDTH * 0.02,
         paddingVertical: 12,
         paddingHorizontal: 14
     },

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { View, Text, StyleSheet, Dimensions } from "react-native";
+import { View, Text, StyleSheet } from "react-native";
 import Animated, {
     useSharedValue,
     useAnimatedStyle,
@@ -10,32 +10,28 @@ import { scheduleOnRN } from "react-native-worklets";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 
 import { usePlayer, useProgress } from "@store/player";
-
-const { height: vh, width: vw } = Dimensions.get("window");
-
-const SLIDER_WIDTH = vw * 0.65;
+import {
+    SLIDER_HIT_HEIGHT,
+    SLIDER_MARGIN_Y,
+    SLIDER_THUMB_SIZE,
+    SLIDER_TIME_FONT_SIZE,
+    SLIDER_TIME_LINE_HEIGHT,
+    SLIDER_TIME_WIDTH,
+    SLIDER_TRACK_HEIGHT,
+    SLIDER_WIDTH,
+    formatTrackTime
+} from "./fullViewLayout.js";
 
 const clampX = (x) => {
     "worklet";
     return Math.max(0, Math.min(SLIDER_WIDTH, x));
 };
 
-const formatTime = (ms) => {
-    if (!ms || ms < 0) return "00:00";
-    const minutes = Math.floor(ms / 60);
-    const seconds = Math.floor(ms - minutes * 60);
-    return (
-        (minutes < 10 ? `0${minutes}` : minutes) +
-        ":" +
-        (seconds < 10 ? `0${seconds}` : seconds)
-    );
-};
-
 // Isolated leaf component: only this tiny Text re-renders on position changes,
 // NOT the entire SliderContainer with its gesture handler and animated styles.
 const CurrentTimeDisplay = () => {
     const currentTime = useProgress(state => state.position);
-    return <Text style={styles.timeText}>{formatTime(currentTime)}</Text>;
+    return <Text style={styles.timeText}>{formatTrackTime(currentTime)}</Text>;
 };
 
 const SliderContainer = ({ lightVibrant, defaultDuration }) => {
@@ -130,13 +126,16 @@ const SliderContainer = ({ lightVibrant, defaultDuration }) => {
     }));
 
     const thumbStyle = useAnimatedStyle(() => ({
-        transform: [{ translateX: panX.value - 7.5 }, { scale: thumbScale.value }]
+        transform: [
+            { translateX: panX.value - SLIDER_THUMB_SIZE / 2 },
+            { scale: thumbScale.value }
+        ]
     }));
 
     return (
         <View style={styles.sliderContainer}>
             {isSeeking ? (
-                <Text style={styles.timeText}>{formatTime(seekTime)}</Text>
+                <Text style={styles.timeText}>{formatTrackTime(seekTime)}</Text>
             ) : (
                 <CurrentTimeDisplay />
             )}
@@ -150,7 +149,7 @@ const SliderContainer = ({ lightVibrant, defaultDuration }) => {
             </GestureDetector>
 
             <Text style={styles.timeText}>
-                {formatTime(
+                {formatTrackTime(
                     duration ? duration : defaultDuration ? defaultDuration : -1
                 )}
             </Text>
@@ -164,38 +163,40 @@ const styles = StyleSheet.create({
         flexDirection: "row",
         justifyContent: "center",
         alignItems: "center",
-        marginVertical: vh * 0.04
+        marginVertical: SLIDER_MARGIN_Y
     },
     sliderHitSlop: {
         width: SLIDER_WIDTH,
-        height: 40,
+        height: SLIDER_HIT_HEIGHT,
         justifyContent: "center",
         marginHorizontal: 15
     },
     sliderBackgroundTrack: {
         width: "100%",
-        height: 4,
+        height: SLIDER_TRACK_HEIGHT,
         backgroundColor: "#a6a5a5",
-        borderRadius: 2,
+        borderRadius: SLIDER_TRACK_HEIGHT / 2,
         position: "absolute"
     },
     sliderFilledTrack: {
         position: "absolute",
-        height: 4,
-        borderRadius: 2
+        height: SLIDER_TRACK_HEIGHT,
+        borderRadius: SLIDER_TRACK_HEIGHT / 2
     },
     thumb: {
-        width: 15,
-        height: 15,
-        borderRadius: 7.5,
+        width: SLIDER_THUMB_SIZE,
+        height: SLIDER_THUMB_SIZE,
+        borderRadius: SLIDER_THUMB_SIZE / 2,
         position: "absolute",
         left: 0
     },
     timeText: {
         color: "white",
-        width: 45,
+        width: SLIDER_TIME_WIDTH,
         textAlign: "center",
-        fontSize: 12
+        fontSize: SLIDER_TIME_FONT_SIZE,
+        lineHeight: SLIDER_TIME_LINE_HEIGHT,
+        includeFontPadding: false
     }
 });
 

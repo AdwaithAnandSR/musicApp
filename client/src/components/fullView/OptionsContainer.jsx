@@ -1,20 +1,23 @@
 import { useState } from "react";
-import {
-    View,
-    Text,
-    StyleSheet,
-    Dimensions,
-    TouchableOpacity
-} from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons/static";
 import Feather from "@react-native-vector-icons/feather/static";
 
 import { useStatus } from "@store/appState.store.js";
 import { usePlayer } from "@store/player";
-
-const { height: vh, width: vw } = Dimensions.get("window");
-
-const iconSize = 12;
+import {
+    OPTIONS_CONTAINER_HEIGHT,
+    OPTIONS_LYRIC_ICON_SIZE,
+    OPTIONS_PADDING_X,
+    OPTIONS_PILL_PADDING_X,
+    OPTIONS_PILL_PADDING_Y,
+    OPTIONS_PILL_RADIUS,
+    OPTIONS_RIGHT_GAP,
+    OPTIONS_TEXT_LINE_HEIGHT,
+    OPTIONS_TEXT_SIZE,
+    OPTIONS_USER_ICON_SIZE,
+    getTrackArtists
+} from "./fullViewLayout.js";
 
 const OptionsContainer = ({ lightVibrant }) => {
     const [artistIndex, setArtistIndex] = useState(0);
@@ -27,42 +30,45 @@ const OptionsContainer = ({ lightVibrant }) => {
     const setShowSyncedLyric = useStatus(state => state.setShowSyncedLyric);
     const track = usePlayer(state => state.currentTrack);
 
-    const artists = track?.artist?.split(",") || [];
+    const artists = getTrackArtists(track?.artist);
+    const displayedArtist =
+        artists.length > 0 ? artists[artistIndex % artists.length] : null;
 
     const handleShowArtist = () => {
-        if (artistIndex < artists?.length - 1) {
+        if (artistIndex < artists.length - 1) {
             setArtistIndex(prev => prev + 1);
-        } else setArtistIndex(0);
+        } else {
+            setArtistIndex(0);
+        }
     };
 
-    let activeLyricColor = lightVibrant ?? "rgb(246,7,135)";
+    const activeLyricColor = lightVibrant ?? "rgb(246,7,135)";
 
     return (
         <View style={styles.optionsContainer}>
-            <View style={styles.left}>
-                {!track?.artist ||
-                    (track?.artist?.toLowerCase() !== "unknown" && (
-                        <TouchableOpacity
-                            onPress={handleShowArtist}
-                            style={[
-                                styles.options,
-                                { borderColor: activeLyricColor }
-                            ]}
+            <View>
+                {displayedArtist && (
+                    <TouchableOpacity
+                        onPress={handleShowArtist}
+                        style={[
+                            styles.options,
+                            { borderColor: activeLyricColor }
+                        ]}
+                    >
+                        <Feather
+                            name="user"
+                            size={OPTIONS_USER_ICON_SIZE}
+                            color={"white"}
+                        />
+                        <Text
+                            adjustsFontSizeToFit
+                            numberOfLines={1}
+                            style={styles.optionsText}
                         >
-                            <Feather
-                                name="user"
-                                size={15}
-                                color={"white"}
-                            />
-                            <Text
-                                adjustsFontSizeToFit
-                                numberOfLines={1}
-                                style={styles.optionsText}
-                            >
-                                {artists[artistIndex]?.trim()}
-                            </Text>
-                        </TouchableOpacity>
-                    ))}
+                            {displayedArtist}
+                        </Text>
+                    </TouchableOpacity>
+                )}
             </View>
 
             <View style={styles.right}>
@@ -80,7 +86,7 @@ const OptionsContainer = ({ lightVibrant }) => {
                     >
                         <MaterialCommunityIcons
                             name="music-circle"
-                            size={iconSize}
+                            size={OPTIONS_LYRIC_ICON_SIZE}
                             color={"white"}
                         />
                         <Text
@@ -107,7 +113,7 @@ const OptionsContainer = ({ lightVibrant }) => {
                     >
                         <MaterialCommunityIcons
                             name="music-circle"
-                            size={iconSize}
+                            size={OPTIONS_LYRIC_ICON_SIZE}
                             color={"white"}
                         />
                         <Text
@@ -115,7 +121,7 @@ const OptionsContainer = ({ lightVibrant }) => {
                             numberOfLines={1}
                             style={styles.optionsText}
                         >
-                            {"Lyric 1"}
+                            Lyric 1
                         </Text>
                     </TouchableOpacity>
                 )}
@@ -134,10 +140,16 @@ const OptionsContainer = ({ lightVibrant }) => {
                     >
                         <MaterialCommunityIcons
                             name="music-circle"
-                            size={iconSize}
+                            size={OPTIONS_LYRIC_ICON_SIZE}
                             color={showLyrics2 ? activeLyricColor : "white"}
                         />
-                        <Text style={styles.optionsText}>{"lyric 2"}</Text>
+                        <Text
+                            adjustsFontSizeToFit
+                            numberOfLines={1}
+                            style={styles.optionsText}
+                        >
+                            lyric 2
+                        </Text>
                     </TouchableOpacity>
                 )}
             </View>
@@ -150,28 +162,30 @@ const styles = StyleSheet.create({
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        paddingHorizontal: vw * 0.075,
-        minHeight: vh * 0.05
+        paddingHorizontal: OPTIONS_PADDING_X,
+        height: OPTIONS_CONTAINER_HEIGHT
     },
     right: {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: vw * 0.03
+        gap: OPTIONS_RIGHT_GAP
     },
     options: {
-        paddingHorizontal: vw * 0.02,
-        paddingVertical: vh * 0.004,
+        paddingHorizontal: OPTIONS_PILL_PADDING_X,
+        paddingVertical: OPTIONS_PILL_PADDING_Y,
         borderWidth: 1,
-        borderRadius: 22,
+        borderRadius: OPTIONS_PILL_RADIUS,
         flexDirection: "row",
         alignItems: "center",
         gap: 3
     },
     optionsText: {
         color: "white",
-        fontSize: 11,
-        fontWeight: 600
+        fontSize: OPTIONS_TEXT_SIZE,
+        lineHeight: OPTIONS_TEXT_LINE_HEIGHT,
+        includeFontPadding: false,
+        fontWeight: "600"
     }
 });
 

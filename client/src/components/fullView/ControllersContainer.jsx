@@ -6,9 +6,15 @@ import AntDesign from "@react-native-vector-icons/ant-design/static";
 import { useStatus } from "@store/appState.store.js";
 import { usePlayer } from "@store/player";
 import * as Haptics from "expo-haptics";
-
-const playPauseIconSize = 28,
-    nextPrevIconSize = 33;
+import {
+    CONTROLS_BTN_PADDING,
+    CONTROLS_HEIGHT,
+    CONTROLS_MARGIN_Y,
+    CONTROLS_PAUSE_ICON_SIZE,
+    CONTROLS_PLAY_ICON_SIZE,
+    CONTROLS_ROW_WIDTH,
+    CONTROLS_SKIP_ICON_SIZE
+} from "./fullViewLayout.js";
 
 const ControllersContainer = () => {
     const resetShowLyrics = useStatus(state => state.resetShowLyrics);
@@ -88,18 +94,18 @@ const ControllersContainer = () => {
                 >
                     <AntDesign
                         name="step-backward"
-                        size={nextPrevIconSize}
+                        size={CONTROLS_SKIP_ICON_SIZE}
                         color="white"
                     />
                 </TouchableOpacity>
-                {isPlaying || isBuffering ? (
+                {isPlaying ? (
                     <TouchableOpacity
                         onPress={handlePlayPause}
                         style={styles.btnContainer}
                     >
                         <Ionicons
                             name="pause"
-                            size={playPauseIconSize + 5}
+                            size={CONTROLS_PAUSE_ICON_SIZE}
                             color="white"
                         />
                     </TouchableOpacity>
@@ -110,7 +116,7 @@ const ControllersContainer = () => {
                     >
                         <Ionicons
                             name="play"
-                            size={playPauseIconSize}
+                            size={CONTROLS_PLAY_ICON_SIZE}
                             color="white"
                         />
                     </TouchableOpacity>
@@ -123,7 +129,7 @@ const ControllersContainer = () => {
                 >
                     <AntDesign
                         name="step-forward"
-                        size={nextPrevIconSize}
+                        size={CONTROLS_SKIP_ICON_SIZE}
                         color="white"
                     />
                 </TouchableOpacity>
@@ -138,8 +144,8 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
         position: "relative",
-        minHeight: 60,
-        marginVertical: 10
+        height: CONTROLS_HEIGHT,
+        marginVertical: CONTROLS_MARGIN_Y
     },
     badgeContainer: {
         position: "absolute",
@@ -159,14 +165,14 @@ const styles = StyleSheet.create({
         letterSpacing: 0.5
     },
     controllsContainer: {
-        width: "70%",
+        width: CONTROLS_ROW_WIDTH,
         flexDirection: "row",
         justifyContent: "space-between",
         alignItems: "center",
         alignSelf: "center"
     },
     btnContainer: {
-        padding: 12,
+        padding: CONTROLS_BTN_PADDING,
         justifyContent: "center",
         alignItems: "center",
         borderRadius: 40

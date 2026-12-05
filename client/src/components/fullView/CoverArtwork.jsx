@@ -1,4 +1,4 @@
-import { View, StyleSheet, Dimensions } from "react-native";
+import { View, StyleSheet } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { Image } from "expo-image";
 import Entypo from "@react-native-vector-icons/entypo/static";
@@ -6,12 +6,12 @@ import Entypo from "@react-native-vector-icons/entypo/static";
 import { usePlayer } from "@store/player";
 import { useStatus } from "@store/appState.store.js";
 import Lyrics from "@components/fullView/LyricsView.jsx";
-
-const { height: vh, width: vw } = Dimensions.get("window");
-
-const blurhash =
-    "|rF?hV%2WCj[ayj[a|j[az_NaeWBj@ayfRayfQfQM{M|azj[azf6fQfQfQIpWXofj[ayj[j[fQayWCoeoeaya}j[ayfQa{oLj?j[WVj[ayayj[fQoff7azayj[ayj[j[ayofayayayj[fQj[ayayj[ayfjj[j[ayjuayj[";
-const blurhashPlaceholder = { blurhash };
+import {
+    ARTWORK_MARGIN_Y,
+    ARTWORK_RADIUS,
+    ARTWORK_SIZE,
+    BLURHASH_PLACEHOLDER
+} from "./fullViewLayout.js";
 
 const CoverArtwork = ({
     lightColor,
@@ -48,7 +48,7 @@ const CoverArtwork = ({
                         ? { uri: coverUrl }
                         : require("@assets/images/images.jpeg")
                 }
-                placeholder={blurhashPlaceholder}
+                placeholder={BLURHASH_PLACEHOLDER}
                 contentFit="cover"
                 cachePolicy="memory-disk"
                 transition={transitionDuration}
@@ -84,14 +84,13 @@ const CoverArtwork = ({
 
 const styles = StyleSheet.create({
     imageContainer: {
-        width: vw * 0.85,
-        height: vw * 0.85,
-        borderRadius: vw * 0.1,
+        width: ARTWORK_SIZE,
+        height: ARTWORK_SIZE,
+        borderRadius: ARTWORK_RADIUS,
         overflow: "hidden",
         alignSelf: "center",
-        marginVertical: vh * 0.03,
-        justifyContent: "center",
-        
+        marginVertical: ARTWORK_MARGIN_Y,
+        justifyContent: "center"
     },
     imageFill: {
         width: "100%",

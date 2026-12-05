@@ -1,8 +1,14 @@
-import { View, Text, StyleSheet, Dimensions } from "react-native";
+import { View, Text, StyleSheet } from "react-native";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { usePlayer } from "@store/player";
-
-const { height: vh, width: vw } = Dimensions.get("window");
+import {
+    TITLE_FONT_SIZE,
+    TITLE_LINE_HEIGHT,
+    TITLE_ROW_GAP,
+    TITLE_ROW_MARGIN_TOP,
+    TITLE_VIDEO_ICON_SIZE,
+    TITLE_WRAPPER_HEIGHT
+} from "./fullViewLayout.js";
 
 const TrackTitle = () => {
     const title = usePlayer(state => state.currentTrack?.title);
@@ -14,13 +20,13 @@ const TrackTitle = () => {
                 {videoUrl ? (
                     <Ionicons
                         name="videocam"
-                        size={vw * 0.04}
+                        size={TITLE_VIDEO_ICON_SIZE}
                         color="rgba(255,255,255,0.7)"
                         style={styles.videoIcon}
                     />
                 ) : null}
                 <Text numberOfLines={2} style={styles.title}>
-                    {title}
+                    {title || ""}
                 </Text>
             </View>
         </View>
@@ -29,7 +35,7 @@ const TrackTitle = () => {
 
 const styles = StyleSheet.create({
     titleWrapper: {
-        minHeight: vh * 0.08,
+        height: TITLE_WRAPPER_HEIGHT,
         justifyContent: "center"
     },
     titleRow: {
@@ -38,12 +44,14 @@ const styles = StyleSheet.create({
         justifyContent: "center",
         width: "80%",
         alignSelf: "center",
-        marginTop: vh * 0.03,
-        gap: vw * 0.015
+        marginTop: TITLE_ROW_MARGIN_TOP,
+        gap: TITLE_ROW_GAP
     },
     title: {
         color: "white",
-        fontSize: vw * 0.045,
+        fontSize: TITLE_FONT_SIZE,
+        lineHeight: TITLE_LINE_HEIGHT,
+        includeFontPadding: false,
         fontWeight: "bold",
         textAlign: "center",
         flexShrink: 1

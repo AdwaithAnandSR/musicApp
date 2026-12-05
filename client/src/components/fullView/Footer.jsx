@@ -30,8 +30,15 @@ import { usePlayer } from "@store/player";
 import SleepTimerPopup from "./SleepTimerPopup.jsx";
 import handleToggleFavourite from "../../controllers/playlists/handleToggleFavourite.js";
 import { updateCurrentTrackFavourite } from "../../player/favouriteState.js";
+import {
+    FOOTER_BUTTON_SIZE,
+    FOOTER_GAP,
+    FOOTER_HEART_ICON_SIZE,
+    FOOTER_ICON_SIZE,
+    FOOTER_MARGIN_TOP,
+    FOOTER_PADDING_X
+} from "./fullViewLayout.js";
 
-const ICON_SIZE = 25;
 const LONG_PRESS_DURATION = 250; // ms
 
 const RepeatButton = () => {
@@ -57,17 +64,21 @@ const RepeatButton = () => {
             {repeatMode === "one" ? (
                 <MaterialIcons
                     name="repeat-one"
-                    size={ICON_SIZE}
+                    size={FOOTER_ICON_SIZE}
                     color="#22c55e"
                 />
             ) : repeatMode === "off" ? (
                 <MaterialCommunityIcons
                     name="repeat-off"
-                    size={ICON_SIZE}
+                    size={FOOTER_ICON_SIZE}
                     color="#64748b"
                 />
             ) : (
-                <Feather name="repeat" size={ICON_SIZE} color="#22c55e" />
+                <Feather
+                    name="repeat"
+                    size={FOOTER_ICON_SIZE}
+                    color="#22c55e"
+                />
             )}
         </TouchableOpacity>
     );
@@ -239,7 +250,7 @@ const TimerButton = () => {
                 >
                     <Feather
                         name="clock"
-                        size={ICON_SIZE}
+                        size={FOOTER_ICON_SIZE}
                         color={isTimerActive ? "#22c55e" : "white"}
                     />
                     {isTimerActive && (
@@ -296,7 +307,7 @@ const FavoriteButton = () => {
     };
 
     return (
-        <TouchableOpacity
+        <TouchableOpacity   
             style={styles.iconBtnContainer}
             onPress={handlePress}
             activeOpacity={0.7}
@@ -304,7 +315,7 @@ const FavoriteButton = () => {
             <Animated.View style={animatedStyle}>
                 <Entypo
                     name={isFav ? "heart" : "heart-outlined"}
-                    size={ICON_SIZE + 5}
+                    size={FOOTER_HEART_ICON_SIZE}
                     color={isFav ? "#ef4444" : "white"}
                 />
             </Animated.View>
@@ -328,26 +339,27 @@ const styles = StyleSheet.create({
         justifyContent: "space-around",
         alignItems: "center",
         flexDirection: "row",
-        paddingHorizontal: 50,
-        gap: 50,
-        marginTop: 25
+        paddingHorizontal: FOOTER_PADDING_X,
+        gap: FOOTER_GAP,
+        marginTop: FOOTER_MARGIN_TOP,
+      
     },
     repeatBtnContainer: {
-        width: 32,
-        height: 32,
+        width: FOOTER_BUTTON_SIZE,
+        height: FOOTER_BUTTON_SIZE,
         alignItems: "center",
         justifyContent: "center"
     },
     timerBtnContainer: {
-        width: 32,
-        height: 32,
+        width: FOOTER_BUTTON_SIZE,
+        height: FOOTER_BUTTON_SIZE,
         position: "relative",
         alignItems: "center",
         justifyContent: "center"
     },
     iconBtnContainer: {
-        width: 32,
-        height: 32,
+        width: FOOTER_BUTTON_SIZE,
+        height: FOOTER_BUTTON_SIZE,
         alignItems: "center",
         justifyContent: "center"
     },

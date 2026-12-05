@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { View, StyleSheet, Dimensions } from "react-native";
+import { useState, useEffect, useRef } from "react";
+import { View, StyleSheet } from "react-native";
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -41,6 +41,11 @@ import OptionsContainer from "@components/fullView/OptionsContainer.jsx";
 import PlaylistBottomSheet from "@components/fullView/PlaylistBottomSheet.jsx";
 import FullViewCardPreview from "@components/fullView/CardPreview.jsx";
 import {
+  CARD_BORDER_RADIUS,
+  VIEWPORT_HEIGHT as vh,
+  VIEWPORT_WIDTH as vw,
+} from "@components/fullView/fullViewLayout.js";
+import {
   getFrontCardMotion,
   MAX_DRAG_ANGLE,
 } from "@components/fullView/cardSwipeMotion.js";
@@ -48,8 +53,6 @@ import SpeedControlOverlay from "@components/fullView/SpeedControlOverlay.jsx";
 import { isDarkColor, makeLightColor } from "@services/colors";
 import handleToggleFavourite from "../../../controllers/playlists/handleToggleFavourite.js";
 import { updateCurrentTrackFavourite } from "../../../player/favouriteState.js";
-
-const { height: vh, width: vw } = Dimensions.get("window");
 
 const PLAYLIST_CLOSED_Y = vh * 0.7;
 const SWIPE_THRESHOLD = vh * 0.15;
@@ -90,12 +93,32 @@ const TrackControllerFullView = () => {
     (state) => state.showLyrics1 || state.showLyrics2,
   );
 
-  // Subscribe only to identity/queue metadata (not position/progress ticks)
+  // Subscribe only to identity/adjacent-track metadata (not position, play/pause, or unrelated queue updates)
   const track = usePlayer((state) => state.currentTrack);
-  const queue = usePlayer((state) => state.queue);
-  const currentTrackIndex = usePlayer((state) => state.currentTrackIndex);
   const repeatMode = usePlayer((state) => state.repeatMode);
-  const isPlaying = usePlayer((state) => state.isPlaying || state.isBuffering);
+  const nextTrack = usePlayer((state) => {
+    if (state.repeatMode === "one") return null;
+    if (
+      state.currentTrackIndex >= 0 &&
+      state.currentTrackIndex + 1 < state.queue.length
+    ) {
+      return state.queue[state.currentTrackIndex + 1] ?? null;
+    }
+    if (state.repeatMode === "queue" && state.queue.length > 1) {
+      return state.queue[0] ?? null;
+    }
+    return null;
+  });
+  const prevTrack = usePlayer((state) => {
+    if (state.repeatMode === "one") return null;
+    if (state.currentTrackIndex - 1 >= 0) {
+      return state.queue[state.currentTrackIndex - 1] ?? null;
+    }
+    if (state.repeatMode === "queue" && state.queue.length > 1) {
+      return state.queue[state.queue.length - 1] ?? null;
+    }
+    return null;
+  });
   const hasNextPage = usePlayer((state) =>
     Boolean(
       state.currentPlaylistId &&
@@ -107,29 +130,6 @@ const TrackControllerFullView = () => {
   const coverUrl = track?.cover || track?.artwork;
   const videoUrl = track?.videoUrl;
 
-  // Resolve adjacent tracks matching queueManager next()/prev() semantics
-  const nextTrack = useMemo(() => {
-    if (repeatMode === "one") return null;
-    if (currentTrackIndex >= 0 && currentTrackIndex + 1 < queue.length) {
-      return queue[currentTrackIndex + 1];
-    }
-    if (repeatMode === "queue" && queue.length > 1) {
-      return queue[0];
-    }
-    return null;
-  }, [queue, currentTrackIndex, repeatMode]);
-
-  const prevTrack = useMemo(() => {
-    if (repeatMode === "one") return null;
-    if (currentTrackIndex - 1 >= 0) {
-      return queue[currentTrackIndex - 1];
-    }
-    if (repeatMode === "queue" && queue.length > 1) {
-      return queue[queue.length - 1];
-    }
-    return null;
-  }, [queue, currentTrackIndex, repeatMode]);
-
   const canGoNext = Boolean(nextTrack) || (repeatMode !== "one" && hasNextPage);
   const canGoPrev = Boolean(prevTrack);
 
@@ -138,21 +138,34 @@ const TrackControllerFullView = () => {
   const prevTrackId = getId(prevTrack);
   const prevCoverUrl = prevTrack?.cover || prevTrack?.artwork;
 
-  const getTrackColors = useCallback(
-    (target) => {
-      if (target?.colors && Object.keys(target.colors).length > 0) {
-        return target.colors;
-      }
-      const id = getId(target);
-      if (id && trackColorsMap[id]) {
-        return trackColorsMap[id];
-      }
-      return null;
-    },
-    [trackColorsMap],
-  );
+  const getTrackColors = (target) => {
+    if (target?.colors && Object.keys(target.colors).length > 0) {
+      return target.colors;
+    }
+    const id = getId(target);
+    if (id && trackColorsMap[id]) {
+      return trackColorsMap[id];
+    }
+    return null;
+  };
 
   const colors = getTrackColors(track);
+
+  // Refs for safe RN callbacks
+  const nextTrackRef = useRef(nextTrack);
+  const prevTrackRef = useRef(prevTrack);
+  const trackColorsMapRef = useRef(trackColorsMap);
+  const pendingSwipeActiveRef = useRef(false);
+  const pendingTargetIdRef = useRef(null);
+  const swipeFallbackTimerRef = useRef(null);
+  const isSpeedHoldingRef = useRef(false);
+  const activeSwipeDirRef = useRef("next");
+
+  useEffect(() => {
+    nextTrackRef.current = nextTrack;
+    prevTrackRef.current = prevTrack;
+    trackColorsMapRef.current = trackColorsMap;
+  }, [nextTrack, prevTrack, trackColorsMap]);
 
   // Color extraction + adjacent artwork & color prefetching
   useEffect(() => {
@@ -165,6 +178,23 @@ const TrackControllerFullView = () => {
       };
     }
 
+    const syncCurrentTrackColors = (targetId, resolved) => {
+      usePlayer.setState((state) => {
+        if (!state.currentTrack) return state;
+        const currentId = getId(state.currentTrack);
+        if (currentId !== targetId) return state;
+        if (
+          state.currentTrack.colors &&
+          Object.keys(state.currentTrack.colors).length > 0
+        ) {
+          return state;
+        }
+        return {
+          currentTrack: { ...state.currentTrack, colors: resolved },
+        };
+      });
+    };
+
     const resolveAndCacheColors = (
       targetId,
       targetUrl,
@@ -173,9 +203,14 @@ const TrackControllerFullView = () => {
     ) => {
       if (!targetId || !targetUrl) return;
       if (existingColors && Object.keys(existingColors).length > 0) {
-        setTrackColorsMap((prev) =>
-          prev[targetId] ? prev : { ...prev, [targetId]: existingColors },
-        );
+        return;
+      }
+
+      const cachedColors = trackColorsMapRef.current[targetId];
+      if (cachedColors) {
+        if (syncPlayerTrack) {
+          syncCurrentTrackColors(targetId, cachedColors);
+        }
         return;
       }
 
@@ -186,22 +221,11 @@ const TrackControllerFullView = () => {
       })
         .then((c) => {
           if (!isCurrent) return;
-          setTrackColorsMap((prev) => ({ ...prev, [targetId]: c }));
+          setTrackColorsMap((prev) =>
+            prev[targetId] ? prev : { ...prev, [targetId]: c },
+          );
           if (syncPlayerTrack) {
-            usePlayer.setState((state) => {
-              if (!state.currentTrack) return state;
-              const currentId = getId(state.currentTrack);
-              if (currentId !== targetId) return state;
-              if (
-                state.currentTrack.colors &&
-                Object.keys(state.currentTrack.colors).length > 0
-              ) {
-                return state;
-              }
-              return {
-                currentTrack: { ...state.currentTrack, colors: c },
-              };
-            });
+            syncCurrentTrackColors(targetId, c);
           }
         })
         .catch(() => {});
@@ -264,6 +288,7 @@ const TrackControllerFullView = () => {
   const cardSizeSV = useSharedValue({ width: vw, height: vh });
   const cardAngle = useSharedValue(0);
   const isCommittingSwipe = useSharedValue(false);
+  const activeSwipeDirSV = useSharedValue("next");
   const canGoNextSV = useSharedValue(canGoNext);
   const canGoPrevSV = useSharedValue(canGoPrev);
   const showLyricsSV = useSharedValue(showLyrics);
@@ -282,51 +307,36 @@ const TrackControllerFullView = () => {
 
   // Sync React flags to worklets
   useEffect(() => {
-    canGoNextSV.value = canGoNext;
-    canGoPrevSV.value = canGoPrev;
+    canGoNextSV.set(canGoNext);
+    canGoPrevSV.set(canGoPrev);
   }, [canGoNext, canGoPrev, canGoNextSV, canGoPrevSV]);
 
   useEffect(() => {
-    showLyricsSV.value = showLyrics;
+    showLyricsSV.set(showLyrics);
   }, [showLyrics, showLyricsSV]);
 
-  // Refs for safe RN callbacks
-  const nextTrackRef = useRef(nextTrack);
-  const prevTrackRef = useRef(prevTrack);
-  const trackColorsMapRef = useRef(trackColorsMap);
-  const pendingSwipeActiveRef = useRef(false);
-  const pendingTargetIdRef = useRef(null);
-  const swipeFallbackTimerRef = useRef(null);
-  const isSpeedHoldingRef = useRef(false);
-  const activeSwipeDirRef = useRef("next");
-
-  const updateSwipeDirection = useCallback((direction) => {
+  const updateSwipeDirection = (direction) => {
     if (activeSwipeDirRef.current === direction) return;
     activeSwipeDirRef.current = direction;
     setActiveSwipeDir(direction);
-  }, []);
+  };
 
-  useEffect(() => {
-    nextTrackRef.current = nextTrack;
-    prevTrackRef.current = prevTrack;
-    trackColorsMapRef.current = trackColorsMap;
-  }, [nextTrack, prevTrack, trackColorsMap]);
-
-  const resetSwipeVisuals = useCallback(() => {
+  const resetSwipeVisuals = () => {
     if (swipeFallbackTimerRef.current) {
       clearTimeout(swipeFallbackTimerRef.current);
       swipeFallbackTimerRef.current = null;
     }
     pendingSwipeActiveRef.current = false;
     pendingTargetIdRef.current = null;
-    cardAngle.value = 0;
-    isCommittingSwipe.value = false;
+    cardAngle.set(0);
+    isCommittingSwipe.set(false);
+    activeSwipeDirSV.set("next");
     setCommittedPreview(null);
     updateSwipeDirection("next");
     requestAnimationFrame(() => {
       setSkipCoverTransition(false);
     });
-  }, [cardAngle, isCommittingSwipe, updateSwipeDirection]);
+  };
 
   // Cleanup timers & playback rate on unmount
   useEffect(() => {
@@ -357,62 +367,59 @@ const TrackControllerFullView = () => {
         cancelAnimationFrame(raf2);
       };
     }
-  }, [trackId, resetSwipeVisuals]);
+  }, [trackId]);
 
-  const goBack = useCallback(() => router.back(), []);
+  const goBack = () => router.back();
 
-  const toggleVideo = useCallback(() => {
+  const toggleVideo = () => {
     setShowVideo((prev) => !prev);
-  }, []);
+  };
 
-  const triggerHeavyHaptic = useCallback(() => {
+  const triggerHeavyHaptic = () => {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     } catch {}
-  }, []);
+  };
 
-  const triggerLightHaptic = useCallback(() => {
+  const triggerLightHaptic = () => {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
-  }, []);
+  };
 
-  const commitSwipeTrackChange = useCallback(
-    (dir) => {
-      const targetTrack =
-        dir === "next" ? nextTrackRef.current : prevTrackRef.current;
-      const targetId = getId(targetTrack) || null;
-      const targetColors =
-        (targetTrack?.colors && Object.keys(targetTrack.colors).length > 0
-          ? targetTrack.colors
-          : null) ||
-        (targetId ? trackColorsMapRef.current[targetId] : null) ||
-        null;
+  const commitSwipeTrackChange = (dir) => {
+    const targetTrack =
+      dir === "next" ? nextTrackRef.current : prevTrackRef.current;
+    const targetId = getId(targetTrack) || null;
+    const targetColors =
+      (targetTrack?.colors && Object.keys(targetTrack.colors).length > 0
+        ? targetTrack.colors
+        : null) ||
+      (targetId ? trackColorsMapRef.current[targetId] : null) ||
+      null;
 
-      pendingSwipeActiveRef.current = true;
-      pendingTargetIdRef.current = targetId;
-      setCommittedPreview({ track: targetTrack, colors: targetColors });
-      setSkipCoverTransition(true);
+    pendingSwipeActiveRef.current = true;
+    pendingTargetIdRef.current = targetId;
+    setCommittedPreview({ track: targetTrack, colors: targetColors });
+    setSkipCoverTransition(true);
 
-      if (swipeFallbackTimerRef.current) {
-        clearTimeout(swipeFallbackTimerRef.current);
+    if (swipeFallbackTimerRef.current) {
+      clearTimeout(swipeFallbackTimerRef.current);
+    }
+    swipeFallbackTimerRef.current = setTimeout(() => {
+      if (pendingSwipeActiveRef.current) {
+        resetSwipeVisuals();
       }
-      swipeFallbackTimerRef.current = setTimeout(() => {
-        if (pendingSwipeActiveRef.current) {
-          resetSwipeVisuals();
-        }
-      }, 700);
+    }, 700);
 
-      if (dir === "next") {
-        usePlayer.getState().next();
-      } else {
-        usePlayer.getState().prev();
-      }
-    },
-    [resetSwipeVisuals],
-  );
+    if (dir === "next") {
+      usePlayer.getState().next();
+    } else {
+      usePlayer.getState().prev();
+    }
+  };
 
-  const startSideSpeed = useCallback((sideName, initialRate) => {
+  const startSideSpeed = (sideName, initialRate) => {
     isSpeedHoldingRef.current = true;
     setSpeedSide(sideName);
     setDisplaySpeed(initialRate);
@@ -421,46 +428,50 @@ const TrackControllerFullView = () => {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {}
-  }, []);
+  };
 
-  const updateSideSpeed = useCallback((newRate) => {
+  const updateSideSpeed = (newRate) => {
     setDisplaySpeed(newRate);
     usePlayer.getState().setRate(newRate);
     try {
       Haptics.selectionAsync();
     } catch {}
-  }, []);
+  };
 
-  const endSideSpeed = useCallback(() => {
+  const endSideSpeed = () => {
     if (isSpeedHoldingRef.current) {
       isSpeedHoldingRef.current = false;
       usePlayer.getState().setRate(1.0);
     }
-  }, []);
+  };
 
-  const hideSpeedOverlay = useCallback(() => {
+  const hideSpeedOverlay = () => {
     if (!isSpeedHoldingRef.current) {
       setSpeedOverlayVisible(false);
       setSpeedSide(null);
       setDisplaySpeed(1.0);
     }
-  }, []);
+  };
 
-  const triggerHeartAnimation = useCallback(() => {
+  const triggerHeartAnimation = () => {
     "worklet";
-    heartScale.value = 0;
-    heartScale.value = withSequence(
-      withSpring(1.5, { damping: 12, stiffness: 150 }),
-      withSpring(1, { damping: 12, stiffness: 100 }),
+    heartScale.set(0);
+    heartScale.set(
+      withSequence(
+        withSpring(1.5, { damping: 12, stiffness: 150 }),
+        withSpring(1, { damping: 12, stiffness: 100 }),
+      ),
     );
-    heartOpacity.value = 0;
-    heartOpacity.value = withSequence(
-      withTiming(1, { duration: 250 }),
-      withDelay(700, withTiming(0, { duration: 400 })),
+    heartOpacity.set(0);
+    heartOpacity.set(
+      withSequence(
+        withTiming(1, { duration: 250 }),
+        withDelay(700, withTiming(0, { duration: 400 })),
+      ),
     );
-  }, [heartScale, heartOpacity]);
+  };
 
-  const toggleFavourite = useCallback(async () => {
+  const toggleFavourite = async () => {
     const currentTrack = usePlayer.getState().currentTrack;
     if (!currentTrack) return;
     try {
@@ -468,142 +479,141 @@ const TrackControllerFullView = () => {
     } catch {}
 
     const isFav = currentTrack.isFav || false;
-    const trackId = currentTrack._id || currentTrack.id;
-    updateCurrentTrackFavourite(usePlayer.setState, trackId, true);
+    const currentTrackId = currentTrack._id || currentTrack.id;
+    updateCurrentTrackFavourite(usePlayer.setState, currentTrackId, true);
 
-    const newFavState = await handleToggleFavourite(trackId);
+    const newFavState = await handleToggleFavourite(currentTrackId);
 
     if (newFavState === null) {
-      updateCurrentTrackFavourite(usePlayer.setState, trackId, isFav);
+      updateCurrentTrackFavourite(usePlayer.setState, currentTrackId, isFav);
     }
-  }, []);
+  };
 
   // ── Gestures (RNGH v3 hooks) ──
-  const verticalPanConfig = useMemo(
-    () => ({
-      enabled: !showLyrics,
-      activeOffsetY: [-20, 20],
-      failOffsetX: [-18, 18],
-      onActivate: () => {
-        "worklet";
-        context.value = {
-          y: PLAYLIST_CLOSED_Y,
-          startY: 0,
+  const verticalPanConfig = {
+    enabled: !showLyrics,
+    activeOffsetY: [-20, 20],
+    failOffsetX: [-18, 18],
+    onActivate: () => {
+      "worklet";
+      context.set({
+        y: PLAYLIST_CLOSED_Y,
+        startY: 0,
+        target: null,
+        initialized: false,
+      });
+    },
+    onUpdate: (event) => {
+      "worklet";
+      if (
+        isCommittingSwipe.get() ||
+        Math.abs(cardAngle.get()) > 0.5 ||
+        isSpeedActiveSV.get()
+      ) {
+        return;
+      }
+      let currentContext = context.get();
+      if (!currentContext.initialized) {
+        currentContext = {
+          y: playlistTranslateY.get(),
+          startY: translateY.get(),
           target: null,
-          initialized: false,
+          initialized: true,
         };
-      },
-      onUpdate: (event) => {
-        "worklet";
-        if (
-          isCommittingSwipe.value ||
-          Math.abs(cardAngle.value) > 0.5 ||
-          isSpeedActiveSV.value
-        ) {
-          return;
-        }
-        if (!context.value.initialized) {
-          context.value = {
-            y: playlistTranslateY.value,
-            startY: translateY.value,
-            target: null,
-            initialized: true,
-          };
-        }
-        let target = context.value.target;
-        if (!target) {
-          if (context.value.y < PLAYLIST_CLOSED_Y) {
-            target = "playlist";
-          } else if (context.value.startY > 0) {
-            target = "fullView";
-          } else if (event.translationY < 0) {
-            target = "playlist";
-          } else if (event.translationY > 0) {
-            target = "fullView";
-          }
-
-          if (target) {
-            context.value = { ...context.value, target };
-          }
+        context.set(currentContext);
+      }
+      let target = currentContext.target;
+      if (!target) {
+        if (currentContext.y < PLAYLIST_CLOSED_Y) {
+          target = "playlist";
+        } else if (currentContext.startY > 0) {
+          target = "fullView";
+        } else if (event.translationY < 0) {
+          target = "playlist";
+        } else if (event.translationY > 0) {
+          target = "fullView";
         }
 
-        if (target === "playlist") {
-          let newY = context.value.y + event.translationY;
-          newY = Math.max(0, Math.min(newY, PLAYLIST_CLOSED_Y));
-          playlistTranslateY.value = newY;
-        } else if (target === "fullView") {
-          let newY = context.value.startY + event.translationY;
-          translateY.value = newY > 0 ? newY : 0;
+        if (target) {
+          currentContext = { ...currentContext, target };
+          context.set(currentContext);
         }
-      },
-      onDeactivate: (event) => {
-        "worklet";
-        if (
-          isCommittingSwipe.value ||
-          Math.abs(cardAngle.value) > 0.5 ||
-          isSpeedActiveSV.value
+      }
+
+      if (target === "playlist") {
+        let newY = currentContext.y + event.translationY;
+        newY = Math.max(0, Math.min(newY, PLAYLIST_CLOSED_Y));
+        playlistTranslateY.set(newY);
+      } else if (target === "fullView") {
+        const newY = currentContext.startY + event.translationY;
+        translateY.set(newY > 0 ? newY : 0);
+      }
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (
+        isCommittingSwipe.get() ||
+        Math.abs(cardAngle.get()) > 0.5 ||
+        isSpeedActiveSV.get()
+      ) {
+        return;
+      }
+      const target = context.get().target;
+      if (target === "playlist") {
+        if (event.velocityY > 500 || event.translationY > SWIPE_THRESHOLD) {
+          playlistTranslateY.set(
+            withTiming(PLAYLIST_CLOSED_Y, { duration: 250 }),
+          );
+        } else if (
+          event.velocityY < -500 ||
+          event.translationY < -SWIPE_THRESHOLD
         ) {
-          return;
-        }
-        const target = context.value.target;
-        if (target === "playlist") {
-          if (event.velocityY > 500 || event.translationY > SWIPE_THRESHOLD) {
-            playlistTranslateY.value = withTiming(PLAYLIST_CLOSED_Y, {
-              duration: 250,
-            });
-          } else if (
-            event.velocityY < -500 ||
-            event.translationY < -SWIPE_THRESHOLD
-          ) {
-            playlistTranslateY.value = withSpring(0, {
+          playlistTranslateY.set(
+            withSpring(0, {
               damping: 20,
               stiffness: 150,
               overshootClamping: true,
-            });
-          } else if (playlistTranslateY.value > PLAYLIST_MID) {
-            playlistTranslateY.value = withTiming(PLAYLIST_CLOSED_Y, {
-              duration: 250,
-            });
-          } else {
-            playlistTranslateY.value = withSpring(0, {
-              damping: 20,
-              stiffness: 150,
-              overshootClamping: true,
-            });
-          }
+            }),
+          );
+        } else if (playlistTranslateY.get() > PLAYLIST_MID) {
+          playlistTranslateY.set(
+            withTiming(PLAYLIST_CLOSED_Y, { duration: 250 }),
+          );
         } else {
-          if (
-            !event.canceled &&
-            ((event.translationY > SWIPE_THRESHOLD && event.velocityY >= 0) ||
-              (event.velocityY > 500 && event.translationY > 30))
-          ) {
-            translateY.value = withTiming(vh, { duration: 200 }, (finished) => {
+          playlistTranslateY.set(
+            withSpring(0, {
+              damping: 20,
+              stiffness: 150,
+              overshootClamping: true,
+            }),
+          );
+        }
+      } else {
+        if (
+          !event.canceled &&
+          ((event.translationY > SWIPE_THRESHOLD && event.velocityY >= 0) ||
+            (event.velocityY > 500 && event.translationY > 30))
+        ) {
+          translateY.set(
+            withTiming(vh, { duration: 200 }, (finished) => {
               "worklet";
               if (finished) {
                 scheduleOnRN(goBack);
               }
-            });
-          } else {
-            translateY.value = withSpring(0, {
+            }),
+          );
+        } else {
+          translateY.set(
+            withSpring(0, {
               damping: 15,
               stiffness: 200,
               overshootClamping: true,
-            });
-          }
+            }),
+          );
         }
-      },
-    }),
-    [
-      showLyrics,
-      context,
-      isCommittingSwipe,
-      cardAngle,
-      isSpeedActiveSV,
-      playlistTranslateY,
-      translateY,
-      goBack,
-    ],
-  );
+      }
+    },
+  };
 
   const verticalPanGesture = usePanGesture(verticalPanConfig);
 
@@ -623,8 +633,13 @@ const TrackControllerFullView = () => {
 
       const h = cardSizeSV.get().height || vh;
       const tx = event.translationX;
-      if (tx < 0) scheduleOnRN(updateSwipeDirection, "next");
-      else if (tx > 0) scheduleOnRN(updateSwipeDirection, "prev");
+      if (tx !== 0) {
+        const dir = tx < 0 ? "next" : "prev";
+        if (activeSwipeDirSV.get() !== dir) {
+          activeSwipeDirSV.set(dir);
+          scheduleOnRN(updateSwipeDirection, dir);
+        }
+      }
       const rawDeg = (tx / (h * 0.52)) * 57.2958;
       const hasTarget =
         tx < 0 ? canGoNextSV.get() : tx > 0 ? canGoPrevSV.get() : false;
@@ -679,6 +694,10 @@ const TrackControllerFullView = () => {
         );
         const easing = Easing.out(Easing.cubic);
 
+        if (activeSwipeDirSV.get() !== dir) {
+          activeSwipeDirSV.set(dir);
+          scheduleOnRN(updateSwipeDirection, dir);
+        }
         isCommittingSwipe.set(true);
         scheduleOnRN(triggerLightHaptic);
 
@@ -703,7 +722,7 @@ const TrackControllerFullView = () => {
     horizontalPanGesture,
   );
 
-  const handleDoubleTap = useCallback(() => {
+  const handleDoubleTap = () => {
     const currentTrack = usePlayer.getState().currentTrack;
     if (!currentTrack?.isFav) {
       toggleFavourite();
@@ -712,47 +731,41 @@ const TrackControllerFullView = () => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       } catch {}
     }
-  }, [toggleFavourite]);
+  };
 
-  const doubleTapConfig = useMemo(
-    () => ({
-      numberOfTaps: 2,
-      onDeactivate: (event) => {
-        "worklet";
-        if (!event.canceled && !isSpeedActiveSV.value) {
-          triggerHeartAnimation();
-          scheduleOnRN(handleDoubleTap);
-        }
-      },
-    }),
-    [isSpeedActiveSV, triggerHeartAnimation, handleDoubleTap],
-  );
+  const doubleTapConfig = {
+    numberOfTaps: 2,
+    onDeactivate: (event) => {
+      "worklet";
+      if (!event.canceled && !isSpeedActiveSV.get()) {
+        triggerHeartAnimation();
+        scheduleOnRN(handleDoubleTap);
+      }
+    },
+  };
 
   const doubleTapGesture = useTapGesture(doubleTapConfig);
 
-  const videoLongPressConfig = useMemo(
-    () => ({
-      minDuration: 500,
-      onActivate: (event) => {
-        "worklet";
-        const sideWidth = showLyricsSV.value
-          ? LYRICS_SIDE_ZONE_WIDTH
-          : SIDE_ZONE_WIDTH;
-        if (
-          isSpeedActiveSV.value ||
-          event.absoluteX <= sideWidth ||
-          event.absoluteX >= vw - sideWidth
-        ) {
-          return;
-        }
-        if (videoUrl) {
-          scheduleOnRN(toggleVideo);
-          scheduleOnRN(triggerHeavyHaptic);
-        }
-      },
-    }),
-    [showLyricsSV, isSpeedActiveSV, videoUrl, toggleVideo, triggerHeavyHaptic],
-  );
+  const videoLongPressConfig = {
+    minDuration: 500,
+    onActivate: (event) => {
+      "worklet";
+      const sideWidth = showLyricsSV.get()
+        ? LYRICS_SIDE_ZONE_WIDTH
+        : SIDE_ZONE_WIDTH;
+      if (
+        isSpeedActiveSV.get() ||
+        event.absoluteX <= sideWidth ||
+        event.absoluteX >= vw - sideWidth
+      ) {
+        return;
+      }
+      if (videoUrl) {
+        scheduleOnRN(toggleVideo);
+        scheduleOnRN(triggerHeavyHaptic);
+      }
+    },
+  };
 
   const longPressGesture = useLongPressGesture(videoLongPressConfig);
 
@@ -761,126 +774,105 @@ const TrackControllerFullView = () => {
     longPressGesture,
   );
 
-  const createSideSpeedConfig = useCallback(
-    (sideName, sideSign, initialRate) => ({
-      activateAfterLongPress: 260,
-      minDistance: 9999,
-      shouldCancelWhenOutside: false,
-      onActivate: () => {
-        "worklet";
-        if (
-          playlistTranslateY.value < PLAYLIST_CLOSED_Y - 10 ||
-          translateY.value > 5 ||
-          Math.abs(cardAngle.value) > 0.5 ||
-          isCommittingSwipe.value
-        ) {
-          return;
-        }
-        isSpeedActiveSV.value = true;
-        speedSideSV.value = sideSign;
-        rawSpeedSV.value = initialRate;
-        activeSpeedNotchSV.value = initialRate;
-        badgePulseSV.value = 1;
-        speedEnterSV.value = withSpring(1, {
+  const createSideSpeedConfig = (sideName, sideSign, initialRate) => ({
+    activateAfterLongPress: 260,
+    minDistance: 9999,
+    shouldCancelWhenOutside: false,
+    onActivate: () => {
+      "worklet";
+      if (
+        playlistTranslateY.get() < PLAYLIST_CLOSED_Y - 10 ||
+        translateY.get() > 5 ||
+        Math.abs(cardAngle.get()) > 0.5 ||
+        isCommittingSwipe.get()
+      ) {
+        return;
+      }
+      isSpeedActiveSV.set(true);
+      speedSideSV.set(sideSign);
+      rawSpeedSV.set(initialRate);
+      activeSpeedNotchSV.set(initialRate);
+      badgePulseSV.set(1);
+      speedEnterSV.set(
+        withSpring(1, {
           damping: 18,
           stiffness: 260,
           mass: 0.7,
-        });
-        scheduleOnRN(startSideSpeed, sideName, initialRate);
-      },
-      onUpdate: (event) => {
-        "worklet";
-        if (!isSpeedActiveSV.value || speedSideSV.value !== sideSign) {
-          return;
-        }
+        }),
+      );
+      scheduleOnRN(startSideSpeed, sideName, initialRate);
+    },
+    onUpdate: (event) => {
+      "worklet";
+      if (!isSpeedActiveSV.get() || speedSideSV.get() !== sideSign) {
+        return;
+      }
 
-        const nextRaw = Math.max(
-          MIN_SPEED,
-          Math.min(
-            MAX_SPEED,
-            rawSpeedSV.value -
-              (event.changeY / SPEED_DRAG_RANGE) * (MAX_SPEED - MIN_SPEED),
-          ),
-        );
-        rawSpeedSV.value = nextRaw;
+      const nextRaw = Math.max(
+        MIN_SPEED,
+        Math.min(
+          MAX_SPEED,
+          rawSpeedSV.get() -
+            (event.changeY / SPEED_DRAG_RANGE) * (MAX_SPEED - MIN_SPEED),
+        ),
+      );
+      rawSpeedSV.set(nextRaw);
 
-        const snapped = Math.round(nextRaw / SPEED_STEP) * SPEED_STEP;
-        const clampedSnapped = Math.max(
-          MIN_SPEED,
-          Math.min(MAX_SPEED, Math.round(snapped * 100) / 100),
-        );
+      const snapped = Math.round(nextRaw / SPEED_STEP) * SPEED_STEP;
+      const clampedSnapped = Math.max(
+        MIN_SPEED,
+        Math.min(MAX_SPEED, Math.round(snapped * 100) / 100),
+      );
 
-        if (clampedSnapped !== activeSpeedNotchSV.value) {
-          activeSpeedNotchSV.value = clampedSnapped;
-          badgePulseSV.value = withSequence(
+      if (clampedSnapped !== activeSpeedNotchSV.get()) {
+        activeSpeedNotchSV.set(clampedSnapped);
+        badgePulseSV.set(
+          withSequence(
             withSpring(1.12, { damping: 14, stiffness: 360 }),
             withSpring(1, { damping: 16, stiffness: 260 }),
-          );
-          scheduleOnRN(updateSideSpeed, clampedSnapped);
-        }
-      },
-      onFinalize: () => {
-        "worklet";
-        if (!isSpeedActiveSV.value || speedSideSV.value !== sideSign) {
-          return;
-        }
-        isSpeedActiveSV.value = false;
-        scheduleOnRN(endSideSpeed);
-        speedEnterSV.value = withTiming(0, { duration: 170 }, (finished) => {
-          "worklet";
-          if (finished && !isSpeedActiveSV.value) {
-            speedSideSV.value = 0;
-            scheduleOnRN(hideSpeedOverlay);
-          }
-        });
-      },
-    }),
-    [
-      playlistTranslateY,
-      translateY,
-      cardAngle,
-      isCommittingSwipe,
-      isSpeedActiveSV,
-      speedSideSV,
-      rawSpeedSV,
-      activeSpeedNotchSV,
-      badgePulseSV,
-      speedEnterSV,
-      startSideSpeed,
-      updateSideSpeed,
-      endSideSpeed,
-      hideSpeedOverlay,
-    ],
-  );
-
-  const leftSpeedConfig = useMemo(
-    () => createSideSpeedConfig("left", -1, 0.5),
-    [createSideSpeedConfig],
-  );
-
-  const rightSpeedConfig = useMemo(
-    () => createSideSpeedConfig("right", 1, 2.0),
-    [createSideSpeedConfig],
-  );
-
-  const leftSpeedGesture = usePanGesture(leftSpeedConfig);
-  const rightSpeedGesture = usePanGesture(rightSpeedConfig);
-
-  const handleCardLayout = useCallback(
-    (e) => {
-      const { width, height } = e.nativeEvent.layout;
-      if (width > 0 && height > 0) {
-        cardSizeSV.value = { width, height };
+          ),
+        );
+        scheduleOnRN(updateSideSpeed, clampedSnapped);
       }
     },
-    [cardSizeSV],
+    onFinalize: () => {
+      "worklet";
+      if (!isSpeedActiveSV.get() || speedSideSV.get() !== sideSign) {
+        return;
+      }
+      isSpeedActiveSV.set(false);
+      scheduleOnRN(endSideSpeed);
+      speedEnterSV.set(
+        withTiming(0, { duration: 170 }, (finished) => {
+          "worklet";
+          if (finished && !isSpeedActiveSV.get()) {
+            speedSideSV.set(0);
+            scheduleOnRN(hideSpeedOverlay);
+          }
+        }),
+      );
+    },
+  });
+
+  const leftSpeedGesture = usePanGesture(
+    createSideSpeedConfig("left", -1, 0.5),
   );
+  const rightSpeedGesture = usePanGesture(
+    createSideSpeedConfig("right", 1, 2.0),
+  );
+
+  const handleCardLayout = (e) => {
+    const { width, height } = e.nativeEvent.layout;
+    if (width > 0 && height > 0) {
+      cardSizeSV.set({ width, height });
+    }
+  };
 
   // ── Animated styles ──
   const animatedStyle = useAnimatedStyle(() => {
     "worklet";
-    const deg = cardAngle.value;
-    const ty = translateY.value;
+    const deg = cardAngle.get();
+    const ty = translateY.get();
     const absDeg = Math.abs(deg);
 
     if (absDeg < 0.01) {
@@ -890,7 +882,7 @@ const TrackControllerFullView = () => {
       };
     }
 
-    const motion = getFrontCardMotion(deg, cardSizeSV.value.height || vh);
+    const motion = getFrontCardMotion(deg, cardSizeSV.get().height || vh);
 
     return {
       opacity: interpolate(absDeg, [0, 72, 89], [1, 1, 0], Extrapolation.CLAMP),
@@ -905,7 +897,7 @@ const TrackControllerFullView = () => {
   const underlayAnimatedStyle = useAnimatedStyle(() => {
     "worklet";
     const showUnderlay =
-      Math.abs(cardAngle.value) > 0.01 || isCommittingSwipe.value;
+      Math.abs(cardAngle.get()) > 0.01 || isCommittingSwipe.get();
     return {
       opacity: showUnderlay ? 1 : 0,
     };
@@ -924,56 +916,36 @@ const TrackControllerFullView = () => {
     nextTrack && prevTrack && nextTrackId === prevTrackId,
   );
 
-  const previewItems = [];
+  let activePreview = null;
   if (committedPreview) {
-    previewItems.push({
+    activePreview = {
       key: getId(committedPreview.track) || "committed",
-      slot: "committed",
       track: committedPreview.track,
       colors: committedPreview.colors,
-      isLoadingNext: !committedPreview.track && hasNextPage,
-    });
+    };
   } else if (sameAdjacentTrack) {
-    previewItems.push({
+    activePreview = {
       key: nextTrackId || "both",
-      slot: "both",
       track: nextTrack,
       colors: getTrackColors(nextTrack),
-      isLoadingNext: false,
-    });
-  } else {
-    if (canGoNext) {
-      previewItems.push({
-        key: nextTrackId || "next",
-        slot: "next",
-        track: nextTrack,
-        colors: getTrackColors(nextTrack),
-        isLoadingNext: !nextTrack && hasNextPage,
-      });
-    }
-    if (canGoPrev) {
-      previewItems.push({
-        key: prevTrackId || "prev",
-        slot: "prev",
-        track: prevTrack,
-        colors: getTrackColors(prevTrack),
-        isLoadingNext: false,
-      });
-    }
+    };
+  } else if (activeSwipeDir === "next" && canGoNext) {
+    activePreview = {
+      key: nextTrackId || "next",
+      track: nextTrack,
+      colors: getTrackColors(nextTrack),
+    };
+  } else if (activeSwipeDir === "prev" && canGoPrev) {
+    activePreview = {
+      key: prevTrackId || "prev",
+      track: prevTrack,
+      colors: getTrackColors(prevTrack),
+    };
   }
-
-  const activePreviewSlot = committedPreview
-    ? "committed"
-    : sameAdjacentTrack
-      ? "both"
-      : activeSwipeDir;
-
-  const activePreview =
-    previewItems.find((item) => item.slot === activePreviewSlot) || null;
 
   return (
     <GestureHandlerRootView
-      style={{ flex: 1, backgroundColor: "black" }}
+      style={styles.gestureRoot}
       unstable_forceActive
     >
       <View collapsable={false} style={styles.rootStage}>
@@ -992,12 +964,9 @@ const TrackControllerFullView = () => {
               {activePreview && (
                 <FullViewCardPreview
                   key={activePreview.key}
-                  slot={activePreview.slot}
                   track={activePreview.track}
                   colors={activePreview.colors}
                   repeatMode={repeatMode}
-                  isLoadingNext={activePreview.isLoadingNext}
-                  isActive={activePreview.slot === activePreviewSlot}
                   cardAngle={cardAngle}
                 />
               )}
@@ -1102,39 +1071,41 @@ const TrackControllerFullView = () => {
 };
 
 const styles = StyleSheet.create({
+  gestureRoot: {
+    flex: 1,
+    backgroundColor: "transparent",
+  },
   rootStage: {
     flex: 1,
     backgroundColor: "transparent",
   },
   cardStage: {
     flex: 1,
-    borderRadius: 26,
+    borderRadius: CARD_BORDER_RADIUS,
     backgroundColor: "transparent",
     overflow: "visible",
   },
   underlayContainer: {
-    top:0,
-    left: 0,
+    // ...StyleSheet.absoluteFillObject,
     position: "absolute",
     zIndex: 0,
-    borderRadius: 26,
-    overflow: "hidden"
+    borderRadius: CARD_BORDER_RADIUS,
+    overflow: "hidden",
   },
   swipeBacking: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "#000000",
-    borderRadius: 26,
+    borderRadius: CARD_BORDER_RADIUS,
   },
   frontCard: {
     flex: 1,
     zIndex: 1,
-    borderRadius: 26,
+    borderRadius: CARD_BORDER_RADIUS,
     overflow: "hidden",
   },
-
   container: {
     flex: 1,
-    borderRadius: 26,
+    borderRadius: CARD_BORDER_RADIUS,
   },
   sideSpeedStrip: {
     position: "absolute",
