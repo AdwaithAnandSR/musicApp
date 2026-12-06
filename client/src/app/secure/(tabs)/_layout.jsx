@@ -10,6 +10,9 @@ const Layout = () => {
   return (
     <View style={{ flex: 1, backgroundColor: "black" }}>
       <NativeTabs
+        
+        rippleColor="transparent"
+        labelVisibilityMode="unlabeled"
         minimizeBehavior="onScrollDown"
         backgroundColor="black"
         disableAutomaticContentInsets

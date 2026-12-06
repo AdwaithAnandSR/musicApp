@@ -13,9 +13,6 @@ import Feather from "@react-native-vector-icons/feather/static";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons/static";
 import MaterialIcons from "@react-native-vector-icons/material-icons/static";
 
-const { height: vh } = Dimensions.get("window");
-
-import { usePlayer } from "@store/player";
 import { deriveTrackTheme } from "@services/trackColorsService.js";
 import {
   ARTWORK_MARGIN_Y,
@@ -26,8 +23,8 @@ import {
   CONTROLS_BTN_PADDING,
   CONTROLS_HEIGHT,
   CONTROLS_MARGIN_Y,
-  CONTROLS_PLAY_ICON_SIZE,
   CONTROLS_PAUSE_ICON_SIZE,
+  CONTROLS_PLAY_ICON_SIZE,
   CONTROLS_ROW_WIDTH,
   CONTROLS_SKIP_ICON_SIZE,
   FOOTER_BUTTON_SIZE,
@@ -72,6 +69,9 @@ import {
  * Non-interactive stacked Full View page rendered directly under the active
  * Full View card, matching the front card's exact vertical section geometry.
  */
+import { usePlayer } from "@store/player";
+
+const { height: vh, width: vw } = Dimensions.get("window");
 
 const PreviewPlayIcon = () => {
   const isPlaying = usePlayer((state) => state.isPlaying);
@@ -90,7 +90,7 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
     (track?.colors && Object.keys(track.colors).length > 0
       ? track.colors
       : null);
-  const { topColor, lightColor, accentColor, shadowColor } =
+  const { topColor, lightColor, accentColor } =
     deriveTrackTheme(resolvedColors);
 
   const activeLyricColor = lightColor ?? "rgb(246,7,135)";
@@ -111,7 +111,7 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
     <Animated.View
       pointerEvents="none"
       collapsable={false}
-      style={[styles.cardStyle]}
+      style={styles.cardStyle}
     >
       <Animated.View style={[styles.overlay, cardAnim]} />
       <LinearGradient colors={[topColor, "#000000"]} style={styles.container}>
@@ -213,14 +213,7 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
             cachePolicy="memory-disk"
             transition={0}
             filter="contrast(1.25) brightness(0.8)"
-            style={[
-              styles.imageFill,
-              {
-                boxShadow: shadowColor
-                  ? `0px 30px 40px ${shadowColor}b0`
-                  : "none",
-              },
-            ]}
+            style={styles.imageFill}
           />
         </View>
 
@@ -302,20 +295,15 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
 const styles = StyleSheet.create({
   cardStyle: {
     flex: 1,
-    height: vh,
+    backgroundColor: "black",
   },
-  overlay:{
-    position:"absolute",
-    top:0,
-    left:0,
-    height:vh,
-    width: "100%",
-    zIndex: 999,
-    backgroundColor: "black"
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 1,
+    backgroundColor: "black",
   },
   container: {
     flex: 1,
-    justifyContent: "space-between",
     borderRadius: CARD_BORDER_RADIUS,
   },
   navbar: {
@@ -454,7 +442,6 @@ const styles = StyleSheet.create({
   },
   footer: {
     flex: 1,
-    height: "100%",
     justifyContent: "space-around",
     alignItems: "center",
     flexDirection: "row",

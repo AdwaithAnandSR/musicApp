@@ -1,176 +1,166 @@
 import { useEffect, useState } from "react";
-import { View, StyleSheet } from "react-native";
+import { View, StyleSheet, Dimensions } from "react-native";
 import Animated, {
-    useAnimatedReaction,
-    useAnimatedStyle,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
 import FullViewCardPreview from "@components/fullView/CardPreview.jsx";
 import { CARD_BORDER_RADIUS } from "@components/fullView/fullViewLayout.js";
 import {
-    getCachedTrackColors,
-    getTrackId,
+  getCachedTrackColors,
+  getTrackId,
 } from "@services/trackColorsService.js";
 import { usePlayer } from "@store/player";
 import { getAdjacentTracks } from "@utils/playlistUtils.js";
 
+const { height: vh, width: vw } = Dimensions.get("window");
+
 const SwipeUnderlayCard = ({
-    cardAngle,
-    isCommittingSwipe,
-    registerPreviewHandlers,
+  cardAngle,
+  isCommittingSwipe,
+  isDraggingHorizontalSV,
+  registerPreviewHandlers,
 }) => {
-    const [isSwiping, setIsSwiping] = useState(false);
-    const [swipeDir, setSwipeDir] = useState("next");
-    const [committedPreview, setCommittedPreview] = useState(null);
+  const [swipeDir, setSwipeDir] = useState("next");
+  const [committedPreview, setCommittedPreview] = useState(null);
 
-    const repeatMode = usePlayer((state) => state.repeatMode);
-    const nextTrack = usePlayer((state) => getAdjacentTracks(state).nextTrack);
-    const prevTrack = usePlayer((state) => getAdjacentTracks(state).prevTrack);
-    const hasNextPage = usePlayer((state) =>
-        Boolean(
-            state.currentPlaylistId &&
-                state.playlistControllers[
-                    state.currentPlaylistId
-                ]?.getHasNextPage?.(),
-        ),
-    );
+  const repeatMode = usePlayer((state) => state.repeatMode);
+  const nextTrack = usePlayer((state) => getAdjacentTracks(state).nextTrack);
+  const prevTrack = usePlayer((state) => getAdjacentTracks(state).prevTrack);
+  const hasNextPage = usePlayer((state) =>
+    Boolean(
+      state.currentPlaylistId &&
+      state.playlistControllers[state.currentPlaylistId]?.getHasNextPage?.(),
+    ),
+  );
 
-    const canGoNext = Boolean(nextTrack) || (repeatMode !== "one" && hasNextPage);
-    const canGoPrev = Boolean(prevTrack);
+  const canGoNext = Boolean(nextTrack) || (repeatMode !== "one" && hasNextPage);
+  const canGoPrev = Boolean(prevTrack);
 
-    useAnimatedReaction(
-        () => ({
-            angle: cardAngle.get(),
-            committing: isCommittingSwipe.get(),
-        }),
-        (curr, prev) => {
-            const active = Math.abs(curr.angle) > 0.01 || curr.committing;
-            const wasActive = prev
-                ? Math.abs(prev.angle) > 0.01 || prev.committing
-                : false;
+  const nextTrackId = getTrackId(nextTrack);
+  const prevTrackId = getTrackId(prevTrack);
+  const sameAdjacentTrack = Boolean(
+    nextTrack && prevTrack && nextTrackId === prevTrackId,
+  );
 
-            if (active !== wasActive) {
-                scheduleOnRN(setIsSwiping, active);
-                if (!active) {
-                    scheduleOnRN(setCommittedPreview, null);
-                }
-            }
+  const sameAdjacentTrackSV = useSharedValue(sameAdjacentTrack);
+  const activeDirSV = useSharedValue("next");
 
-            if (Math.abs(curr.angle) > 0.01) {
-                const dir = curr.angle < 0 ? "next" : "prev";
-                const prevDir =
-                    prev && Math.abs(prev.angle) > 0.01
-                        ? prev.angle < 0
-                            ? "next"
-                            : "prev"
-                        : null;
-                if (dir !== prevDir) {
-                    scheduleOnRN(setSwipeDir, dir);
-                }
-            }
-        },
-    );
+  useEffect(() => {
+    sameAdjacentTrackSV.set(sameAdjacentTrack);
+  }, [sameAdjacentTrack, sameAdjacentTrackSV]);
 
-    useEffect(() => {
-        const capture = (dir) => {
-            const { nextTrack: latestNext, prevTrack: latestPrev } =
-                getAdjacentTracks(usePlayer.getState());
-            const targetTrack = dir === "next" ? latestNext : latestPrev;
-            const targetId = getTrackId(targetTrack) || null;
-            setCommittedPreview({
-                key: targetId || "committed",
-                track: targetTrack,
-                colors: getCachedTrackColors(targetTrack),
-            });
-        };
+  useAnimatedReaction(
+    () => cardAngle.get(),
+    (angle) => {
+      if (!isDraggingHorizontalSV.get() || isCommittingSwipe.get()) return;
+      if (Math.abs(angle) <= 2) return;
+      if (sameAdjacentTrackSV.get()) return;
+      const dir = angle < 0 ? "next" : "prev";
+      if (dir !== activeDirSV.get()) {
+        activeDirSV.set(dir);
+        scheduleOnRN(setSwipeDir, dir);
+      }
+    },
+  );
 
-        const clear = () => {
-            setCommittedPreview(null);
-            setIsSwiping(false);
-        };
+  useEffect(() => {
+    const capture = (dir) => {
+      const { nextTrack: latestNext, prevTrack: latestPrev } =
+        getAdjacentTracks(usePlayer.getState());
+      const targetTrack = dir === "next" ? latestNext : latestPrev;
+      setCommittedPreview({
+        track: targetTrack,
+        colors: getCachedTrackColors(targetTrack),
+      });
+    };
 
-        registerPreviewHandlers?.(capture, clear);
+    const clear = () => {
+      setCommittedPreview(null);
+      setSwipeDir("next");
+      activeDirSV.set("next");
+    };
 
-        return () => {
-            registerPreviewHandlers?.(null, null);
-        };
-    }, [registerPreviewHandlers]);
+    registerPreviewHandlers?.(capture, clear);
 
-    const underlayAnimatedStyle = useAnimatedStyle(() => {
-        "worklet";
-        const showUnderlay =
-            Math.abs(cardAngle.get()) > 0.01 || isCommittingSwipe.get();
-        return {
-            opacity: showUnderlay ? 1 : 0,
-        };
-    });
+    return () => {
+      registerPreviewHandlers?.(null, null);
+    };
+  }, [registerPreviewHandlers, activeDirSV]);
 
-    if (!isSwiping && !committedPreview) {
-        return null;
-    }
+  const underlayAnimatedStyle = useAnimatedStyle(() => {
+    "worklet";
+    const angle = cardAngle.get();
+    const committing = isCommittingSwipe.get();
+    const showUnderlay = Math.abs(angle) > 0.01 || committing;
+    const expectedSign = activeDirSV.get() === "next" ? -1 : 1;
+    const isOppositeBounce =
+      !isDraggingHorizontalSV.get() && !committing && angle * expectedSign < 0;
+    return {
+      opacity: showUnderlay && !isOppositeBounce ? 1 : 0,
+    };
+  });
 
-    const nextTrackId = getTrackId(nextTrack);
-    const prevTrackId = getTrackId(prevTrack);
-    const sameAdjacentTrack = Boolean(
-        nextTrack && prevTrack && nextTrackId === prevTrackId,
-    );
+  let previewTrack = null;
+  let showPreview = false;
+  if (committedPreview) {
+    previewTrack = committedPreview.track;
+    showPreview = true;
+  } else if (sameAdjacentTrack) {
+    previewTrack = nextTrack;
+    showPreview = true;
+  } else if (swipeDir === "next" && canGoNext) {
+    previewTrack = nextTrack;
+    showPreview = true;
+  } else if (swipeDir === "prev" && canGoPrev) {
+    previewTrack = prevTrack;
+    showPreview = true;
+  }
 
-    let activePreview = null;
-    if (committedPreview) {
-        activePreview = committedPreview;
-    } else if (sameAdjacentTrack) {
-        activePreview = {
-            key: nextTrackId || "both",
-            track: nextTrack,
-            colors: getCachedTrackColors(nextTrack),
-        };
-    } else if (swipeDir === "next" && canGoNext) {
-        activePreview = {
-            key: nextTrackId || "next",
-            track: nextTrack,
-            colors: getCachedTrackColors(nextTrack),
-        };
-    } else if (swipeDir === "prev" && canGoPrev) {
-        activePreview = {
-            key: prevTrackId || "prev",
-            track: prevTrack,
-            colors: getCachedTrackColors(prevTrack),
-        };
-    }
+  const previewColors = committedPreview
+    ? committedPreview.colors
+    : previewTrack
+      ? getCachedTrackColors(previewTrack)
+      : null;
 
-    return (
-        <Animated.View
-            pointerEvents="none"
-            collapsable={false}
-            style={[styles.underlayContainer, underlayAnimatedStyle]}
-        >
-            <View collapsable={false} style={styles.swipeBacking} />
-            {activePreview && (
-                <FullViewCardPreview
-                    key={activePreview.key}
-                    track={activePreview.track}
-                    colors={activePreview.colors}
-                    repeatMode={repeatMode}
-                    cardAngle={cardAngle}
-                />
-            )}
-        </Animated.View>
-    );
+  return (
+    <Animated.View
+      pointerEvents="none"
+      collapsable={false}
+      style={[styles.underlayContainer, underlayAnimatedStyle]}
+    >
+      <View collapsable={false} style={styles.swipeBacking} />
+      
+        <FullViewCardPreview
+          track={previewTrack}
+          colors={previewColors}
+          repeatMode={repeatMode}
+          cardAngle={cardAngle}
+        />
+      
+    </Animated.View>
+  );
 };
 
 const styles = StyleSheet.create({
-    underlayContainer: {
-        position: "absolute",
-        zIndex: 0,
-        borderRadius: CARD_BORDER_RADIUS,
-        overflow: "hidden",
-    },
-    swipeBacking: {
-        ...StyleSheet.absoluteFillObject,
-        backgroundColor: "#000000",
-        borderRadius: CARD_BORDER_RADIUS,
-    },
+  underlayContainer: {
+    position: "absolute",
+    top:0,
+    left: 0,
+    zIndex: 0,
+    borderRadius: CARD_BORDER_RADIUS,
+    overflow: "hidden",
+    width: "100%",
+    height: vh,
+  },
+  swipeBacking: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "#000000",
+    borderRadius: CARD_BORDER_RADIUS,
+  },
 });
 
 export default SwipeUnderlayCard;

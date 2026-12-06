@@ -52,7 +52,7 @@ const TrackControllerFullView = () => {
     (state) => state.showLyrics1 || state.showLyrics2,
   );
 
-  const { topColor, lightColor, shadowColor, dominantColor } = useTrackTheme(
+  const { topColor, lightColor, dominantColor } = useTrackTheme(
     trackId,
     coverUrl,
   );
@@ -62,6 +62,7 @@ const TrackControllerFullView = () => {
   const cardSizeSV = useSharedValue({ width: vw, height: vh });
   const cardAngle = useSharedValue(0);
   const isCommittingSwipe = useSharedValue(false);
+  const isDraggingHorizontalSV = useSharedValue(false);
   const isSpeedActiveSV = useSharedValue(false);
   const heartScale = useSharedValue(0);
   const heartOpacity = useSharedValue(0);
@@ -92,6 +93,7 @@ const TrackControllerFullView = () => {
     cardSizeSV,
     cardAngle,
     isCommittingSwipe,
+    isDraggingHorizontalSV,
     isSpeedActiveSV,
     heartScale,
     heartOpacity,
@@ -156,6 +158,7 @@ const TrackControllerFullView = () => {
             <SwipeUnderlayCard
               cardAngle={cardAngle}
               isCommittingSwipe={isCommittingSwipe}
+              isDraggingHorizontalSV={isDraggingHorizontalSV}
               registerPreviewHandlers={registerPreviewHandlers}
             />
 
@@ -176,7 +179,6 @@ const TrackControllerFullView = () => {
                   <Animated.View collapsable={false}>
                     <CoverArtwork
                       lightColor={lightColor}
-                      shadowColor={shadowColor}
                       dominantColor={dominantColor}
                       showVideo={showVideo}
                       videoUrl={videoUrl}
@@ -204,8 +206,8 @@ const TrackControllerFullView = () => {
                   showLyrics={showLyrics}
                 />
               </LinearGradient>
-              <PlaylistBottomSheet playlistTranslateY={playlistTranslateY} />
             </Animated.View>
+            <PlaylistBottomSheet playlistTranslateY={playlistTranslateY} />
           </Animated.View>
         </GestureDetector>
       </View>

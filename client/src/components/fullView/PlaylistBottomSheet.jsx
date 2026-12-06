@@ -44,11 +44,23 @@ const MenuItem = ({ label, onPress }) => (
     </TouchableOpacity>
 );
 
-const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
+const arePlaylistListsEqual = (prevList, nextList) => {
+    if (prevList.length !== nextList.length) return false;
+    for (let i = 0; i < prevList.length; i += 1) {
+        const a = prevList[i];
+        const b = nextList[i];
+        if ((a?._id || a?.id) !== (b?._id || b?.id) || a?.name !== b?.name) {
+            return false;
+        }
+    }
+    return true;
+};
+
+const PlaylistSheetBackdrop = ({ playlistTranslateY, onClose }) => {
     const [isOpen, setIsOpen] = useState(false);
 
     useAnimatedReaction(
-        () => playlistTranslateY.value < OPEN_THRESHOLD,
+        () => playlistTranslateY.get() < OPEN_THRESHOLD,
         (isOpenNow, wasOpen) => {
             if (isOpenNow !== wasOpen) {
                 scheduleOnRN(setIsOpen, isOpenNow);
@@ -56,40 +68,93 @@ const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
         }
     );
 
-    const playlists = isOpen ? filterAddablePlaylists(queryClient) : [];
-
-    const animatedStyle = useAnimatedStyle(() => ({
-        transform: [{ translateY: playlistTranslateY.value }]
-    }));
-
     const backdropStyle = useAnimatedStyle(() => ({
         opacity: interpolate(
-            playlistTranslateY.value,
+            playlistTranslateY.get(),
             [0, PLAYLIST_CLOSED_Y],
             [0.6, 0],
             Extrapolation.CLAMP
         )
     }));
 
-    const handleAdd = item => {
-        addSongsToPlaylist({
-            id: item._id || item.id,
-            selectedSongs: [usePlayer.getState().currentTrack],
-            reset: () => {
-                playlistTranslateY.set(
-                    withTiming(
-                        PLAYLIST_CLOSED_Y,
-                        { duration: 200 },
-                        finished => {
-                            if (finished && closeSheet) {
-                                scheduleOnRN(closeSheet);
-                            }
-                        }
-                    )
-                );
-            }
+    useEffect(() => {
+        if (!isOpen) return;
+        const onBackPress = () => {
+            onClose();
+            return true;
+        };
+
+        const subscription = BackHandler.addEventListener(
+            "hardwareBackPress",
+            onBackPress
+        );
+        return () => subscription.remove();
+    }, [isOpen, onClose]);
+
+    return (
+        <Animated.View
+            pointerEvents={isOpen ? "auto" : "none"}
+            style={[styles.backdrop, backdropStyle]}
+        >
+            <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        </Animated.View>
+    );
+};
+
+const PlaylistSheetContent = ({ onSelect }) => {
+    const [playlists, setPlaylists] = useState(() =>
+        filterAddablePlaylists(queryClient)
+    );
+
+    useEffect(() => {
+        const syncPlaylists = () => {
+            const next = filterAddablePlaylists(queryClient);
+            setPlaylists(prev =>
+                arePlaylistListsEqual(prev, next) ? prev : next
+            );
+        };
+
+        syncPlaylists();
+        const unsubscribe = queryClient.getQueryCache().subscribe(event => {
+            const key = event?.query?.queryKey;
+            if (!Array.isArray(key) || key[0] !== "playlists") return;
+            syncPlaylists();
         });
-    };
+        return unsubscribe;
+    }, []);
+
+    return (
+        <>
+            <View style={styles.handleContainer}>
+                <View style={styles.handle} />
+                <Text style={styles.headerTitle}>Add to Playlist</Text>
+            </View>
+            <ScrollView
+                style={styles.scrollContainer}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                bounces={true}
+            >
+                {playlists.length > 0 ? (
+                    playlists.map((item, index) => (
+                        <MenuItem
+                            key={item._id || item.id || `${index}`}
+                            label={item.name}
+                            onPress={() => onSelect(item)}
+                        />
+                    ))
+                ) : (
+                    <Text style={styles.emptyText}>No playlists found</Text>
+                )}
+            </ScrollView>
+        </>
+    );
+};
+
+const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
+    const animatedStyle = useAnimatedStyle(() => ({
+        transform: [{ translateY: playlistTranslateY.get() }]
+    }));
 
     const handleClose = () => {
         playlistTranslateY.set(
@@ -105,53 +170,22 @@ const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
         );
     };
 
-    useEffect(() => {
-        if (!isOpen) return;
-        const onBackPress = () => {
-            handleClose();
-            return true;
-        };
-
-        const subscription = BackHandler.addEventListener(
-            "hardwareBackPress",
-            onBackPress
-        );
-        return () => subscription.remove();
-    }, [isOpen]);
+    const handleAdd = item => {
+        addSongsToPlaylist({
+            id: item._id || item.id,
+            selectedSongs: [usePlayer.getState().currentTrack],
+            reset: handleClose
+        });
+    };
 
     return (
         <>
-            {isOpen && (
-                <Animated.View style={[styles.backdrop, backdropStyle]}>
-                    <Pressable
-                        style={StyleSheet.absoluteFill}
-                        onPress={handleClose}
-                    />
-                </Animated.View>
-            )}
+            <PlaylistSheetBackdrop
+                playlistTranslateY={playlistTranslateY}
+                onClose={handleClose}
+            />
             <Animated.View style={[styles.bottomSheet, animatedStyle]}>
-                <View style={styles.handleContainer}>
-                    <View style={styles.handle} />
-                    <Text style={styles.headerTitle}>Add to Playlist</Text>
-                </View>
-                <ScrollView
-                    style={styles.scrollContainer}
-                    showsVerticalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                    bounces={true}
-                >
-                    {playlists.length > 0 ? (
-                        playlists.map((item, index) => (
-                            <MenuItem
-                                key={item._id || item.id || `${index}`}
-                                label={item.name}
-                                onPress={() => handleAdd(item)}
-                            />
-                        ))
-                    ) : (
-                        <Text style={styles.emptyText}>No playlists found</Text>
-                    )}
-                </ScrollView>
+                <PlaylistSheetContent onSelect={handleAdd} />
             </Animated.View>
         </>
     );

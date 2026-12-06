@@ -36,6 +36,9 @@ const HORIZONTAL_SWIPE_VELOCITY = 520;
 const MAX_RUBBER_BAND_ANGLE = 10;
 const SIDE_ZONE_WIDTH = vw * 0.22;
 const LYRICS_SIDE_ZONE_WIDTH = vw * 0.075;
+const DRAG_TARGET_NONE = 0;
+const DRAG_TARGET_PLAYLIST = 1;
+const DRAG_TARGET_FULL_VIEW = 2;
 
 function springBackHorizontal(cardAngle) {
     "worklet";
@@ -51,6 +54,7 @@ export const useFullViewGestures = ({
     cardSizeSV,
     cardAngle,
     isCommittingSwipe,
+    isDraggingHorizontalSV,
     isSpeedActiveSV,
     heartScale,
     heartOpacity,
@@ -63,12 +67,10 @@ export const useFullViewGestures = ({
     const canGoNext = usePlayer((state) => getAdjacentTracks(state).canGoNext);
     const canGoPrev = usePlayer((state) => getAdjacentTracks(state).canGoPrev);
 
-    const context = useSharedValue({
-        y: PLAYLIST_CLOSED_Y,
-        startY: 0,
-        target: null,
-        initialized: false,
-    });
+    const startPlaylistY = useSharedValue(PLAYLIST_CLOSED_Y);
+    const startViewY = useSharedValue(0);
+    const dragTarget = useSharedValue(DRAG_TARGET_NONE);
+    const dragInitialized = useSharedValue(false);
     const canGoNextSV = useSharedValue(canGoNext);
     const canGoPrevSV = useSharedValue(canGoPrev);
     const showLyricsSV = useSharedValue(showLyrics);
@@ -95,6 +97,7 @@ export const useFullViewGestures = ({
         pendingTargetIdRef.current = null;
         cardAngle.set(0);
         isCommittingSwipe.set(false);
+        isDraggingHorizontalSV.set(false);
         resetPreviewRef.current?.();
         requestAnimationFrame(() => {
             setSkipCoverTransition(false);
@@ -216,12 +219,10 @@ export const useFullViewGestures = ({
         failOffsetX: [-18, 18],
         onActivate: () => {
             "worklet";
-            context.set({
-                y: PLAYLIST_CLOSED_Y,
-                startY: 0,
-                target: null,
-                initialized: false,
-            });
+            startPlaylistY.set(PLAYLIST_CLOSED_Y);
+            startViewY.set(0);
+            dragTarget.set(DRAG_TARGET_NONE);
+            dragInitialized.set(false);
         },
         onUpdate: (event) => {
             "worklet";
@@ -232,40 +233,35 @@ export const useFullViewGestures = ({
             ) {
                 return;
             }
-            let currentContext = context.get();
-            if (!currentContext.initialized) {
-                currentContext = {
-                    y: playlistTranslateY.get(),
-                    startY: translateY.get(),
-                    target: null,
-                    initialized: true,
-                };
-                context.set(currentContext);
+            if (!dragInitialized.get()) {
+                startPlaylistY.set(playlistTranslateY.get());
+                startViewY.set(translateY.get());
+                dragTarget.set(DRAG_TARGET_NONE);
+                dragInitialized.set(true);
             }
-            let target = currentContext.target;
-            if (!target) {
-                if (currentContext.y < PLAYLIST_CLOSED_Y) {
-                    target = "playlist";
-                } else if (currentContext.startY > 0) {
-                    target = "fullView";
+            let target = dragTarget.get();
+            if (target === DRAG_TARGET_NONE) {
+                if (startPlaylistY.get() < PLAYLIST_CLOSED_Y) {
+                    target = DRAG_TARGET_PLAYLIST;
+                } else if (startViewY.get() > 0) {
+                    target = DRAG_TARGET_FULL_VIEW;
                 } else if (event.translationY < 0) {
-                    target = "playlist";
+                    target = DRAG_TARGET_PLAYLIST;
                 } else if (event.translationY > 0) {
-                    target = "fullView";
+                    target = DRAG_TARGET_FULL_VIEW;
                 }
 
-                if (target) {
-                    currentContext = { ...currentContext, target };
-                    context.set(currentContext);
+                if (target !== DRAG_TARGET_NONE) {
+                    dragTarget.set(target);
                 }
             }
 
-            if (target === "playlist") {
-                let newY = currentContext.y + event.translationY;
+            if (target === DRAG_TARGET_PLAYLIST) {
+                let newY = startPlaylistY.get() + event.translationY;
                 newY = Math.max(0, Math.min(newY, PLAYLIST_CLOSED_Y));
                 playlistTranslateY.set(newY);
-            } else if (target === "fullView") {
-                const newY = currentContext.startY + event.translationY;
+            } else if (target === DRAG_TARGET_FULL_VIEW) {
+                const newY = startViewY.get() + event.translationY;
                 translateY.set(newY > 0 ? newY : 0);
             }
         },
@@ -278,8 +274,8 @@ export const useFullViewGestures = ({
             ) {
                 return;
             }
-            const target = context.get().target;
-            if (target === "playlist") {
+            const target = dragTarget.get();
+            if (target === DRAG_TARGET_PLAYLIST) {
                 if (
                     event.velocityY > 500 ||
                     event.translationY > SWIPE_THRESHOLD
@@ -340,6 +336,18 @@ export const useFullViewGestures = ({
     const horizontalPanGesture = usePanGesture({
         activeOffsetX: [-20, 20],
         failOffsetY: [-15, 15],
+        onActivate: () => {
+            "worklet";
+            if (
+                playlistTranslateY.get() < PLAYLIST_CLOSED_Y - 10 ||
+                translateY.get() > 5 ||
+                isCommittingSwipe.get() ||
+                isSpeedActiveSV.get()
+            ) {
+                return;
+            }
+            isDraggingHorizontalSV.set(true);
+        },
         onUpdate: (event) => {
             "worklet";
             if (
@@ -349,6 +357,9 @@ export const useFullViewGestures = ({
                 isSpeedActiveSV.get()
             ) {
                 return;
+            }
+            if (!isDraggingHorizontalSV.get()) {
+                isDraggingHorizontalSV.set(true);
             }
 
             const h = cardSizeSV.get().height || vh;
@@ -376,6 +387,7 @@ export const useFullViewGestures = ({
         },
         onDeactivate: (event) => {
             "worklet";
+            isDraggingHorizontalSV.set(false);
             if (isCommittingSwipe.get()) return;
 
             if (
@@ -427,6 +439,10 @@ export const useFullViewGestures = ({
             } else {
                 springBackHorizontal(cardAngle);
             }
+        },
+        onFinalize: () => {
+            "worklet";
+            isDraggingHorizontalSV.set(false);
         },
     });
 
