@@ -103,6 +103,14 @@ const AdminPanel = () => {
                     <Text style={styles.headerTitle}>Admin Panel</Text>
                     <View style={styles.headerActions}>
                         <TouchableOpacity
+                            style={styles.metadataBtn}
+                            onPress={() =>
+                                router.push("/secure/others/SongMetadata")
+                            }
+                        >
+                            <Text style={styles.metadataBtnText}>Metadata</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
                             style={styles.youtubeBtn}
                             onPress={() =>
                                 router.push("/secure/others/ColorExtractor")
@@ -188,12 +196,14 @@ const styles = StyleSheet.create({
     },
     headerTopRow: {
         flexDirection: "row",
+        flexWrap: "wrap",
         justifyContent: "space-between",
         alignItems: "center",
-        gap: 8,
+        gap: 12,
     },
     headerActions: {
         flexDirection: "row",
+        flexWrap: "wrap",
         gap: 8,
     },
     headerTitle: {
@@ -201,6 +211,19 @@ const styles = StyleSheet.create({
         fontSize: 26,
         fontWeight: "800",
         letterSpacing: 0.5,
+    },
+    metadataBtn: {
+        backgroundColor: "#34202f",
+        borderColor: "#69445f",
+        borderWidth: 1,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 8,
+    },
+    metadataBtnText: {
+        color: PINK,
+        fontWeight: "bold",
+        fontSize: 12,
     },
     youtubeBtn: {
         backgroundColor: "#FF0000",

@@ -50,3 +50,25 @@ export const deleteSongsPermanentBatch = async songIds => {
     return res.data;
 };
 
+/**
+ * Fetch a stable batch of songs that do not have generated metadata.
+ * @param {{ skip: number, limit: number }} options
+ */
+export const fetchSongsWithoutMetadata = async ({ skip, limit }) => {
+    const res = await axios.post("/admin/metadata/export", { skip, limit });
+    return res.data;
+};
+
+/**
+ * Save metadata produced for an exported batch of songs (admin only).
+ * @param {Array<{ _id: string, metadata: object }>} items
+ */
+export const saveSongsMetadata = async items => {
+    const res = await axios.post(
+        "/admin/metadata/import",
+        { items },
+        { timeout: 60000 },
+    );
+    return res.data;
+};
+

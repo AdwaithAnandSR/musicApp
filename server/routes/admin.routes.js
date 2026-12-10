@@ -28,8 +28,15 @@ import cloudStatus from "../handlers/admin/cloudStatus.js";
 import { youtubeDownload } from "../handlers/admin/youtubeDownload.js";
 
 import { getSongsWithoutColors, updateSongColors } from "../handlers/admin/colorExtraction.js";
+import {
+    getSongsWithoutMetadata,
+    saveSongsMetadata
+} from "../handlers/admin/songMetadata.js";
 
 const router = express.Router();
+
+router.post("/metadata/export", getSongsWithoutMetadata);
+router.post("/metadata/import", saveSongsMetadata);
 
 router.post("/getSongsWithoutColors", getSongsWithoutColors);
 router.post("/updateSongColors", updateSongColors);
