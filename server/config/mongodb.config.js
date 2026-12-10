@@ -1,9 +1,12 @@
+import "dotenv/config";
 import mongoose from "mongoose";
 
 export const connectDB = async () => {
     let pass = process.env.MONGODB_PASS;
     let dbName = "vividMusic";
     let uri = `mongodb+srv://AdwaithAnandSR:${pass}@cluster0.8os2c.mongodb.net/${dbName}?retryWrites=true&w=majority&appName=Cluster0`;
+
+    if(!pass) console.log("missing env variable")
 
     try {
         await mongoose.connect(uri);

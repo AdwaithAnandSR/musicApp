@@ -28,7 +28,7 @@ const metadataSchema = new mongoose.Schema(
     best_time_of_day: [String],
     activities: [String],
     weather_or_atmosphere: [String],
-    social_context: String,
+    social_context: [String],
     similar_artists: [String],
     similar_tracks: [String],
     semantic_summary: String,

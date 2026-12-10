@@ -2,12 +2,88 @@ import express from "express";
 import mongoose from "mongoose";
 
 import musicModel from "../models/musics.js";
+import { renderRecentPage } from "../handlers/temp/recentPage.js";
 
 const router = express.Router();
 
 router.get('/', (req, res)=>{
     res.send("temporory route")
 })
+
+// Recently updated music + metadata, as a browsable HTML page.
+// Use ?format=json (or Accept: application/json) for the raw payload.
+router.get("/recent", async (req, res) => {
+    try {
+        const requestedLimit = Number.parseInt(req.query.limit, 10);
+        const limit = Math.min(
+            Math.max(Number.isFinite(requestedLimit) ? requestedLimit : 40, 1),
+            1000,
+        );
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+        const [songs, total, withMetadata, updated24h] = await Promise.all([
+            musicModel.aggregate([
+                {
+                    $addFields: {
+                        updatedAt: {
+                            $ifNull: ["$metadata.generated_at", "$createdAt"],
+                        },
+                    },
+                },
+                { $sort: { updatedAt: -1, _id: -1 } },
+                { $limit: limit },
+                { $unset: ["lyrics", "lyricsAsText", "colors"] },
+            ]),
+            musicModel.estimatedDocumentCount(),
+            musicModel.countDocuments({
+                "metadata.generated_at": { $exists: true, $ne: null },
+            }),
+            musicModel.countDocuments({
+                $or: [
+                    { "metadata.generated_at": { $gte: since } },
+                    { "metadata.generated_at": null, createdAt: { $gte: since } },
+                ],
+            }),
+        ]);
+
+        const latestUpdate = songs[0]?.updatedAt ?? null;
+        const wantsJson =
+            req.query.format === "json" ||
+            req.query.json === "1" ||
+            req.accepts(["html", "json"]) === "json";
+
+        res.set("Cache-Control", "no-store");
+
+        if (wantsJson) {
+            return res.json({
+                success: true,
+                count: songs.length,
+                total,
+                withMetadata,
+                updated24h,
+                latestUpdate,
+                data: songs,
+            });
+        }
+
+        return res.type("html").send(
+            renderRecentPage({
+                songs,
+                total,
+                withMetadata,
+                updated24h,
+                limit,
+                latestUpdate,
+            }),
+        );
+    } catch (err) {
+        console.error("[recent]", err);
+        return res.status(500).json({
+            success: false,
+            message: err.message || "Failed to load recently updated music",
+        });
+    }
+});
 
 router.post("/delete", async (req, res)=>{
    try{
