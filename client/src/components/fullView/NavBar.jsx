@@ -56,10 +56,20 @@ const NavBar = () => {
         <RecommendedNextSection />
       </View>
       <View style={styles.right}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel="Minimize player"
+        >
           <Entypo name="chevron-down" size={NAVBAR_ICON_SIZE} color="white" />
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => setShowMenu(true)}>
+        <TouchableOpacity
+          onPress={() => setShowMenu(true)}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel="Track options"
+        >
           <Entypo
             name="dots-three-vertical"
             size={NAVBAR_ICON_SIZE}
@@ -137,9 +147,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: NAVBAR_PADDING_X,
   },
   left: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    width:"75%",
+    marginRight: 12,
   },
   right: {
     flexDirection: "row",

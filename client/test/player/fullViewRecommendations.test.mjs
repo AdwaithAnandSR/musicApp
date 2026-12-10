@@ -26,13 +26,14 @@ const recommendedSectionPath = path.join(
   srcDir,
   "components/fullView/RecommendedNextSection.jsx",
 );
+const navBarPath = path.join(srcDir, "components/fullView/NavBar.jsx");
 const footerPath = path.join(srcDir, "components/fullView/Footer.jsx");
 const fullViewPath = path.join(
   srcDir,
   "app/secure/(trackFullView)/TrackControllerFullView.jsx",
 );
 
-test("fullViewLayout fits all sections + Recommended Next bar cleanly inside compact viewports", async () => {
+test("fullViewLayout fits all sections cleanly inside compact viewports", async () => {
   const vh = 740;
   const vw = 360;
   const layout = await loadPlayerModule(layoutPath, {
@@ -41,16 +42,11 @@ test("fullViewLayout fits all sections + Recommended Next bar cleanly inside com
     },
   });
 
-  const navBarHeight = vh * 0.1;
+  const navBarHeight = Math.max(vh * 0.1, layout.RECOMMENDED_BAR_HEIGHT);
   const artworkTotal = layout.ARTWORK_SIZE + layout.ARTWORK_MARGIN_Y * 2;
   const sliderTotal = layout.SLIDER_HIT_HEIGHT + layout.SLIDER_MARGIN_Y * 2;
   const controlsTotal = layout.CONTROLS_HEIGHT + layout.CONTROLS_MARGIN_Y * 2;
-  const footerTotal =
-    layout.FOOTER_MARGIN_TOP +
-    layout.FOOTER_BUTTON_SIZE +
-    8 +
-    layout.RECOMMENDED_BAR_MARGIN_TOP +
-    layout.RECOMMENDED_BAR_HEIGHT;
+  const footerTotal = layout.FOOTER_MARGIN_TOP + layout.FOOTER_BUTTON_SIZE + 8;
 
   const totalHeight =
     navBarHeight +
@@ -195,6 +191,7 @@ test("All edited Full View & Toast JSX files parse cleanly, isolate recommendati
     cardPreviewPath,
     optionsContainerPath,
     recommendedSectionPath,
+    navBarPath,
     footerPath,
     fullViewPath,
   ]) {
@@ -211,6 +208,7 @@ test("All edited Full View & Toast JSX files parse cleanly, isolate recommendati
   const optionsSrc = fs.readFileSync(optionsContainerPath, "utf8");
   const recommendedSrc = fs.readFileSync(recommendedSectionPath, "utf8");
   const fullViewSrc = fs.readFileSync(fullViewPath, "utf8");
+  const navBarSrc = fs.readFileSync(navBarPath, "utf8");
   const footerSrc = fs.readFileSync(footerPath, "utf8");
 
   assert.ok(optionsSrc.includes("state.smartQueueEnabled"));
@@ -223,7 +221,7 @@ test("All edited Full View & Toast JSX files parse cleanly, isolate recommendati
   assert.equal(fullViewSrc.includes("recommendationsCacheRef"), false);
   assert.equal(footerSrc.includes("playNextQueue"), false);
   assert.equal(footerSrc.includes("fetchSuggestedNext"), false);
-  assert.ok(footerSrc.includes("<RecommendedNextSection"));
+  assert.ok(navBarSrc.includes("<RecommendedNextSection"));
 
   assert.ok(recommendedSrc.includes("fetchSuggestedNext(trackId, excludeIds)"));
   assert.ok(recommendedSrc.includes("recommendationsCacheRef"));
@@ -233,5 +231,5 @@ test("All edited Full View & Toast JSX files parse cleanly, isolate recommendati
   assert.ok(recommendedSrc.includes("RECOMMENDED NEXT"));
   assert.ok(recommendedSrc.includes("Recommended Next"));
   assert.ok(recommendedSrc.includes("addToPlayNext(track)"));
-  assert.ok(recommendedSrc.includes("`Playing next: ${title}`"));
+  assert.ok(recommendedSrc.includes("Playing next: ${title}"));
 });

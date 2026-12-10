@@ -119,13 +119,25 @@ const buildSheetRows = (playNextQueue, recommendations, queuedIdSet) => {
   return rows;
 };
 
+const SmartQueueSheetSubtitle = () => {
+  const smartQueueEnabled = usePlayer((state) =>
+    Boolean(state.smartQueueEnabled),
+  );
+  return (
+    <Text style={styles.sheetSubtitle}>
+      {smartQueueEnabled
+        ? "Smart Queue active · Tap + Next to prioritize"
+        : "Tap + Next to play right after current track"}
+    </Text>
+  );
+};
+
 const RecommendationsModal = ({
   visible,
   onClose,
   recommendations,
   playNextQueue,
   queuedIdSet,
-  smartQueueEnabled,
   sheetFeedback,
   onPlayNext,
 }) => {
@@ -183,11 +195,7 @@ const RecommendationsModal = ({
           <View style={styles.sheetHeader}>
             <View style={styles.sheetHeaderTextCol}>
               <Text style={styles.sheetTitle}>Recommended Next</Text>
-              <Text style={styles.sheetSubtitle}>
-                {smartQueueEnabled
-                  ? "Smart Queue active · Tap + Next to prioritize"
-                  : "Tap + Next to play right after current track"}
-              </Text>
+              <SmartQueueSheetSubtitle />
             </View>
             <TouchableOpacity
               onPress={onClose}
@@ -237,9 +245,6 @@ const RecommendedNextSection = ({ lightColor = null }) => {
 
   const trackId = usePlayer((state) => getTrackId(state.currentTrack));
   const playNextQueue = usePlayer((state) => state.playNextQueue || []);
-  const smartQueueEnabled = usePlayer((state) =>
-    Boolean(state.smartQueueEnabled),
-  );
 
   useEffect(() => {
     return () => {
@@ -431,7 +436,6 @@ const RecommendedNextSection = ({ lightColor = null }) => {
         recommendations={recommendations}
         playNextQueue={playNextQueue}
         queuedIdSet={queuedIdSet}
-        smartQueueEnabled={smartQueueEnabled}
         sheetFeedback={sheetFeedback}
         onPlayNext={handleAddPlayNext}
       />
