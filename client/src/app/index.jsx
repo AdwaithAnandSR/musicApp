@@ -1,12 +1,17 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
-    View,
+    ActivityIndicator,
+    KeyboardAvoidingView,
+    Platform,
+    ScrollView,
+    StyleSheet,
     Text,
     TextInput,
     TouchableOpacity,
-    StyleSheet,
-    ActivityIndicator
+    View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 
 import login from "@controllers/auth/login.js";
 import register from "@controllers/auth/register.js";
@@ -21,6 +26,8 @@ const Auth = () => {
     const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const passwordRef = useRef(null);
+    const confirmPasswordRef = useRef(null);
 
     const clearError = () => setError("");
 
@@ -69,157 +76,285 @@ const Auth = () => {
     // ── Pending verification screen ──────────────────────
     if (mode === "pending") {
         return (
-            <View style={styles.container}>
+            <SafeAreaView style={styles.safeArea}>
                 <View style={styles.centeredBox}>
-                    <Text style={styles.bigIcon}>⏳</Text>
+                    <View style={styles.iconBadge}>
+                        <Ionicons
+                            name="hourglass-outline"
+                            size={36}
+                            color={PINK}
+                        />
+                    </View>
                     <Text style={styles.title}>Awaiting Verification</Text>
                     <Text style={styles.subtitle}>
                         Your account has been created.{"\n"}
                         An admin will verify it shortly.
                     </Text>
                     <TouchableOpacity
-                        style={styles.button}
-                        onPress={() => switchMode("login")}>
+                        style={[styles.button, styles.pendingButton]}
+                        onPress={() => switchMode("login")}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel="Back to Sign In"
+                    >
                         <Text style={styles.buttonText}>Back to Sign In</Text>
                     </TouchableOpacity>
                 </View>
-            </View>
+            </SafeAreaView>
         );
     }
 
+    const handleSubmit = mode === "login" ? handleLogin : handleRegister;
+
     // ── Login / Register form ────────────────────────────
     return (
-        <View style={styles.container}>
-            {/* Header */}
-            <View style={styles.header}>
-                <Text style={styles.bigIcon}>♪</Text>
-                <Text style={styles.title}>
-                    {mode === "login" ? "Welcome back" : "Create account"}
-                </Text>
-                <Text style={styles.subtitle}>
-                    {mode === "login"
-                        ? "Sign in to continue"
-                        : "Register to request access"}
-                </Text>
-            </View>
-
-            {/* Form */}
-            <View style={styles.form}>
-                <Text style={styles.label}>Username</Text>
-                <TextInput
-                    style={styles.input}
-                    placeholder="Enter username"
-                    placeholderTextColor="#444"
-                    value={username}
-                    onChangeText={v => {
-                        setUsername(v);
-                        clearError();
-                    }}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                />
-
-                <Text style={styles.label}>Password</Text>
-                <View style={styles.passwordRow}>
-                    <TextInput
-                        style={[styles.input, styles.passwordInput]}
-                        placeholder="Enter password"
-                        placeholderTextColor="#444"
-                        value={password}
-                        onChangeText={v => {
-                            setPassword(v);
-                            clearError();
-                        }}
-                        secureTextEntry={!showPassword}
-                        autoCapitalize="none"
-                    />
-                    <TouchableOpacity
-                        style={styles.eyeBtn}
-                        onPress={() => setShowPassword(p => !p)}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                        <Text style={styles.eyeIcon}>
-                            {showPassword ? "🙈" : "👁️"}
+        <SafeAreaView style={styles.safeArea}>
+            <KeyboardAvoidingView
+                style={styles.flex}
+                behavior={Platform.OS === "ios" ? "padding" : "height"}
+            >
+                <ScrollView
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                >
+                    {/* Header */}
+                    <View style={styles.header}>
+                        <View style={styles.iconBadge}>
+                            <Ionicons
+                                name="musical-notes"
+                                size={36}
+                                color={PINK}
+                            />
+                        </View>
+                        <Text style={styles.title}>
+                            {mode === "login"
+                                ? "Welcome back"
+                                : "Create account"}
                         </Text>
-                    </TouchableOpacity>
-                </View>
+                        <Text style={styles.subtitle}>
+                            {mode === "login"
+                                ? "Sign in to continue"
+                                : "Register to request access"}
+                        </Text>
+                    </View>
 
-                {mode === "register" && (
-                    <>
-                        <Text style={styles.label}>Confirm Password</Text>
+                    {/* Form */}
+                    <View style={styles.form}>
+                        <Text style={styles.label}>Username</Text>
                         <TextInput
                             style={styles.input}
-                            placeholder="Re-enter password"
-                            placeholderTextColor="#444"
-                            value={confirmPassword}
+                            placeholder="Enter username"
+                            placeholderTextColor="#6b6b6b"
+                            value={username}
                             onChangeText={v => {
-                                setConfirmPassword(v);
+                                setUsername(v);
                                 clearError();
                             }}
-                            secureTextEntry={!showPassword}
                             autoCapitalize="none"
+                            autoCorrect={false}
+                            autoComplete="username"
+                            textContentType="username"
+                            returnKeyType="next"
+                            submitBehavior="submit"
+                            onSubmitEditing={() => passwordRef.current?.focus()}
+                            editable={!loading}
+                            accessibilityLabel="Username"
                         />
-                    </>
-                )}
 
-                {!!error && (
-                    <View style={styles.errorBox}>
-                        <Text style={styles.errorText}>{error}</Text>
+                        <Text style={styles.label}>Password</Text>
+                        <View style={styles.passwordRow}>
+                            <TextInput
+                                ref={passwordRef}
+                                style={[styles.input, styles.passwordInput]}
+                                placeholder="Enter password"
+                                placeholderTextColor="#6b6b6b"
+                                value={password}
+                                onChangeText={v => {
+                                    setPassword(v);
+                                    clearError();
+                                }}
+                                secureTextEntry={!showPassword}
+                                autoCapitalize="none"
+                                autoComplete={
+                                    mode === "register"
+                                        ? "new-password"
+                                        : "password"
+                                }
+                                textContentType={
+                                    mode === "register"
+                                        ? "newPassword"
+                                        : "password"
+                                }
+                                returnKeyType={
+                                    mode === "register" ? "next" : "done"
+                                }
+                                submitBehavior={
+                                    mode === "register"
+                                        ? "submit"
+                                        : "blurAndSubmit"
+                                }
+                                onSubmitEditing={() => {
+                                    if (mode === "register") {
+                                        confirmPasswordRef.current?.focus();
+                                    } else {
+                                        handleLogin();
+                                    }
+                                }}
+                                editable={!loading}
+                                accessibilityLabel="Password"
+                            />
+                            <TouchableOpacity
+                                style={styles.eyeBtn}
+                                onPress={() => setShowPassword(p => !p)}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                activeOpacity={0.75}
+                                accessibilityRole="button"
+                                accessibilityLabel={
+                                    showPassword
+                                        ? "Hide password"
+                                        : "Show password"
+                                }
+                            >
+                                <Ionicons
+                                    name={
+                                        showPassword
+                                            ? "eye-off-outline"
+                                            : "eye-outline"
+                                    }
+                                    size={20}
+                                    color="#b3b3b3"
+                                />
+                            </TouchableOpacity>
+                        </View>
+
+                        {mode === "register" && (
+                            <>
+                                <Text style={styles.label}>
+                                    Confirm Password
+                                </Text>
+                                <TextInput
+                                    ref={confirmPasswordRef}
+                                    style={styles.input}
+                                    placeholder="Re-enter password"
+                                    placeholderTextColor="#6b6b6b"
+                                    value={confirmPassword}
+                                    onChangeText={v => {
+                                        setConfirmPassword(v);
+                                        clearError();
+                                    }}
+                                    secureTextEntry={!showPassword}
+                                    autoCapitalize="none"
+                                    autoComplete="new-password"
+                                    textContentType="newPassword"
+                                    returnKeyType="done"
+                                    onSubmitEditing={handleRegister}
+                                    editable={!loading}
+                                    accessibilityLabel="Confirm password"
+                                />
+                            </>
+                        )}
+
+                        {!!error && (
+                            <View
+                                style={styles.errorBox}
+                                accessibilityRole="alert"
+                                accessibilityLiveRegion="polite"
+                            >
+                                <Ionicons
+                                    name="alert-circle-outline"
+                                    size={16}
+                                    color="#ff6b6b"
+                                />
+                                <Text style={styles.errorText}>{error}</Text>
+                            </View>
+                        )}
+
+                        <TouchableOpacity
+                            style={[
+                                styles.button,
+                                loading && styles.buttonDisabled
+                            ]}
+                            onPress={handleSubmit}
+                            disabled={loading}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                                mode === "login" ? "Sign In" : "Register"
+                            }
+                        >
+                            {loading ? (
+                                <ActivityIndicator color="black" />
+                            ) : (
+                                <Text style={styles.buttonText}>
+                                    {mode === "login" ? "Sign In" : "Register"}
+                                </Text>
+                            )}
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={styles.switchBtn}
+                            onPress={() =>
+                                switchMode(
+                                    mode === "login" ? "register" : "login"
+                                )
+                            }
+                            activeOpacity={0.75}
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                                mode === "login"
+                                    ? "Switch to register"
+                                    : "Switch to sign in"
+                            }
+                        >
+                            <Text style={styles.switchText}>
+                                {mode === "login"
+                                    ? "Don't have an account? Register"
+                                    : "Already have an account? Sign In"}
+                            </Text>
+                        </TouchableOpacity>
                     </View>
-                )}
-
-                <TouchableOpacity
-                    style={[styles.button, loading && styles.buttonDisabled]}
-                    onPress={mode === "login" ? handleLogin : handleRegister}
-                    disabled={loading}
-                    activeOpacity={0.85}>
-                    {loading ? (
-                        <ActivityIndicator color="black" />
-                    ) : (
-                        <Text style={styles.buttonText}>
-                            {mode === "login" ? "Sign In" : "Register"}
-                        </Text>
-                    )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={styles.switchBtn}
-                    onPress={() =>
-                        switchMode(mode === "login" ? "register" : "login")
-                    }>
-                    <Text style={styles.switchText}>
-                        {mode === "login"
-                            ? "Don't have an account? Register"
-                            : "Already have an account? Sign In"}
-                    </Text>
-                </TouchableOpacity>
-            </View>
-        </View>
+                </ScrollView>
+            </KeyboardAvoidingView>
+        </SafeAreaView>
     );
 };
 
 const styles = StyleSheet.create({
-    container: {
+    safeArea: {
         flex: 1,
-        backgroundColor: "black",
+        backgroundColor: "black"
+    },
+    flex: {
+        flex: 1
+    },
+    scrollContent: {
+        flexGrow: 1,
         justifyContent: "center",
-        paddingHorizontal: 8,
-        gap: 16
+        paddingHorizontal: 24,
+        paddingVertical: 24
     },
     centeredBox: {
         flex: 1,
         justifyContent: "center",
         alignItems: "center",
-        gap: 16,
-        padding: 28
+        gap: 12,
+        paddingHorizontal: 28
     },
     header: {
         alignItems: "center",
-        marginBottom: 40
+        marginBottom: 32
     },
-    bigIcon: {
-        fontSize: 80,
-        marginBottom: 16,
-        color: "white"
+    iconBadge: {
+        width: 76,
+        height: 76,
+        borderRadius: 38,
+        backgroundColor: "rgba(249, 193, 233, 0.1)",
+        borderWidth: 1,
+        borderColor: "rgba(249, 193, 233, 0.25)",
+        alignItems: "center",
+        justifyContent: "center",
+        marginBottom: 16
     },
     title: {
         color: PINK,
@@ -228,7 +363,7 @@ const styles = StyleSheet.create({
         marginBottom: 6
     },
     subtitle: {
-        color: "#666",
+        color: "#888",
         fontSize: 14,
         textAlign: "center",
         lineHeight: 20
@@ -268,11 +403,10 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: "#222",
         borderRadius: 12,
-        paddingHorizontal: 14,
-        paddingVertical: 14
-    },
-    eyeIcon: {
-        fontSize: 16
+        minWidth: 50,
+        alignSelf: "stretch",
+        alignItems: "center",
+        justifyContent: "center"
     },
     errorBox: {
         backgroundColor: "#1a0a0a",
@@ -281,12 +415,17 @@ const styles = StyleSheet.create({
         borderRadius: 10,
         paddingHorizontal: 14,
         paddingVertical: 10,
-        marginTop: 8
+        marginTop: 12,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8
     },
     errorText: {
         color: "#ff6b6b",
         fontSize: 13,
-        textAlign: "center"
+        textAlign: "center",
+        flexShrink: 1
     },
     button: {
         backgroundColor: PINK,
@@ -294,6 +433,9 @@ const styles = StyleSheet.create({
         borderRadius: 14,
         alignItems: "center",
         marginTop: 24
+    },
+    pendingButton: {
+        width: "100%"
     },
     buttonDisabled: {
         opacity: 0.55
@@ -309,7 +451,7 @@ const styles = StyleSheet.create({
         paddingVertical: 16
     },
     switchText: {
-        color: "#555",
+        color: "#888",
         fontSize: 13
     }
 });

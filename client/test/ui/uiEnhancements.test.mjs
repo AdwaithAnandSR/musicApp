@@ -107,3 +107,24 @@ test("Card overlays use LinearGradient scrims and crisp green-button contrast", 
     assert.ok(playlistCardSrc.includes('color="#000000"'));
     assert.ok(playlistCardSrc.includes('color: "#000000"'));
 });
+
+test("Auth screen provides KeyboardAvoidingView, ScrollView, focus chaining, vector icons, and accessibility labels", () => {
+    const authSrc = fs.readFileSync(
+        path.join(srcDir, "app/index.jsx"),
+        "utf8",
+    );
+    assert.ok(authSrc.includes("KeyboardAvoidingView"));
+    assert.ok(authSrc.includes("ScrollView"));
+    assert.ok(authSrc.includes('keyboardShouldPersistTaps="handled"'));
+    assert.ok(authSrc.includes("SafeAreaView"));
+    assert.ok(authSrc.includes("Ionicons"));
+    assert.ok(authSrc.includes("passwordRef.current?.focus()"));
+    assert.ok(authSrc.includes("confirmPasswordRef.current?.focus()"));
+    assert.ok(authSrc.includes('accessibilityLabel="Username"'));
+    assert.ok(authSrc.includes('accessibilityLabel="Password"'));
+    assert.ok(authSrc.includes('accessibilityLabel="Confirm password"'));
+    assert.equal(authSrc.includes("⏳"), false);
+    assert.equal(authSrc.includes("♪"), false);
+    assert.equal(authSrc.includes("👁️"), false);
+    assert.equal(authSrc.includes("🙈"), false);
+});
