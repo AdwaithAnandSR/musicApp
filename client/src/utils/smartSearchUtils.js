@@ -11,15 +11,59 @@ export const QUICK_SEARCH_CHIPS = [
     "Party",
 ];
 
+export const getSongCoverUri = (song) => {
+    const uri = song?.artwork || song?.cover;
+    return typeof uri === "string" && uri.trim() ? uri.trim() : null;
+};
+
 export const getGroupCover = (group) => {
+    if (typeof group?.cover === "string" && group.cover.trim()) {
+        return group.cover.trim();
+    }
     const songs = Array.isArray(group?.songs) ? group.songs : [];
     for (const song of songs) {
-        const uri = song?.artwork || song?.cover;
-        if (typeof uri === "string" && uri.trim()) {
-            return uri.trim();
-        }
+        const uri = getSongCoverUri(song);
+        if (uri) return uri;
     }
     return null;
+};
+
+/**
+ * Assigns a distinct cover URL from each group's songs whenever available,
+ * spreading covers evenly so adjacent smart playlist cards do not repeat the same artwork.
+ */
+export const assignDistinctGroupCovers = (groupedPlaylists) => {
+    if (!Array.isArray(groupedPlaylists) || groupedPlaylists.length === 0) {
+        return [];
+    }
+
+    const coverUsage = new Map();
+
+    return groupedPlaylists.map((group) => {
+        const songs = Array.isArray(group?.songs) ? group.songs : [];
+        let chosenCover = null;
+        let lowestUsage = Infinity;
+
+        for (const song of songs) {
+            const uri = getSongCoverUri(song);
+            if (!uri) continue;
+            const count = coverUsage.get(uri) ?? 0;
+            if (count < lowestUsage) {
+                lowestUsage = count;
+                chosenCover = uri;
+                if (count === 0) break;
+            }
+        }
+
+        if (chosenCover) {
+            coverUsage.set(chosenCover, (coverUsage.get(chosenCover) ?? 0) + 1);
+        }
+
+        return {
+            ...group,
+            cover: chosenCover,
+        };
+    });
 };
 
 export const formatSongCountLabel = (count) => {
@@ -58,7 +102,7 @@ export const buildVirtualPlaylistPayload = ({
     }
 
     const virtualId = `VIRTUAL-${trimmedQuery || "search"}-${groupId}`;
-    const cover = getGroupCover({ songs });
+    const cover = getGroupCover({ ...group, songs });
 
     return {
         _id: virtualId,

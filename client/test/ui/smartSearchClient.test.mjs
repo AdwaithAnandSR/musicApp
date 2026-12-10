@@ -7,6 +7,7 @@ import { loadPlayerModule } from "../player/helpers/loadPlayerModule.mjs";
 import * as playlistUtils from "../../src/utils/playlistUtils.js";
 import {
   QUICK_SEARCH_CHIPS,
+  assignDistinctGroupCovers,
   buildVirtualPlaylistPayload,
   formatDetectedEntityLabel,
   formatSongCountLabel,
@@ -165,4 +166,35 @@ test("smartSearchUtils resolves covers, counts, entity labels, virtual playlists
     input.map((x) => x._id),
     ["a", "b", "c", "d", "e"],
   );
+});
+
+test("assignDistinctGroupCovers avoids duplicate artwork across smart playlist cards", () => {
+  const s1 = { _id: "1", cover: "https://img/a.jpg" };
+  const s2 = { _id: "2", cover: "https://img/b.jpg" };
+  const s3 = { _id: "3", cover: "https://img/c.jpg" };
+  const s4 = { _id: "4", cover: "https://img/d.jpg" };
+
+  const assigned = assignDistinctGroupCovers([
+    { id: "all", label: "All", songs: [s1, s2, s3, s4] },
+    { id: "romantic", label: "Romantic", songs: [s1, s2, s4] },
+    { id: "driving", label: "Driving", songs: [s1, s3, s4] },
+    { id: "bedtime", label: "Bedtime", songs: [s1, s2, s4] },
+    { id: "chill", label: "Chill", songs: [s1, s2] },
+  ]);
+
+  assert.deepEqual(
+    assigned.slice(0, 4).map((g) => g.cover),
+    [
+      "https://img/a.jpg",
+      "https://img/b.jpg",
+      "https://img/c.jpg",
+      "https://img/d.jpg",
+    ],
+  );
+  // 5th group only has a & b (each used once); picks one evenly without failing
+  assert.ok(
+    assigned[4].cover === "https://img/a.jpg" ||
+      assigned[4].cover === "https://img/b.jpg",
+  );
+  assert.equal(getGroupCover(assigned[1]), "https://img/b.jpg");
 });

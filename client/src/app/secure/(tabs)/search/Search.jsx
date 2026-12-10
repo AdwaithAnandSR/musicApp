@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
+    Animated,
     View,
     Text,
     TextInput,
@@ -27,15 +28,18 @@ import { useAppStatus, useMultiSelect } from "@store/appState.store.js";
 import { usePlayer } from "@store/player.js";
 import {
     QUICK_SEARCH_CHIPS,
+    assignDistinctGroupCovers,
     buildVirtualPlaylistPayload,
     formatDetectedEntityLabel,
     formatSongCountLabel,
 } from "@utils/smartSearchUtils.js";
 
+const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
 const LIMIT = 25;
 const EMPTY_ARRAY = [];
 
 const Search = () => {
+    const [scrollY] = useState(() => new Animated.Value(0));
     const [inputText, setInputText] = useState("");
     const [debouncedText, setDebouncedText] = useState("");
     const typingTimeout = useRef(null);
@@ -84,7 +88,11 @@ const Search = () => {
 
     const firstPage = data?.pages?.[0];
     const detectedEntity = firstPage?.detectedEntity ?? null;
-    const groupedPlaylists = firstPage?.groupedPlaylists ?? EMPTY_ARRAY;
+    const rawGroupedPlaylists = firstPage?.groupedPlaylists;
+    const groupedPlaylists = useMemo(
+        () => assignDistinctGroupCovers(rawGroupedPlaylists),
+        [rawGroupedPlaylists],
+    );
     const entityLabel = formatDetectedEntityLabel(detectedEntity);
 
     usePlaylistControllerRegistration(searchListId, {
@@ -234,6 +242,7 @@ const Search = () => {
                 {showCarousel && (
                     <SmartPlaylistCarousel
                         groupedPlaylists={groupedPlaylists}
+                        scrollY={scrollY}
                         onSelectPlaylist={handleSelectPlaylist}
                     />
                 )}
@@ -352,7 +361,7 @@ const Search = () => {
 
             <SearchSelectionBar debouncedText={trimmedQuery} />
 
-            <FlashList
+            <AnimatedFlashList
                 keyExtractor={(item) => item.id || item._id}
                 data={hasQuery ? songs : EMPTY_ARRAY}
                 estimatedItemSize={80}
@@ -374,6 +383,11 @@ const Search = () => {
                 ListEmptyComponent={renderEmptyState()}
                 onEndReached={handleLoadMore}
                 onEndReachedThreshold={0.4}
+                onScroll={Animated.event(
+                    [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+                    { useNativeDriver: true },
+                )}
+                scrollEventThrottle={16}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingTop: 6, paddingBottom: 110 }}
