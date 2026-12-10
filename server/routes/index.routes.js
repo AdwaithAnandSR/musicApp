@@ -8,6 +8,10 @@ import addSong from "../handlers/addSong.js";
 import smartSearch from "../handlers/smartSearch.js";
 import suggestNext from "../handlers/suggestNext.js";
 import formateTitle from "../utils/clearTitle.js";
+import {
+  LIGHTWEIGHT_SONG_PROJECT,
+  LIGHTWEIGHT_SONG_SELECT,
+} from "../utils/songSearchHelpers.js";
 
 const router = express.Router();
 
@@ -51,6 +55,7 @@ router.get("/getGlobalSongs", async (req, res) => {
 
       songs = await musicModel
         .find(query)
+        .select(LIGHTWEIGHT_SONG_SELECT)
         .sort({ stableRandom: 1 })
         .limit(limit)
         .lean();
@@ -59,6 +64,7 @@ router.get("/getGlobalSongs", async (req, res) => {
         const remaining = limit - songs.length;
         const more = await musicModel
           .find({ stableRandom: { $gte: 0, $lt: startAt } })
+          .select(LIGHTWEIGHT_SONG_SELECT)
           .sort({ stableRandom: 1 })
           .limit(remaining)
           .lean();
@@ -67,6 +73,7 @@ router.get("/getGlobalSongs", async (req, res) => {
     } else {
       songs = await musicModel
         .find({ stableRandom: { $gt: cursor, $lt: startAt } })
+        .select(LIGHTWEIGHT_SONG_SELECT)
         .sort({ stableRandom: 1 })
         .limit(limit)
         .lean();
@@ -370,7 +377,8 @@ router.post("/searchSong", async (req, res) => {
             },
             { $sort: { score: -1 } },
             { $skip: skip },
-            { $limit: limit + 1 }
+            { $limit: limit + 1 },
+            { $project: { ...LIGHTWEIGHT_SONG_PROJECT, score: 1 } }
         ])
 
         const hasMore = results.length > limit;

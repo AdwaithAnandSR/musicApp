@@ -1,7 +1,8 @@
 import musicModel from "../models/musics.js";
 import {
   LANGUAGE_DEFS,
-  SONG_EXCLUDE_PROJECTION,
+  LIGHTWEIGHT_SONG_PROJECT,
+  SONG_WORKING_EXCLUDE_PROJECTION,
   arrayMatchCountExpr,
   buildEntityRegexPattern,
   escapeRegex,
@@ -1738,8 +1739,8 @@ export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
   const baseStages = [
     { $match: matchStage },
     ...(groupStage ? [groupStage] : []),
-    // Drop heavy lyrics arrays before scoring/sorting so sort buffers stay tiny on Atlas M0
-    { $project: SONG_EXCLUDE_PROJECTION },
+    // Drop heavy lyrics and similar_tracks/similar_artists before scoring/sorting on Atlas M0
+    { $project: SONG_WORKING_EXCLUDE_PROJECTION },
     {
       $addFields: {
         score:
@@ -1755,7 +1756,7 @@ export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
     tailStages.push({ $skip: skip });
   }
 
-  // Keep $limit immediately after $sort/$skip (no $facet) so MongoDB uses a bounded Top-K sort
+  // Keep $limit immediately after $sort/$skip so MongoDB uses a bounded Top-K sort
   let fetchLimit;
   if (typeof limitOrOptions === "number") {
     fetchLimit = limit;
@@ -1764,7 +1765,10 @@ export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
   } else {
     fetchLimit = limit + 1;
   }
-  tailStages.push({ $limit: fetchLimit });
+  tailStages.push(
+    { $limit: fetchLimit },
+    { $project: { ...LIGHTWEIGHT_SONG_PROJECT, score: 1 } },
+  );
 
   return [...baseStages, ...tailStages];
 }

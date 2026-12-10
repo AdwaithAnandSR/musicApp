@@ -3,7 +3,9 @@ import PlaylistSong from "../../models/playlistSong.js";
 
 import mongoose from "mongoose";
 
-const MUSIC_SELECT_FIELDS = "_id title cover artist colors duration url videoUrl createdAt ytId synced isFav";
+import { LIGHTWEIGHT_SONG_SELECT } from "../../utils/songSearchHelpers.js";
+
+const MUSIC_SELECT_FIELDS = LIGHTWEIGHT_SONG_SELECT;
 
 export const getSongs = async (req, res) => {
     try {
@@ -49,7 +51,7 @@ export const getSongs = async (req, res) => {
                 else query.stableRandom = { $gte: randomSeed };
 
                 songs = await Music.find(query)
-                    .select(`${MUSIC_SELECT_FIELDS} stableRandom`)
+                    .select(MUSIC_SELECT_FIELDS)
                     .sort({ stableRandom: 1 })
                     .limit(parsedLimit);
 
@@ -63,7 +65,7 @@ export const getSongs = async (req, res) => {
                         ...baseQuery,
                         ...wrapQuery
                     })
-                        .select(`${MUSIC_SELECT_FIELDS} stableRandom`)
+                        .select(MUSIC_SELECT_FIELDS)
                         .sort({ stableRandom: 1 })
                         .limit(parsedLimit - songs.length);
 
@@ -115,7 +117,7 @@ export const getSongs = async (req, res) => {
                 else query.stableRandom = { $gte: randomSeed };
 
                 songs = await Music.find(query)
-                    .select(`${MUSIC_SELECT_FIELDS} favAt stableRandom`)
+                    .select(MUSIC_SELECT_FIELDS)
                     .sort({ stableRandom: 1 })
                     .limit(parsedLimit);
 
@@ -129,7 +131,7 @@ export const getSongs = async (req, res) => {
                         ...baseQuery,
                         ...wrapQuery
                     })
-                        .select(`${MUSIC_SELECT_FIELDS} favAt stableRandom`)
+                        .select(MUSIC_SELECT_FIELDS)
                         .sort({ stableRandom: 1 })
                         .limit(parsedLimit - songs.length);
 
@@ -140,7 +142,7 @@ export const getSongs = async (req, res) => {
                 if (cursor) query.favAt = { $lt: new Date(Number(cursor)) };
 
                 songs = await Music.find(query)
-                    .select(`${MUSIC_SELECT_FIELDS} favAt`)
+                    .select(MUSIC_SELECT_FIELDS)
                     .sort({ favAt: -1 })
                     .limit(parsedLimit);
             }

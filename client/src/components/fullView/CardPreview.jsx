@@ -63,6 +63,7 @@ import {
   TITLE_WRAPPER_HEIGHT,
   formatTrackTime,
   getTrackArtists,
+  RECOMMENDED_BAR_HEIGHT
 } from "./fullViewLayout.js";
 
 /**
@@ -164,40 +165,28 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
               </View>
             )}
           </View>
-          <View style={styles.optionsRight}>
-            {track?.lyrics?.length > 0 && (
-              <View style={[styles.options, { borderColor: "white" }]}>
-                <MaterialCommunityIcons
-                  name="music-circle"
-                  size={OPTIONS_LYRIC_ICON_SIZE}
-                  color="white"
-                />
-                <Text
-                  adjustsFontSizeToFit
-                  numberOfLines={1}
-                  style={styles.optionsText}
-                >
-                  Lyric 1
-                </Text>
+            <View style={styles.optionsRight}>
+              <View style={[styles.options,{ borderColor: "rgba(255, 255, 255, 0.48)"}]}>
+              <Ionicons
+                name={"sparkles-outline"}
+                size={OPTIONS_LYRIC_ICON_SIZE}
+                color={
+                  "rgba(255,255,255,0.75)"
+                }
+              />
+              <Text
+                adjustsFontSizeToFit
+                numberOfLines={1}
+                style={
+                  styles.optionsText
+                  
+                }
+              >
+                Smart
+              </Text>
               </View>
-            )}
-            {track?.lyricsAsText?.length > 0 && (
-              <View style={[styles.options, { borderColor: "white" }]}>
-                <MaterialCommunityIcons
-                  name="music-circle"
-                  size={OPTIONS_LYRIC_ICON_SIZE}
-                  color="white"
-                />
-                <Text
-                  adjustsFontSizeToFit
-                  numberOfLines={1}
-                  style={styles.optionsText}
-                >
-                  lyric 2
-                </Text>
-              </View>
-            )}
-          </View>
+            </View>
+          
         </View>
 
         {/* CoverArtwork */}
@@ -317,6 +306,7 @@ const styles = StyleSheet.create({
   navbarRight: {
     flexDirection: "row",
     alignItems: "center",
+    marginBottom: (RECOMMENDED_BAR_HEIGHT/4),
     gap: NAVBAR_GAP,
   },
   titleWrapper: {

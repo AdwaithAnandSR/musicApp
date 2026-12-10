@@ -53,7 +53,7 @@ const PlaylistCard = ({ item, index, scrollX, scrollY, onPress }) => {
         <TouchableOpacity
             activeOpacity={0.85}
             onPress={() => onPress(item)}
-            style={[styles.card, isAll && styles.allCard]}
+            style={[styles.card]}
         >
             <View style={styles.coverWrap}>
                 <AnimatedExpoImage
@@ -171,9 +171,6 @@ const styles = StyleSheet.create({
         backgroundColor: "#141418",
         borderWidth: 1,
         borderColor: "rgba(255,255,255,0.1)",
-    },
-    allCard: {
-        borderColor: "rgba(34,249,126,0.5)",
     },
     coverWrap: {
         width: "100%",

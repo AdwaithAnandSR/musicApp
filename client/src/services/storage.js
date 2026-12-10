@@ -24,6 +24,25 @@ export const getIsAuth = () => {
 };
 export const setIsAuth = v => storage.set("isAuth", v);
 
+// ── Smart Queue preference ──────────────────────────────
+const SMART_QUEUE_STORAGE_KEY = "smart_queue_enabled";
+
+export const getSmartQueueEnabled = () => {
+    try {
+        return storage.getBoolean(SMART_QUEUE_STORAGE_KEY) ?? false;
+    } catch (e) {
+        return false;
+    }
+};
+
+export const setSmartQueueEnabled = (enabled) => {
+    try {
+        storage.set(SMART_QUEUE_STORAGE_KEY, Boolean(enabled));
+    } catch (e) {
+        console.warn("Failed to save smart queue preference:", e);
+    }
+};
+
 // ── Last Playback Session ──────────────────────────────────
 export const saveLastPlaybackSession = session => {
     try {

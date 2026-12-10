@@ -3,7 +3,9 @@ import mongoose from "mongoose";
 import musicModel from "../models/musics.js";
 import cleanText from "../utils/clearTitle.js";
 import {
+  LIGHTWEIGHT_SONG_PROJECT,
   SONG_EXCLUDE_PROJECTION,
+  SONG_WORKING_EXCLUDE_PROJECTION,
   arrayMatchCountExpr,
   buildFlexibleSpaceRegex,
   escapeRegex,
@@ -481,7 +483,7 @@ export function buildBackfillPipeline(targetSong, excludedObjectIds, limit) {
 
   return [
     { $match: matchFilter },
-    { $project: SONG_EXCLUDE_PROJECTION },
+    { $project: SONG_WORKING_EXCLUDE_PROJECTION },
     {
       $addFields: {
         score:
@@ -492,6 +494,7 @@ export function buildBackfillPipeline(targetSong, excludedObjectIds, limit) {
     },
     { $sort: { score: -1, createdAt: -1, _id: 1 } },
     { $limit: limit },
+    { $project: { ...LIGHTWEIGHT_SONG_PROJECT, score: 1 } },
   ];
 }
 
@@ -561,7 +564,7 @@ export function createSuggestNextHandler({ model = musicModel } = {}) {
         const query = buildSimilarTrackMongoQuery(uniqueNormalized, excludedObjectIds);
         const candidates = await model
           .find(query)
-          .select(SONG_EXCLUDE_PROJECTION)
+          .select({ ...LIGHTWEIGHT_SONG_PROJECT, "metadata.original_title": 1 })
           .limit(50)
           .lean();
 
@@ -574,7 +577,12 @@ export function createSuggestNextHandler({ model = musicModel } = {}) {
           const { score, index } = scoreSimilarTrackMatch(doc, entries);
           if (score > 0) {
             seenIds.add(docId);
-            scored.push({ doc, score, index });
+            if (doc?.metadata && "original_title" in doc.metadata) {
+              const { original_title: _, ...restMetadata } = doc.metadata;
+              scored.push({ doc: { ...doc, metadata: restMetadata }, score, index });
+            } else {
+              scored.push({ doc, score, index });
+            }
           }
         }
 

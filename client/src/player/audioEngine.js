@@ -53,6 +53,7 @@ export const activateLockScreenOnce = (
   if (!player || !track || isAlreadyActive || activatedPlaylists.has(player)) {
     return false;
   }
+  
   const key = getTrackMetadataKey(index, track);
   player.setActiveForLockScreen(
     true,

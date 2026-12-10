@@ -25,3 +25,32 @@ export async function fetchSongs({ pageParam }) {
     }
 }
 
+export async function fetchSuggestedNext(songId, excludeIds = [], limit) {
+    if (!songId) return [];
+
+    try {
+        const params = {};
+        if (Array.isArray(excludeIds) && excludeIds.length > 0) {
+            const cleaned = excludeIds
+                .map((id) => (id ? String(id).trim() : ""))
+                .filter(Boolean);
+            if (cleaned.length > 0) {
+                params.exclude = cleaned.join(",");
+            }
+        }
+        if (Number.isFinite(limit) && limit > 0) {
+            params.limit = limit;
+        }
+
+        const { data } = await axios.get(
+            `/api/songs/${encodeURIComponent(songId)}/suggest-next`,
+            { params },
+        );
+
+        return Array.isArray(data?.songs) ? data.songs : [];
+    } catch (err) {
+        console.log("Failed to fetch suggested next tracks:", err);
+        throw err;
+    }
+}
+

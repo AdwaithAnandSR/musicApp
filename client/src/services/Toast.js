@@ -1,13 +1,53 @@
 import React, { useState, useEffect } from "react";
-import { Text, StyleSheet, Dimensions } from "react-native";
+import { Text, StyleSheet } from "react-native";
 import Animated, {
     useSharedValue,
     useAnimatedStyle,
     withTiming
 } from "react-native-reanimated";
-import { StatusBar } from "expo-status-bar";
 
 let showToast;
+
+const COLOR_MAP = {
+    success: "#22c55e",
+    green: "#22c55e",
+    error: "#ef4444",
+    red: "#ef4444",
+    pending: "#eab308",
+    yellow: "#eab308",
+    info: "#e2e8f0"
+};
+
+export const formatToastContent = (message, type = "") => {
+    let displayMessage =
+        typeof message === "string" ? message : String(message || "");
+    let colorOverride = null;
+
+    if (displayMessage.includes("=>")) {
+        const parts = displayMessage.split("=>");
+        colorOverride = parts[0]?.trim();
+        displayMessage = parts.slice(1).join("=>") || parts[0];
+    }
+
+    const finalColor =
+        COLOR_MAP[colorOverride] || COLOR_MAP[type] || "#ffffff";
+
+    const cleanDisplay = displayMessage.split("+").join(" ").trim();
+    const words = cleanDisplay ? cleanDisplay.split(/\s+/) : [];
+    const useTwoColumnSplit =
+        words.length === 2 &&
+        !cleanDisplay.includes(":") &&
+        !cleanDisplay.endsWith("...") &&
+        words[1].length <= 16;
+
+    return {
+        finalColor,
+        cleanDisplay,
+        useTwoColumnSplit,
+        left: useTwoColumnSplit ? words[0] : cleanDisplay,
+        right: useTwoColumnSplit ? words[1].split("-").join(" ") : ""
+    };
+};
 
 const ToastManager = () => {
     const [message, setMessage] = useState("");
@@ -33,23 +73,23 @@ const ToastManager = () => {
     useEffect(() => {
         if (!visible) return;
 
-        translateY.value = withTiming(0, { duration: 350 });
+        translateY.value = withTiming(0, { duration: 280 });
 
         if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
 
         const timer = setTimeout(() => {
-            translateY.value = withTiming(-120, { duration: 250 });
+            translateY.value = withTiming(-120, { duration: 240 });
 
             hideTimerRef.current = setTimeout(() => {
                 setVisible(false);
-            }, 250);
+            }, 240);
         }, 2200);
 
         return () => {
             clearTimeout(timer);
             if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
         };
-    }, [_key, translateY]);
+    }, [visible, _key, translateY]);
 
     const animatedStyle = useAnimatedStyle(() => ({
         transform: [{ translateY: translateY.value }]
@@ -57,64 +97,25 @@ const ToastManager = () => {
 
     if (!visible) return null;
 
-    const textColor =
-        type === "success" || type === "green"
-            ? "#22c55e"
-            : type === "error" || type === "red"
-              ? "#ef4444"
-              : type === "pending" || type === "yellow"
-                ? "#eab308"
-                : "#ffffff";
-
-    let displayMessage = message;
-    let colorOverride = null;
-
-    if (typeof message === "string" && message.includes("=>")) {
-        const parts = message.split("=>");
-        colorOverride = parts[0];
-        displayMessage = parts[1] || parts[0];
-    }
-
-    const finalColor = colorOverride
-        ? colorOverride === "green"
-            ? "#22c55e"
-            : colorOverride === "red"
-              ? "#ef4444"
-              : colorOverride === "yellow"
-                ? "#eab308"
-                : "#ffffff"
-        : textColor;
-
-    let left = displayMessage;
-    let right = "";
-
-    if (typeof displayMessage === "string" && displayMessage.trim().includes(" ")) {
-        const words = displayMessage.trim().split(/\s+/);
-        if (words.length >= 2) {
-            left = words[0];
-            right = words[1]?.split("-")?.join(" ");
-        } else if (words.length === 1) {
-            left = words[0];
-        }
-    }
+    const { finalColor, cleanDisplay, useTwoColumnSplit, left, right } =
+        formatToastContent(message, type);
 
     return (
-        <>
-            <StatusBar hidden={visible} animated />
-            <Animated.View style={[styles.container, animatedStyle]}>
-                <Text
-                    numberOfLines={1}
-                    style={[
-                        styles.text,
-                        {
-                            color: finalColor,
-                            textAlign: "left"
-                        }
-                    ]}
-                >
-                    {left?.split("+").join(" ")}
-                </Text>
-                {!!right && (
+        <Animated.View
+            pointerEvents="none"
+            style={[styles.container, animatedStyle]}
+        >
+            {useTwoColumnSplit ? (
+                <>
+                    <Text
+                        numberOfLines={1}
+                        style={[
+                            styles.text,
+                            { color: finalColor, textAlign: "left" }
+                        ]}
+                    >
+                        {left}
+                    </Text>
                     <Text
                         numberOfLines={1}
                         style={[
@@ -124,40 +125,54 @@ const ToastManager = () => {
                     >
                         {right}
                     </Text>
-                )}
-            </Animated.View>
-        </>
+                </>
+            ) : (
+                <Text
+                    numberOfLines={2}
+                    ellipsizeMode="tail"
+                    style={[
+                        styles.text,
+                        styles.singleText,
+                        { color: finalColor }
+                    ]}
+                >
+                    {cleanDisplay}
+                </Text>
+            )}
+        </Animated.View>
     );
 };
-
-const { width } = Dimensions.get("window");
 
 const styles = StyleSheet.create({
     container: {
         position: "absolute",
-        top: 0,
-        left: 0,
-        width: width,
+        top: 12,
+        left: 16,
+        right: 16,
         zIndex: 99999,
-        backgroundColor: "#050505",
-        paddingTop: 25,
-        paddingBottom: 8,
-        paddingHorizontal: 25,
-        borderBottomLeftRadius: 20,
-        borderBottomRightRadius: 20,
+        backgroundColor: "rgba(18, 18, 22, 0.96)",
+        borderWidth: 1,
+        borderColor: "rgba(255, 255, 255, 0.12)",
+        paddingVertical: 12,
+        paddingHorizontal: 18,
+        borderRadius: 16,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
         shadowColor: "#000",
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.5,
-        shadowRadius: 8,
-        elevation: 10
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.45,
+        shadowRadius: 12,
+        elevation: 12
     },
     text: {
-        fontSize: 18,
-        fontWeight: "bold",
+        fontSize: 15,
+        fontWeight: "700",
         flex: 1
+    },
+    singleText: {
+        textAlign: "center",
+        lineHeight: 20
     }
 });
 

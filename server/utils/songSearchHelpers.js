@@ -1,6 +1,53 @@
+export const LIGHTWEIGHT_METADATA_FIELDS = [
+  "metadata.title",
+  "metadata.artists",
+  "metadata.composers",
+  "metadata.album_or_movie",
+  "metadata.language",
+  "metadata.release_year",
+  "metadata.decade",
+  "metadata.genre",
+  "metadata.sub_genres",
+  "metadata.moods",
+  "metadata.activities",
+];
+
+export const LIGHTWEIGHT_SONG_FIELDS = [
+  "_id",
+  "title",
+  "url",
+  "videoUrl",
+  "cover",
+  "duration",
+  "artist",
+  "ytId",
+  "synced",
+  "lang",
+  "isFav",
+  "favAt",
+  "colors",
+  "stableRandom",
+  "createdAt",
+  ...LIGHTWEIGHT_METADATA_FIELDS,
+];
+
+export const LIGHTWEIGHT_SONG_SELECT = LIGHTWEIGHT_SONG_FIELDS.join(" ");
+
+export const LIGHTWEIGHT_SONG_PROJECT = Object.fromEntries(
+  LIGHTWEIGHT_SONG_FIELDS.map((field) => [field, 1]),
+);
+
 export const SONG_EXCLUDE_PROJECTION = {
   lyrics: 0,
   lyricsAsText: 0,
+};
+
+export const SONG_WORKING_EXCLUDE_PROJECTION = {
+  lyrics: 0,
+  lyricsAsText: 0,
+  "metadata.similar_tracks": 0,
+  "metadata.similarTracks": 0,
+  "metadata.similar_artists": 0,
 };
 
 export const LANGUAGE_DEFS = [

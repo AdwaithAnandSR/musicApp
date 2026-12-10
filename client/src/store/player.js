@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import { getSmartQueueEnabled, setSmartQueueEnabled } from "@services/storage.js";
 import { useStatus } from "@store/appState.store.js";
 import {
   activateLockScreenOnce,
@@ -16,14 +17,20 @@ import {
   startPlaylistPlayback,
 } from "../player/audioEngine.js";
 import {
+  addToPlayNext,
   advanceNextTrack,
   advancePrevTrack,
   appendTracksToQueue,
   executeChangePlaylistAndPlay,
   executeRemoveFromQueue,
   executeTrackTransition,
+  fetchSuggestedNextIfNeeded,
   getEffectiveLoopMode,
   handleNaturalQueueEnd,
+  peekNext as peekNextTrack,
+  prefetchNextPageIfNeeded,
+  recordRecentlyPlayedId,
+  resetTransientSmartQueueState,
 } from "../player/queueManager.js";
 import {
   clearSleepTimerHandle,
@@ -45,8 +52,19 @@ export const useProgress = create(() => ({
   progress: 0,
 }));
 
+const fetchSuggestedNextLazy = (songId, excludeIds, limit) => {
+  // Lazy require breaks static module cycle between store/player.js and controllers/song.controller.js
+  const { fetchSuggestedNext } = require("@controllers/song.controller.js");
+  return fetchSuggestedNext(songId, excludeIds, limit);
+};
+
 export const usePlayer = create((set, get) => {
-  const startPlaylistInstance = (tracks, initialIndex, track) =>
+  const startPlaylistInstance = (
+    tracks,
+    initialIndex,
+    track,
+    { isPlayNextPlayer = false } = {},
+  ) =>
     startPlaylistPlayback({
       tracks,
       initialIndex,
@@ -55,6 +73,8 @@ export const usePlayer = create((set, get) => {
       onStatusUpdate: (status) => {
         let current = get();
         if (
+          !isPlayNextPlayer &&
+          !current.isPlayingFromPlayNext &&
           typeof status.currentIndex === "number" &&
           status.currentIndex !== current.currentTrackIndex
         ) {
@@ -80,24 +100,38 @@ export const usePlayer = create((set, get) => {
             getState: get,
             setState: set,
             playByIndex: get().playByIndex,
+            playPlayNextTrack: get().playPlayNextTrack,
+            fetchSuggestedNext: fetchSuggestedNextLazy,
+            getEffectiveLoopModeFn: get().getEffectiveLoopMode,
           }).catch((err) => {
             console.error("Natural queue advance error:", err);
           });
         }
         if (isSleepTimerExpired(get().timer)) get().clearPlayer();
       },
-      onTrackChanged: ({ currentIndex }) =>
-        get().onTrackTransition(currentIndex),
+      onTrackChanged: ({ currentIndex }) => {
+        if (isPlayNextPlayer || get().isPlayingFromPlayNext) return;
+        get().onTrackTransition(currentIndex);
+      },
       onCreated: ({ playlist, statusListener, trackListener }) =>
         set({
           player: playlist,
           playbackListener: statusListener,
           trackChangedListener: trackListener,
+          _isPlayNextNativePlayer: isPlayNextPlayer,
         }),
       onActivated: () => set({ isActiveForLockScreen: true }),
       onPostStart: (startedTrack) => {
         get().updateWidget(startedTrack, true);
         get().loadTrackLyrics(startedTrack);
+        if (!isPlayNextPlayer) {
+          prefetchNextPageIfNeeded(get(), initialIndex, {
+            getState: get,
+            setState: set,
+            fetchSuggestedNext: fetchSuggestedNextLazy,
+            getEffectiveLoopModeFn: get().getEffectiveLoopMode,
+          });
+        }
       },
     });
 
@@ -107,6 +141,10 @@ export const usePlayer = create((set, get) => {
     trackChangedListener: null,
     isActiveForLockScreen: false,
     queue: [],
+    playNextQueue: [],
+    isPlayingFromPlayNext: false,
+    _isPlayNextNativePlayer: false,
+    smartQueueEnabled: getSmartQueueEnabled(),
     currentPlaylistId: null,
     isRandomPlaylist: false,
     randomSeed: null,
@@ -171,7 +209,84 @@ export const usePlayer = create((set, get) => {
         resetShowLyrics: () => useStatus.getState().resetShowLyrics(),
         updateWidget: get().updateWidget,
         loadTrackLyrics: get().loadTrackLyrics,
+        playPlayNextTrack: get().playPlayNextTrack,
+        playByIndex: get().playByIndex,
+        fetchSuggestedNext: fetchSuggestedNextLazy,
+        getEffectiveLoopModeFn: get().getEffectiveLoopMode,
       }),
+
+    peekNext: () => peekNextTrack(get()),
+
+    playPlayNextTrack: async (track) => {
+      const { player, playbackListener, trackChangedListener } = get();
+      destroyPlaylistPlayer({
+        player,
+        playbackListener,
+        trackChangedListener,
+      });
+
+      const seqId = get()._playSeqId + 1;
+      const trackId = getTrackId(track);
+      recordRecentlyPlayedId(trackId);
+      useProgress.setState({
+        position: 0,
+        duration: track?.duration || 0,
+        progress: 0,
+      });
+      useStatus.getState().resetShowLyrics();
+
+      set({
+        _playSeqId: seqId,
+        player: null,
+        playbackListener: null,
+        trackChangedListener: null,
+        isActiveForLockScreen: false,
+        isPlayingFromPlayNext: true,
+        _isPlayNextNativePlayer: true,
+        currentTrack: track,
+        currentTrackId: trackId,
+        isPlaying: true,
+        isStopped: false,
+        hasEnded: false,
+        isWaitingForDownload: false,
+      });
+
+      try {
+        await startPlaylistInstance([track], 0, track, { isPlayNextPlayer: true });
+      } catch (err) {
+        console.error("playPlayNextTrack: failed to create player", err);
+        get().resetValues();
+      }
+    },
+
+    addToPlayNext: (track) =>
+      addToPlayNext({
+        track,
+        getState: get,
+        setState: set,
+        playPlayNextTrack: get().playPlayNextTrack,
+        syncLoopMode: get().syncLoopMode,
+      }),
+
+    toggleSmartQueue: () => {
+      const nextValue = !get().smartQueueEnabled;
+      setSmartQueueEnabled(nextValue);
+      set({ smartQueueEnabled: nextValue });
+
+      const { player } = get();
+      if (player) {
+        setLoopMode(player, get().getEffectiveLoopMode());
+      }
+      if (nextValue) {
+        void fetchSuggestedNextIfNeeded({
+          getState: get,
+          setState: set,
+          fetchSuggestedNext: fetchSuggestedNextLazy,
+          getEffectiveLoopModeFn: get().getEffectiveLoopMode,
+        });
+      }
+      return nextValue;
+    },
 
     updateWidget: (track, isPlaying, options) => {
       try {
@@ -204,32 +319,68 @@ export const usePlayer = create((set, get) => {
     },
 
     playByIndex: async (index) => {
-      const { queue, player, currentTrackIndex, isPlaying } = get();
-      if (index === currentTrackIndex && player) {
-        if (isPlaying) nativeSeekTo(player, 0);
-        nativePlay(player);
-        return;
-      }
+      const {
+        queue,
+        player,
+        playbackListener,
+        trackChangedListener,
+        currentTrackIndex,
+        isPlaying,
+        isPlayingFromPlayNext,
+        _isPlayNextNativePlayer,
+      } = get();
       if (index < 0 || index >= queue.length) return;
       const track = queue[index];
       if (!track) return;
 
-      if (player) {
+      if (player && !isPlayingFromPlayNext && !_isPlayNextNativePlayer) {
+        if (index === currentTrackIndex) {
+          if (isPlaying) nativeSeekTo(player, 0);
+          nativePlay(player);
+          return;
+        }
         nativeSkipTo(player, index);
         nativePlay(player);
         return;
       }
 
+      if (player) {
+        destroyPlaylistPlayer({
+          player,
+          playbackListener,
+          trackChangedListener,
+        });
+      }
+
+      const seqId = get()._playSeqId + 1;
+      const trackId = getTrackId(track);
+      recordRecentlyPlayedId(trackId);
+      useProgress.setState({
+        position: 0,
+        duration: track?.duration || 0,
+        progress: 0,
+      });
+      useStatus.getState().resetShowLyrics();
+
       set({
+        _playSeqId: seqId,
+        player: null,
+        playbackListener: null,
+        trackChangedListener: null,
+        isPlayingFromPlayNext: false,
+        _isPlayNextNativePlayer: false,
         currentTrackIndex: index,
-        currentTrackId: getTrackId(track),
+        currentTrackId: trackId,
         currentTrack: track,
         isPlaying: true,
         isStopped: false,
+        hasEnded: false,
         isActiveForLockScreen: false,
       });
       try {
-        await startPlaylistInstance(queue, index, track);
+        await startPlaylistInstance(queue, index, track, {
+          isPlayNextPlayer: false,
+        });
       } catch (err) {
         console.error("playByIndex: failed to create player", err);
         get().resetValues();
@@ -241,11 +392,15 @@ export const usePlayer = create((set, get) => {
         getState: get,
         setState: set,
         playByIndex: get().playByIndex,
+        playPlayNextTrack: get().playPlayNextTrack,
+        fetchSuggestedNext: fetchSuggestedNextLazy,
+        getEffectiveLoopModeFn: get().getEffectiveLoopMode,
       }),
 
     prev: () =>
       advancePrevTrack({
         getState: get,
+        setState: set,
         playByIndex: get().playByIndex,
       }),
 
@@ -293,6 +448,14 @@ export const usePlayer = create((set, get) => {
     updateRepeatMode: (mode) => {
       set({ repeatMode: mode });
       setLoopMode(get().player, get().getEffectiveLoopMode());
+      if (mode !== "queue" && mode !== "one" && get().smartQueueEnabled) {
+        void fetchSuggestedNextIfNeeded({
+          getState: get,
+          setState: set,
+          fetchSuggestedNext: fetchSuggestedNextLazy,
+          getEffectiveLoopModeFn: get().getEffectiveLoopMode,
+        });
+      }
     },
 
     clearPlayer: () => {
@@ -309,12 +472,16 @@ export const usePlayer = create((set, get) => {
 
     resetValues: () => {
       resetLockScreenTracking();
+      resetTransientSmartQueueState();
       useProgress.setState({ position: 0, duration: 0, progress: 0 });
       set({
         player: null,
         playbackListener: null,
         trackChangedListener: null,
         isActiveForLockScreen: false,
+        playNextQueue: [],
+        isPlayingFromPlayNext: false,
+        _isPlayNextNativePlayer: false,
         isPlaying: false,
         isBuffering: false,
         isStopped: true,

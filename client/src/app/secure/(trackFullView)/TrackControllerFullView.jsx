@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, View, Dimensions } from "react-native";
 import {
   GestureDetector,
   GestureHandlerRootView,
@@ -24,18 +24,19 @@ import SliderContainer from "@components/fullView/SliderContainer.jsx";
 import SwipeUnderlayCard from "@components/fullView/SwipeUnderlayCard.jsx";
 import TrackTitle from "@components/fullView/TrackTitle.jsx";
 import VideoBackground from "@components/fullView/VideoBackground.jsx";
-import { getFrontCardMotion } from "@components/fullView/cardSwipeMotion.js";
-import {
-  CARD_BORDER_RADIUS,
-  VIEWPORT_HEIGHT as vh,
-  VIEWPORT_WIDTH as vw,
-} from "@components/fullView/fullViewLayout.js";
 import { useFullViewGestures } from "@hooks/fullView/useFullViewGestures.js";
 import { useTrackTheme } from "@hooks/fullView/useTrackTheme.js";
 import { getTrackId } from "@services/trackColorsService.js";
 import { useStatus } from "@store/appState.store.js";
 import { usePlayer } from "@store/player";
 
+import { getFrontCardMotion } from "@components/fullView/cardSwipeMotion.js"
+
+import {
+  CARD_BORDER_RADIUS,
+  VIEWPORT_HEIGHT as vh,
+  VIEWPORT_WIDTH as vw,
+} from "@components/fullView/fullViewLayout.js";
 const PLAYLIST_CLOSED_Y = vh * 0.7;
 
 const TrackControllerFullView = () => {
@@ -194,7 +195,7 @@ const TrackControllerFullView = () => {
                   lightVibrant={lightColor}
                 />
                 <Controllers />
-                <Footer />
+                <Footer lightColor={lightColor} />
 
                 <SideSpeedZone
                   isSpeedActiveSV={isSpeedActiveSV}

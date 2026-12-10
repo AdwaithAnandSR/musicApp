@@ -68,6 +68,32 @@ export const filterSongsByQuery = (songs, cleanQuery) => {
     });
 };
 
+export const peekNext = (state) => {
+    if (!state) return null;
+    const {
+        repeatMode,
+        playNextQueue = [],
+        currentTrackIndex = -1,
+        queue = [],
+        isPlayingFromPlayNext = false,
+    } = state;
+
+    if (repeatMode === "one") return null;
+    if (Array.isArray(playNextQueue) && playNextQueue.length > 0) {
+        return playNextQueue[0] ?? null;
+    }
+    if (currentTrackIndex >= 0 && currentTrackIndex + 1 < queue.length) {
+        return queue[currentTrackIndex + 1] ?? null;
+    }
+    if (
+        repeatMode === "queue" &&
+        (queue.length > 1 || (isPlayingFromPlayNext && queue.length > 0))
+    ) {
+        return queue[0] ?? null;
+    }
+    return null;
+};
+
 export const getAdjacentTracks = (state) => {
     if (!state) {
         return {
@@ -84,20 +110,20 @@ export const getAdjacentTracks = (state) => {
         queue = [],
         currentPlaylistId,
         playlistControllers = {},
+        isPlayingFromPlayNext = false,
     } = state;
 
-    let nextTrack = null;
-    if (repeatMode !== "one") {
-        if (currentTrackIndex >= 0 && currentTrackIndex + 1 < queue.length) {
-            nextTrack = queue[currentTrackIndex + 1] ?? null;
-        } else if (repeatMode === "queue" && queue.length > 1) {
-            nextTrack = queue[0] ?? null;
-        }
-    }
+    const nextTrack = peekNext(state);
 
     let prevTrack = null;
     if (repeatMode !== "one") {
-        if (currentTrackIndex - 1 >= 0) {
+        if (
+            isPlayingFromPlayNext &&
+            currentTrackIndex >= 0 &&
+            currentTrackIndex < queue.length
+        ) {
+            prevTrack = queue[currentTrackIndex] ?? null;
+        } else if (currentTrackIndex - 1 >= 0) {
             prevTrack = queue[currentTrackIndex - 1] ?? null;
         } else if (repeatMode === "queue" && queue.length > 1) {
             prevTrack = queue[queue.length - 1] ?? null;

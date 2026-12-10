@@ -2,7 +2,10 @@ import { useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons/static";
 import Feather from "@react-native-vector-icons/feather/static";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
+import * as Haptics from "expo-haptics";
 
+import Toast from "@services/Toast.js";
 import { useStatus } from "@store/appState.store.js";
 import { usePlayer } from "@store/player";
 import {
@@ -157,13 +160,70 @@ const LyricTogglePills = ({ lightVibrant }) => {
     );
 };
 
+const SmartQueuePill = ({ lightVibrant }) => {
+    const smartQueueEnabled = usePlayer((state) =>
+        Boolean(state.smartQueueEnabled),
+    );
+    const activeAccent = lightVibrant ?? "#22f97e";
+
+    const handleToggleSmartQueue = () => {
+        try {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        } catch {}
+        const nextEnabled = usePlayer.getState().toggleSmartQueue();
+        Toast.show(
+            nextEnabled ? "Smart Queue enabled" : "Smart Queue disabled",
+            nextEnabled ? "success" : "info",
+        );
+    };
+
+    return (
+        <TouchableOpacity
+            onPress={handleToggleSmartQueue}
+            activeOpacity={0.75}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: smartQueueEnabled }}
+            accessibilityLabel="Toggle Smart Queue"
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            style={[
+                styles.options,
+                smartQueueEnabled
+                    ? {
+                          borderColor: activeAccent,
+                          backgroundColor: "rgba(255, 255, 255, 0.14)",
+                      }
+                    : styles.inactiveSmartPill,
+            ]}
+        >
+            <Ionicons
+                name={smartQueueEnabled ? "sparkles" : "sparkles-outline"}
+                size={OPTIONS_LYRIC_ICON_SIZE}
+                color={smartQueueEnabled ? activeAccent : "rgba(255,255,255,0.75)"}
+            />
+            <Text
+                adjustsFontSizeToFit
+                numberOfLines={1}
+                style={[
+                    styles.optionsText,
+                    !smartQueueEnabled && styles.inactivePillText,
+                ]}
+            >
+                Smart
+            </Text>
+        </TouchableOpacity>
+    );
+};
+
 const OptionsContainer = ({ lightVibrant }) => {
     return (
         <View style={styles.optionsContainer}>
-            <View>
+            <View style={styles.left}>
                 <ArtistPill lightVibrant={lightVibrant} />
             </View>
-            <LyricTogglePills lightVibrant={lightVibrant} />
+            <View style={styles.rightGroup}>
+                <LyricTogglePills lightVibrant={lightVibrant} />
+                <SmartQueuePill lightVibrant={lightVibrant} />
+            </View>
         </View>
     );
 };
@@ -175,6 +235,16 @@ const styles = StyleSheet.create({
         justifyContent: "space-between",
         paddingHorizontal: OPTIONS_PADDING_X,
         height: OPTIONS_CONTAINER_HEIGHT,
+    },
+    left: {
+        flexShrink: 1,
+        marginRight: OPTIONS_RIGHT_GAP,
+    },
+    rightGroup: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: OPTIONS_RIGHT_GAP,
+        flexShrink: 0,
     },
     right: {
         flexDirection: "row",
@@ -191,12 +261,18 @@ const styles = StyleSheet.create({
         alignItems: "center",
         gap: 3,
     },
+    inactiveSmartPill: {
+        borderColor: "rgba(255, 255, 255, 0.48)",
+    },
     optionsText: {
         color: "white",
         fontSize: OPTIONS_TEXT_SIZE,
         lineHeight: OPTIONS_TEXT_LINE_HEIGHT,
         includeFontPadding: false,
         fontWeight: "600",
+    },
+    inactivePillText: {
+        color: "rgba(255, 255, 255, 0.8)",
     },
 });
 

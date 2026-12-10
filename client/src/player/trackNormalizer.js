@@ -7,17 +7,80 @@ import { appendSources, setLoopMode, swapSourceAt } from "./audioEngine.js";
 
 export const getTrackId = (track) => track?._id || track?.id;
 
+const normalizeArtistList = (rawArtists, fallbackArtist) => {
+  if (Array.isArray(rawArtists) && rawArtists.length > 0) {
+    const cleaned = rawArtists
+      .map((item) => (typeof item === "string" ? item.trim() : ""))
+      .filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  }
+
+  if (typeof fallbackArtist === "string" && fallbackArtist.trim()) {
+    return fallbackArtist
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  return [];
+};
+
 /**
- * Normalizes a track to preserve both cloud and local URLs.
+ * Normalizes track metadata for lockscreen controls and UI across Home,
+ * Search, Playlists, Downloads, and Suggested Next responses.
+ */
+export const normalizeTrackMetadata = (track) => {
+  if (!track || typeof track !== "object") return undefined;
+
+  const rawMeta =
+    track.metadata &&
+    typeof track.metadata === "object" &&
+    !Array.isArray(track.metadata)
+      ? track.metadata
+      : {};
+
+  const artists = normalizeArtistList(
+    rawMeta.artists ?? track.artists,
+    track.artist,
+  );
+  const albumOrMovie =
+    rawMeta.album_or_movie ||
+    track.album_or_movie ||
+    track.album ||
+    track.albumTitle ||
+    track.movie ||
+    undefined;
+  const title = rawMeta.title || track.title || undefined;
+  const language =
+    rawMeta.language || track.language || track.lang || undefined;
+
+  const normalizedMeta = {
+    ...rawMeta,
+    ...(title !== undefined ? { title } : {}),
+    artists,
+    ...(albumOrMovie !== undefined ? { album_or_movie: albumOrMovie } : {}),
+    ...(language !== undefined ? { language } : {}),
+  };
+
+  delete normalizedMeta.similar_tracks;
+  delete normalizedMeta.similarTracks;
+  delete normalizedMeta.similar_artists;
+  delete normalizedMeta.semantic_summary;
+
+  return normalizedMeta;
+};
+
+/**
+ * Normalizes a track to preserve both cloud and local URLs and lightweight metadata.
  * Checks local storage cache to resolve downloaded audio/video paths.
  */
 export const normalizeTrack = async (track) => {
   if (!track) return null;
 
-  const cloudUrl = track.cloudUrl || track.url;
+  const cloudUrl = track.cloudUrl || track.url || track.localUrl;
   const cloudVideoUrl = track.cloudVideoUrl || track.videoUrl;
 
-  let finalUrl = cloudUrl;
+  let finalUrl = track.url || track.localUrl || cloudUrl;
   let finalVideoUrl = cloudVideoUrl;
   let isLocal = track.isLocal || false;
 
@@ -39,6 +102,8 @@ export const normalizeTrack = async (track) => {
     console.log("Error normalizing track:", err);
   }
 
+  const metadata = normalizeTrackMetadata(track);
+
   return {
     ...track,
     url: finalUrl,
@@ -46,22 +111,28 @@ export const normalizeTrack = async (track) => {
     videoUrl: finalVideoUrl,
     cloudVideoUrl,
     isLocal,
+    ...(metadata ? { metadata } : {}),
   };
 };
 
 export const normalizeTracks = async (tracks) => {
   if (!tracks?.length) return [];
-  return Promise.all(tracks.map(normalizeTrack));
+  const normalized = await Promise.all(tracks.map(normalizeTrack));
+  return normalized.filter(Boolean);
 };
 
 export const fetchAppendedLocalTracks = async (playlistId) => {
   const actualPlaylistId = String(playlistId).replace(/^local-/, "");
   const downloadedSongs = await getDownloadedSongs(actualPlaylistId);
-  return downloadedSongs.map((song) => ({
-    ...song,
-    isLocal: true,
-    url: song.localUrl,
-  }));
+  return downloadedSongs.map((song) => {
+    const metadata = normalizeTrackMetadata(song);
+    return {
+      ...song,
+      isLocal: true,
+      url: song.localUrl,
+      ...(metadata ? { metadata } : {}),
+    };
+  });
 };
 
 const reconcileTrackSource = ({
@@ -73,15 +144,25 @@ const reconcileTrackSource = ({
   errorMessage,
 }) => {
   const latest = getState();
+  const playNextIndex = Array.isArray(latest.playNextQueue)
+    ? latest.playNextQueue.findIndex((track) => getTrackId(track) === songId)
+    : -1;
   const nativeIndex = latest.queue.findIndex(
     (track) => getTrackId(track) === songId,
   );
-  if (nativeIndex === -1) return;
+  const isCurrentActive = getTrackId(latest.currentTrack) === songId;
+  if (nativeIndex === -1 && playNextIndex === -1 && !isCurrentActive) return;
 
-  const nativeTrack = latest.queue[nativeIndex];
-  if (!createUpdatedTrack(nativeTrack)) return;
+  const nativeTrack =
+    nativeIndex !== -1 ? latest.queue[nativeIndex] : latest.currentTrack;
+  if (nativeTrack && !createUpdatedTrack(nativeTrack)) return;
 
-  if (latest.player && nativeIndex > latest.currentTrackIndex) {
+  if (
+    latest.player &&
+    !latest._isPlayNextNativePlayer &&
+    nativeIndex !== -1 &&
+    nativeIndex > latest.currentTrackIndex
+  ) {
     try {
       const uri =
         typeof nativeUri === "function" ? nativeUri(nativeTrack) : nativeUri;
@@ -95,24 +176,41 @@ const reconcileTrackSource = ({
     const index = state.queue.findIndex(
       (track) => getTrackId(track) === songId,
     );
-    if (index === -1) return state;
-
-    const updatedTrack = createUpdatedTrack(state.queue[index]);
-    if (!updatedTrack) return state;
-
-    const queue = [...state.queue];
-    queue[index] = updatedTrack;
+    const nextIdx = Array.isArray(state.playNextQueue)
+      ? state.playNextQueue.findIndex((track) => getTrackId(track) === songId)
+      : -1;
     const isActive = getTrackId(state.currentTrack) === songId;
 
-    return {
-      queue,
-      ...(isActive
-        ? {
-            currentTrack:
-              createUpdatedTrack(state.currentTrack) || state.currentTrack,
-          }
-        : {}),
-    };
+    if (index === -1 && nextIdx === -1 && !isActive) return state;
+
+    const updatedQueueTrack =
+      index !== -1 ? createUpdatedTrack(state.queue[index]) : null;
+    const updatedPlayNextTrack =
+      nextIdx !== -1 ? createUpdatedTrack(state.playNextQueue[nextIdx]) : null;
+    const updatedActiveTrack = isActive
+      ? createUpdatedTrack(state.currentTrack)
+      : null;
+
+    if (!updatedQueueTrack && !updatedPlayNextTrack && !updatedActiveTrack) {
+      return state;
+    }
+
+    const patch = {};
+    if (updatedQueueTrack) {
+      const queue = [...state.queue];
+      queue[index] = updatedQueueTrack;
+      patch.queue = queue;
+    }
+    if (updatedPlayNextTrack) {
+      const playNextQueue = [...state.playNextQueue];
+      playNextQueue[nextIdx] = updatedPlayNextTrack;
+      patch.playNextQueue = playNextQueue;
+    }
+    if (updatedActiveTrack) {
+      patch.currentTrack = updatedActiveTrack;
+    }
+
+    return patch;
   });
 };
 
@@ -193,9 +291,11 @@ export const syncDownloadedTracks = async ({
     }
 
     if (tracksToAppend.length > 0) {
-      appendSources(fresh.player, tracksToAppend);
+      if (!fresh._isPlayNextNativePlayer) {
+        appendSources(fresh.player, tracksToAppend);
+        setLoopMode(fresh.player, getEffectiveLoopMode());
+      }
       setState({ queue: [...fresh.queue, ...tracksToAppend] });
-      setLoopMode(fresh.player, getEffectiveLoopMode());
 
       if (fresh.isWaitingForDownload) {
         setState({ isWaitingForDownload: false });

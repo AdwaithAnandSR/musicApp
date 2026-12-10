@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
 import test from "node:test";
 import express from "express";
@@ -8,6 +9,9 @@ import musicModel from "../models/musics.js";
 import indexRoutes from "../routes/index.routes.js";
 import cleanText from "../utils/clearTitle.js";
 import {
+  LIGHTWEIGHT_SONG_PROJECT,
+  LIGHTWEIGHT_SONG_SELECT,
+  SONG_WORKING_EXCLUDE_PROJECTION,
   buildEntityRegexPattern,
   getSongLanguageMatchers,
 } from "../utils/songSearchHelpers.js";
@@ -139,7 +143,7 @@ test("buildSmartSearchPipeline produces valid weighted stages and safe numeric/a
   assert.ok(Array.isArray(pipeline));
   assert.equal(pipeline[0].$match.$or[0].$and.length, 2);
 
-  // Verify lyrics arrays are projected out BEFORE $sort and $limit immediately follows $sort (Top-K sort)
+  // Verify heavy fields are excluded BEFORE $sort, $limit immediately follows $sort (Top-K), and lightweight projection is final
   const serialized = JSON.stringify(pipeline);
   assert.ok(serialized.includes('"$isNumber":"$metadata.release_year"'));
   assert.ok(serialized.includes('"$isArray"'));
@@ -148,12 +152,13 @@ test("buildSmartSearchPipeline produces valid weighted stages and safe numeric/a
   const projectIndex = pipeline.findIndex((s) => s.$project);
   const sortIndex = pipeline.findIndex((s) => s.$sort);
   assert.ok(projectIndex > 0 && projectIndex < sortIndex);
-  assert.deepEqual(pipeline[projectIndex].$project, {
-    lyrics: 0,
-    lyricsAsText: 0,
+  assert.deepEqual(pipeline[projectIndex].$project, SONG_WORKING_EXCLUDE_PROJECTION);
+  assert.equal(sortIndex + 1, pipeline.length - 2);
+  assert.equal(pipeline.at(-2).$limit, 25);
+  assert.deepEqual(pipeline.at(-1).$project, {
+    ...LIGHTWEIGHT_SONG_PROJECT,
+    score: 1,
   });
-  assert.equal(sortIndex + 1, pipeline.length - 1);
-  assert.equal(pipeline[pipeline.length - 1].$limit, 25);
   assert.equal(pipeline.some((s) => Boolean(s.$facet)), false);
 
   const parsedDriving = parseSmartQuery("driving");
@@ -267,7 +272,13 @@ test("buildBackfillPipeline enforces same language + overlapping moods/activitie
   const projectIdx = pipeline.findIndex((s) => s.$project);
   const sortIdx = pipeline.findIndex((s) => s.$sort);
   assert.ok(projectIdx > 0 && projectIdx < sortIdx);
-  assert.equal(pipeline[pipeline.length - 1].$limit, 7);
+  assert.deepEqual(pipeline[projectIdx].$project, SONG_WORKING_EXCLUDE_PROJECTION);
+  assert.equal(sortIdx + 1, pipeline.length - 2);
+  assert.equal(pipeline.at(-2).$limit, 7);
+  assert.deepEqual(pipeline.at(-1).$project, {
+    ...LIGHTWEIGHT_SONG_PROJECT,
+    score: 1,
+  });
 
   const langMatcher = getSongLanguageMatchers({ lang: "ml" });
   assert.equal(langMatcher.names[0], "Malayalam");
@@ -352,7 +363,11 @@ test("HTTP integration: GET /api/search/smart supports page/limit pagination, To
     assert.equal(p1.nextPage, 2);
     assert.equal(p1.groupedPlaylists[0].songs.length, 6);
     assert.equal(capturedPipelines[0].some((s) => Boolean(s.$facet)), false);
-    assert.equal(capturedPipelines[0].at(-1).$limit, 101);
+    assert.equal(capturedPipelines[0].at(-2).$limit, 101);
+    assert.deepEqual(capturedPipelines[0].at(-1).$project, {
+      ...LIGHTWEIGHT_SONG_PROJECT,
+      score: 1,
+    });
 
     const p2Res = await fetch(`${baseUrl}/api/search/smart?q=driving&page=2&limit=2`);
     const p2 = await p2Res.json();
@@ -364,7 +379,11 @@ test("HTTP integration: GET /api/search/smart supports page/limit pagination, To
       capturedPipelines[1].find((s) => s.$skip !== undefined).$skip,
       2,
     );
-    assert.equal(capturedPipelines[1].at(-1).$limit, 3);
+    assert.equal(capturedPipelines[1].at(-2).$limit, 3);
+    assert.deepEqual(capturedPipelines[1].at(-1).$project, {
+      ...LIGHTWEIGHT_SONG_PROJECT,
+      score: 1,
+    });
 
     const groupRes = await fetch(`${baseUrl}/api/search/smart?q=driving&group=romantic&page=1&limit=2`);
     assert.equal(groupRes.status, 200);
@@ -666,5 +685,155 @@ test("$match stages accurately filter realistic catalog documents for smart sear
   assert.deepEqual(
     catalog.filter((d) => matchesMongoCondition(d, backfillMatch)).map((d) => d.metadata.title),
     ["Tum Hi Ho"],
+  );
+});
+
+test("lightweight projection parity includes lockscreen/UI metadata and excludes heavy fields", () => {
+  const selectFields = LIGHTWEIGHT_SONG_SELECT.split(" ");
+  assert.deepEqual(selectFields, Object.keys(LIGHTWEIGHT_SONG_PROJECT));
+  for (const field of selectFields) {
+    assert.equal(LIGHTWEIGHT_SONG_PROJECT[field], 1);
+  }
+
+  // Required lockscreen (audioEngine.js) and UI metadata fields
+  for (const requiredField of [
+    "_id",
+    "title",
+    "url",
+    "videoUrl",
+    "cover",
+    "duration",
+    "artist",
+    "ytId",
+    "synced",
+    "lang",
+    "isFav",
+    "favAt",
+    "colors",
+    "stableRandom",
+    "createdAt",
+    "metadata.title",
+    "metadata.artists",
+    "metadata.composers",
+    "metadata.album_or_movie",
+    "metadata.language",
+    "metadata.release_year",
+    "metadata.decade",
+    "metadata.genre",
+    "metadata.sub_genres",
+    "metadata.moods",
+    "metadata.activities",
+  ]) {
+    assert.ok(selectFields.includes(requiredField), `Expected ${requiredField} in lightweight select`);
+  }
+
+  // Heavy fields must remain excluded
+  for (const heavyField of [
+    "lyrics",
+    "lyricsAsText",
+    "metadata.similar_tracks",
+    "metadata.similarTracks",
+    "metadata.similar_artists",
+    "metadata.semantic_summary",
+  ]) {
+    assert.equal(selectFields.includes(heavyField), false, `Unexpected heavy field ${heavyField}`);
+    assert.equal(LIGHTWEIGHT_SONG_PROJECT[heavyField], undefined);
+  }
+});
+
+test("suggest-next applies lightweight projection, strips internal original_title, and handles legacy/null metadata", async () => {
+  const targetId = makeObjectId(71);
+  const simMatchId = makeObjectId(72);
+  const nullMetaId = makeObjectId(73);
+  const undefMetaId = makeObjectId(74);
+  const partialMetaId = makeObjectId(75);
+
+  const targetDoc = {
+    _id: targetId,
+    title: "Harimuraleeravam",
+    lang: "ml",
+    metadata: {
+      language: "Malayalam",
+      moods: ["Classical"],
+      similar_tracks: ["Devasabhathalam"],
+    },
+  };
+
+  let capturedSelectArg = null;
+  const mockModel = {
+    findById: () => ({
+      select: () => ({
+        lean: async () => targetDoc,
+      }),
+    }),
+    find: () => ({
+      select: (sel) => {
+        capturedSelectArg = sel;
+        return {
+          limit: () => ({
+            lean: async () => [
+              {
+                _id: simMatchId,
+                title: "Devasabhathalam",
+                metadata: {
+                  title: "Devasabhathalam",
+                  original_title: "Devasabhathalam (His Highness Abdullah)",
+                  artists: ["K.J. Yesudas"],
+                  album_or_movie: "His Highness Abdullah",
+                },
+              },
+            ],
+          }),
+        };
+      },
+    }),
+    aggregate: async () => [
+      { _id: nullMetaId, title: "Legacy Null Meta Song", metadata: null },
+      { _id: undefMetaId, title: "Legacy Missing Meta Song" },
+      {
+        _id: partialMetaId,
+        title: "Partial Meta Song",
+        metadata: { artists: ["K.S. Chithra"] },
+      },
+    ],
+  };
+
+  const app = express();
+  app.get("/api/songs/:id/suggest-next", createSuggestNextHandler({ model: mockModel }));
+
+  await withServer(app, async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/songs/${targetId}/suggest-next`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+
+    assert.deepEqual(capturedSelectArg, {
+      ...LIGHTWEIGHT_SONG_PROJECT,
+      "metadata.original_title": 1,
+    });
+
+    assert.equal(body.songs.length, 4);
+    assert.equal(body.songs[0].metadata.original_title, undefined);
+    assert.equal(body.songs[0].metadata.album_or_movie, "His Highness Abdullah");
+    assert.equal(body.songs[1].metadata, null);
+    assert.equal("metadata" in body.songs[2], false);
+    assert.deepEqual(body.songs[3].metadata, { artists: ["K.S. Chithra"] });
+  });
+});
+
+test("Home and Playlist song endpoints use shared LIGHTWEIGHT_SONG_* projections", () => {
+  const routesSource = fs.readFileSync(
+    new URL("../routes/index.routes.js", import.meta.url),
+    "utf8",
+  );
+  const playlistSongsSource = fs.readFileSync(
+    new URL("../handlers/playlists/songs.playlist.js", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(routesSource, /\.select\(LIGHTWEIGHT_SONG_SELECT\)/);
+  assert.match(routesSource, /\$project:\s*\{\s*\.\.\.LIGHTWEIGHT_SONG_PROJECT,\s*score:\s*1\s*\}/);
+  assert.ok(
+    playlistSongsSource.includes("LIGHTWEIGHT_SONG_SELECT") &&
+      playlistSongsSource.includes(".select(MUSIC_SELECT_FIELDS)"),
   );
 });

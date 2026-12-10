@@ -49,7 +49,7 @@ export const BLURHASH_PLACEHOLDER = {
 
 // SliderContainer
 export const SLIDER_WIDTH = vw * 0.65;
-export const SLIDER_MARGIN_Y = vh * 0.04;
+export const SLIDER_MARGIN_Y = Math.round(vh * 0.014);
 export const SLIDER_HIT_HEIGHT = 40;
 export const SLIDER_TRACK_HEIGHT = 4;
 export const SLIDER_THUMB_SIZE = 15;
@@ -61,18 +61,23 @@ export const SLIDER_TIME_LINE_HEIGHT = 16;
 export const CONTROLS_HEIGHT = 60;
 export const CONTROLS_MARGIN_Y = 10;
 export const CONTROLS_ROW_WIDTH = "70%";
-export const CONTROLS_BTN_PADDING = 12;
 export const CONTROLS_PLAY_ICON_SIZE = 28;
 export const CONTROLS_PAUSE_ICON_SIZE = CONTROLS_PLAY_ICON_SIZE + 5;
+export const CONTROLS_BTN_PADDING = 12;
 export const CONTROLS_SKIP_ICON_SIZE = 33;
 
-// Footer
+// Footer & Recommended Next Bar
 export const FOOTER_PADDING_X = 50;
 export const FOOTER_GAP = 50;
 export const FOOTER_MARGIN_TOP = 25;
 export const FOOTER_BUTTON_SIZE = 32;
 export const FOOTER_ICON_SIZE = 25;
 export const FOOTER_HEART_ICON_SIZE = FOOTER_ICON_SIZE + 5;
+export const RECOMMENDED_BAR_HEIGHT = 54;
+export const RECOMMENDED_BAR_MARGIN_TOP = 10;
+export const RECOMMENDED_BAR_MARGIN_X = OPTIONS_PADDING_X;
+
+
 
 export const formatTrackTime = (seconds) => {
   if (!seconds || seconds < 0) return "00:00";
@@ -93,4 +98,48 @@ export const getTrackArtists = (artist) => {
     .split(",")
     .map((part) => part.trim())
     .filter((part) => part && part.toLowerCase() !== "unknown");
+};
+
+const getItemId = (track) => track?._id || track?.id;
+
+export const buildTrackExcludeIds = (trackId, playNextQueue = []) => {
+  const exclude = new Set();
+  if (trackId) exclude.add(String(trackId));
+  if (Array.isArray(playNextQueue)) {
+    for (const item of playNextQueue) {
+      const id = getItemId(item);
+      if (id) exclude.add(String(id));
+    }
+  }
+  return Array.from(exclude);
+};
+
+export const pickHighlightedRecommendation = (
+  recommendations = [],
+  playNextQueue = [],
+) => {
+  const queuedIdSet = new Set(
+    Array.isArray(playNextQueue)
+      ? playNextQueue.map((item) => getItemId(item)).filter(Boolean)
+      : [],
+  );
+  if (!Array.isArray(recommendations) || recommendations.length === 0) {
+    return { queuedIdSet, highlightedTrack: null, isHighlightedQueued: false };
+  }
+  const firstUnqueued = recommendations.find(
+    (item) => !queuedIdSet.has(getItemId(item)),
+  );
+  const highlightedTrack = firstUnqueued || recommendations[0] || null;
+  const isHighlightedQueued = highlightedTrack
+    ? queuedIdSet.has(getItemId(highlightedTrack))
+    : false;
+  return { queuedIdSet, highlightedTrack, isHighlightedQueued };
+};
+
+export const formatRecommendedArtist = (track) => {
+  const metaArtists = track?.metadata?.artists;
+  if (Array.isArray(metaArtists) && metaArtists.length > 0) {
+    return metaArtists.join(", ");
+  }
+  return track?.artist || track?.metadata?.album_or_movie || "";
 };
