@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -46,4 +47,20 @@ test("formatTrackSubtitle, formatTrackDuration, and formatHeaderTotalLabel forma
     assert.equal(formatHeaderTotalLabel(0), null);
     assert.equal(formatHeaderTotalLabel("Space used: 148 MB"), "Space used: 148 MB");
     assert.equal(formatHeaderTotalLabel("   "), null);
+});
+
+test("TrackControllerMinView isolates progress/controls/playNextQueue into leaf components", () => {
+    const minViewSrc = fs.readFileSync(
+        path.join(srcDir, "components/TrackControllerMinView.jsx"),
+        "utf8",
+    );
+    assert.ok(minViewSrc.includes("const MiniProgressBar ="));
+    assert.ok(minViewSrc.includes("const MiniPlayNextBadge ="));
+    assert.ok(minViewSrc.includes("const MiniTransportControls ="));
+    assert.ok(minViewSrc.includes("useSafeAreaInsets"));
+    // Outer TrackControllerMinView body does not subscribe directly to progress or playNextQueue
+    const outerStart = minViewSrc.indexOf("const TrackControllerMinView =");
+    const outerBody = minViewSrc.slice(outerStart);
+    assert.equal(outerBody.includes("useProgress"), false);
+    assert.equal(outerBody.includes("playNextQueue"), false);
 });
