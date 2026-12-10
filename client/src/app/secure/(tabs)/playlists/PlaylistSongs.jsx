@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState, useMemo } from "react";
 import { StyleSheet, Text, View, Animated } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { FlashList } from "@shopify/flash-list";
@@ -24,6 +24,7 @@ import {
     getRecentlyAddedHeaderLabel,
     normalizeSongs
 } from "@utils/playlistUtils.js";
+import { shuffleSongsWithSeed } from "@utils/smartSearchUtils.js";
 
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
@@ -52,7 +53,13 @@ const RecentlyAddedSeparator = ({ leadingItem, trailingItem }) => {
 const PlaylistSongs = () => {
     const [scrollY] = useState(() => new Animated.Value(0));
     const flashListRef = useRef();
-    const { playlistId, playlistName, artistName } = useLocalSearchParams();
+    const {
+        playlistId,
+        playlistName,
+        artistName,
+        isVirtual,
+        songs: songsParam
+    } = useLocalSearchParams();
     const computedPlaylistId = artistName ? `artist_${artistName}` : playlistId;
 
     const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -87,11 +94,23 @@ const PlaylistSongs = () => {
         state => state.currentSelectedPlaylist
     );
 
+    const isVirtualPlaylist =
+        isVirtual === "true" ||
+        Boolean(
+            currentSelectedPlaylist?.isVirtualPlaylist &&
+                (currentSelectedPlaylist?._id || currentSelectedPlaylist?.id) ===
+                    computedPlaylistId
+        ) ||
+        (typeof playlistId === "string" && playlistId.startsWith("VIRTUAL-"));
+
     const cachedPlaylist = (
         queryClient
             .getQueryData(["playlists"])
             ?.pages?.flatMap(page => page.playlists) || []
     ).find(p => (p._id || p.id) === playlistId);
+
+    const resolvedPlaylistName =
+        playlistName || currentSelectedPlaylist?.name || cachedPlaylist?.name || "Playlist";
 
     const description =
         currentSelectedPlaylist?.desc ||
@@ -101,13 +120,13 @@ const PlaylistSongs = () => {
 
     const displayFooterText = description?.trim()
         ? description.trim()
-        : playlistName;
+        : resolvedPlaylistName;
 
     const queryKey = isRandom ? [computedPlaylistId, "random", seed] : [computedPlaylistId];
 
     const {
-        data: songs = [],
-        isLoading,
+        data: remoteSongs = [],
+        isLoading: isRemoteLoading,
         fetchNextPage,
         hasNextPage,
         isFetchingNextPage,
@@ -128,8 +147,55 @@ const PlaylistSongs = () => {
         getNextPageParam: lastPage => lastPage?.nextCursor ?? undefined,
 
         select: data =>
-            data.pages.flatMap(page => normalizeSongs(page.musics))
+            data.pages.flatMap(page => normalizeSongs(page.musics)),
+
+        enabled: !isVirtualPlaylist
     });
+
+    const virtualBaseSongs = useMemo(() => {
+        if (!isVirtualPlaylist) return [];
+        if (
+            (currentSelectedPlaylist?._id || currentSelectedPlaylist?.id) ===
+                computedPlaylistId &&
+            Array.isArray(currentSelectedPlaylist?.songs)
+        ) {
+            return normalizeSongs(currentSelectedPlaylist.songs);
+        }
+        if (typeof songsParam === "string" && songsParam.trim()) {
+            try {
+                return normalizeSongs(JSON.parse(songsParam));
+            } catch (_) {
+                return [];
+            }
+        }
+        const cachedVirtual = queryClient.getQueryData([computedPlaylistId]);
+        return normalizeSongs(
+            cachedVirtual?.pages?.flatMap(page => page.musics || [])
+        );
+    }, [
+        isVirtualPlaylist,
+        currentSelectedPlaylist,
+        computedPlaylistId,
+        songsParam
+    ]);
+
+    const songs = useMemo(() => {
+        if (!isVirtualPlaylist) return remoteSongs;
+        return isRandom ? shuffleSongsWithSeed(virtualBaseSongs, seed) : virtualBaseSongs;
+    }, [isVirtualPlaylist, remoteSongs, isRandom, virtualBaseSongs, seed]);
+
+    const isLoading = isVirtualPlaylist ? false : isRemoteLoading;
+
+    useEffect(() => {
+        if (!isVirtualPlaylist || !computedPlaylistId) return;
+        const targetKey = isRandom
+            ? [computedPlaylistId, "random", seed]
+            : [computedPlaylistId];
+        queryClient.setQueryData(targetKey, {
+            pages: [{ musics: songs, nextCursor: null }],
+            pageParams: [null]
+        });
+    }, [isVirtualPlaylist, computedPlaylistId, isRandom, seed, songs]);
 
     // Handle search query change with 300ms debounce
     const handleSearchChange = query => {
@@ -171,7 +237,9 @@ const PlaylistSongs = () => {
     const localMatches = cleanSearch ? filterSongsByQuery(songs, cleanSearch) : [];
 
     // 2. Only if not found among loaded songs (and search query is not empty), make server request
-    const isSearchingServer = Boolean(cleanSearch && localMatches.length === 0);
+    const isSearchingServer = Boolean(
+        !isVirtualPlaylist && cleanSearch && localMatches.length === 0
+    );
 
     const {
         data: serverSearchResults = [],
@@ -229,6 +297,27 @@ const PlaylistSongs = () => {
 
         const newSeed = Math.random();
         const newQueryKey = [computedPlaylistId, "random", newSeed];
+
+        if (isVirtualPlaylist) {
+            const targetTracks = shuffleSongsWithSeed(virtualBaseSongs, newSeed);
+            queryClient.setQueryData(newQueryKey, {
+                pages: [{ musics: targetTracks, nextCursor: null }],
+                pageParams: [null]
+            });
+            setSeed(newSeed);
+            setIsRandom(true);
+            if (targetTracks.length > 0) {
+                usePlayer.getState().changePlaylistAndPlay({
+                    playlistId: computedPlaylistId,
+                    trackId: targetTracks[0].id || targetTracks[0]._id,
+                    tracksOverride: targetTracks,
+                    isRandomPlaylist: true,
+                    randomSeed: newSeed
+                });
+            }
+            return;
+        }
+
         let targetTracks = [];
         let data = null;
 
@@ -284,7 +373,7 @@ const PlaylistSongs = () => {
         onEndReachedCalledDuringMomentum.current = false;
         if (isRandom) {
             setSeed(Math.random());
-        } else {
+        } else if (!isVirtualPlaylist) {
             queryClient.resetQueries({ queryKey });
         }
     };
@@ -337,7 +426,7 @@ const PlaylistSongs = () => {
     const handleDownloadSelect = (numSongs, concurrency = 1, downloadVideo = false) =>
         downloadPendingPlaylistSongs({
             computedPlaylistId,
-            playlistName,
+            playlistName: resolvedPlaylistName,
             description,
             artistName,
             cover: currentSelectedPlaylist?.cover || null,
@@ -383,6 +472,7 @@ const PlaylistSongs = () => {
         // 5. Next page exists and not currently fetching
         // 6. List has more than 1 item
         if (
+            isVirtualPlaylist ||
             cleanSearch ||
             !hasUserScrolled.current ||
             scrollOffsetY.current <= 20 ||
@@ -403,7 +493,7 @@ const PlaylistSongs = () => {
     return (
         <View style={styles.container}>
             <Header
-                title={playlistName}
+                title={resolvedPlaylistName}
                 HEADER_HEIGHT={HEADER_HEIGHT}
                 total={displayedSongs.length}
                 scrollY={scrollY}

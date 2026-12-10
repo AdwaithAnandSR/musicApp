@@ -108,11 +108,23 @@ const musicSchema = mongoose.Schema({
 
 musicSchema.index({ createdAt: -1 });
 musicSchema.index({ stableRandom: 1 });
+musicSchema.index({ artist: 1 });
+musicSchema.index({ lang: 1 });
 musicSchema.index({ "metadata.generated_at": 1 });
+musicSchema.index({ "metadata.title": 1 });
+musicSchema.index({ "metadata.original_title": 1 }, { sparse: true });
+musicSchema.index({ "metadata.album_or_movie": 1 });
+musicSchema.index({ "metadata.language": 1, "metadata.release_year": -1 });
+musicSchema.index({ "metadata.release_year": -1 });
+musicSchema.index({ "metadata.decade": 1 });
 musicSchema.index({ "metadata.genre": 1 });
 musicSchema.index({ "metadata.sub_genres": 1 });
 musicSchema.index({ "metadata.moods": 1 });
+musicSchema.index({ "metadata.activities": 1 });
+musicSchema.index({ "metadata.vibe_descriptors": 1 });
+musicSchema.index({ "metadata.lyrical_themes": 1 });
 musicSchema.index({ "metadata.artists": 1 });
+musicSchema.index({ "metadata.composers": 1 });
 musicSchema.index({ "metadata.best_time_of_day": 1 });
 
 musicSchema.index(

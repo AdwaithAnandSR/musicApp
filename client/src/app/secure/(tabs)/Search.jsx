@@ -1,76 +1,71 @@
 import React, { useState, useRef, useEffect } from "react";
-import { View, Text, StyleSheet } from "react-native";
+import {
+    View,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    StyleSheet,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FlashList } from "@shopify/flash-list";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { router } from "expo-router";
+import * as Haptics from "expo-haptics";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import {
     Host,
     LoadingIndicator as Loader,
-    DockedSearchBar,
-    Text as ComposeText
 } from "@expo/ui/jetpack-compose";
-import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
 import ListItem from "@components/ListItem.jsx";
 import SearchSelectionBar from "@components/search/SearchSelectionBar.jsx";
+import SmartPlaylistCarousel from "@components/search/SmartPlaylistCarousel.jsx";
 import searchSongs from "@controllers/search.controller.js";
-import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
+import queryClient from "@services/queryClient";
+import { useAppStatus, useMultiSelect } from "@store/appState.store.js";
 import { usePlayer } from "@store/player.js";
-import { normalizeSongs } from "@utils/playlistUtils.js";
+import {
+    QUICK_SEARCH_CHIPS,
+    buildVirtualPlaylistPayload,
+    formatDetectedEntityLabel,
+    formatSongCountLabel,
+} from "@utils/smartSearchUtils.js";
 
-const LIMIT = 25;
+const EMPTY_ARRAY = [];
 
 const Search = () => {
+    const [inputText, setInputText] = useState("");
     const [debouncedText, setDebouncedText] = useState("");
     const typingTimeout = useRef(null);
 
-    const hasUserScrolled = useRef(false);
-    const onEndReachedCalledDuringMomentum = useRef(false);
+    const trimmedQuery = debouncedText.trim();
+    const hasQuery = trimmedQuery.length >= 2;
+    const searchListId = hasQuery ? `SEARCH-${trimmedQuery}` : null;
 
     const {
-        data: songs = [],
-        isFetchingNextPage,
-        fetchNextPage,
-        hasNextPage,
+        data,
         isLoading,
-        isFetching
-    } = useInfiniteQuery({
-        queryKey: [`SEARCH-${debouncedText}`],
-        queryFn: ({ pageParam, signal }) =>
-            searchSongs({
-                text: debouncedText,
-                pageParam,
-                limit: LIMIT,
-                signal
-            }),
-        initialPageParam: 1,
-        getNextPageParam: lastPage => {
-            if (!lastPage?.musics || lastPage.musics.length < LIMIT) {
-                return undefined;
-            }
-            return lastPage.nextPage ?? undefined;
-        },
-        select: data =>
-            data.pages.flatMap(page => normalizeSongs(page.musics)),
-        enabled: debouncedText.length >= 3
+        isError,
+        refetch,
+    } = useQuery({
+        queryKey: ["SMART_SEARCH", trimmedQuery],
+        queryFn: ({ signal }) => searchSongs({ query: trimmedQuery, signal }),
+        enabled: hasQuery,
     });
 
-    const searchControllerId =
-        debouncedText && debouncedText.length >= 3
-            ? `SEARCH-${debouncedText}`
-            : null;
-
-    usePlaylistControllerRegistration(searchControllerId, {
-        fetchNextPage,
-        hasNextPage,
-        isFetchingNextPage
-    });
+    const songs = data?.songs ?? EMPTY_ARRAY;
+    const detectedEntity = data?.detectedEntity ?? null;
+    const groupedPlaylists = data?.groupedPlaylists ?? EMPTY_ARRAY;
+    const entityLabel = formatDetectedEntityLabel(detectedEntity);
 
     useEffect(() => {
-        if (debouncedText && debouncedText.length >= 3 && songs && songs.length > 0) {
-            usePlayer.getState().appendToQueue(`SEARCH-${debouncedText}`, songs);
-        }
-    }, [songs, debouncedText]);
+        if (!searchListId || songs.length === 0) return;
+        queryClient.setQueryData([searchListId], {
+            pages: [{ musics: songs }],
+            pageParams: [1],
+        });
+        usePlayer.getState().appendToQueue(searchListId, songs);
+    }, [songs, searchListId]);
 
     useEffect(() => {
         return () => {
@@ -78,109 +73,229 @@ const Search = () => {
         };
     }, []);
 
-    useEffect(() => {
-        hasUserScrolled.current = false;
-        onEndReachedCalledDuringMomentum.current = false;
-    }, [debouncedText]);
-
-    useEffect(() => {
-        if (!isFetchingNextPage) {
-            onEndReachedCalledDuringMomentum.current = false;
-        }
-    }, [isFetchingNextPage]);
-
-    const handleChangeText = txt => {
+    const handleChangeText = (txt) => {
         const val = typeof txt === "string" ? txt : "";
-        hasUserScrolled.current = false;
-        onEndReachedCalledDuringMomentum.current = false;
+        setInputText(val);
         if (typingTimeout.current) clearTimeout(typingTimeout.current);
-        if (!val.trim()) {
+
+        const cleaned = val.trim();
+        if (!cleaned) {
             setDebouncedText("");
+            useMultiSelect.getState().reset();
         } else {
-            typingTimeout.current = setTimeout(() => setDebouncedText(val.trim()), 400);
+            typingTimeout.current = setTimeout(() => {
+                setDebouncedText(cleaned);
+            }, 350);
         }
     };
 
-    const handleScrollBeginDrag = () => {
-        hasUserScrolled.current = true;
-        onEndReachedCalledDuringMomentum.current = false;
+    const handleSubmit = () => {
+        if (typingTimeout.current) clearTimeout(typingTimeout.current);
+        const cleaned = inputText.trim();
+        setDebouncedText(cleaned);
     };
 
-    const handleMomentumScrollBegin = () => {
-        onEndReachedCalledDuringMomentum.current = false;
+    const handleClear = () => {
+        if (typingTimeout.current) clearTimeout(typingTimeout.current);
+        setInputText("");
+        setDebouncedText("");
+        useMultiSelect.getState().reset();
     };
 
-    const handleLoadMore = () => {
-        if (
-            !hasUserScrolled.current ||
-            onEndReachedCalledDuringMomentum.current ||
-            !hasNextPage ||
-            isFetchingNextPage ||
-            isLoading ||
-            isFetching ||
-            songs.length <= 1
-        ) {
+    const handleQuickSearch = (chipQuery) => {
+        try {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        } catch (_) {}
+        if (typingTimeout.current) clearTimeout(typingTimeout.current);
+        useMultiSelect.getState().reset();
+        setInputText(chipQuery);
+        setDebouncedText(chipQuery);
+    };
+
+    const handleSelectPlaylist = (group) => {
+        if (!group || !Array.isArray(group.songs) || group.songs.length === 0) {
             return;
         }
-        onEndReachedCalledDuringMomentum.current = true;
-        fetchNextPage();
+        try {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        } catch (_) {}
+
+        const virtualPlaylist = buildVirtualPlaylistPayload({
+            group,
+            query: trimmedQuery,
+            detectedEntity,
+        });
+
+        useAppStatus.getState().setCurrentSelectedPlaylist(virtualPlaylist);
+        queryClient.setQueryData([virtualPlaylist.id], {
+            pages: [{ musics: virtualPlaylist.songs, nextCursor: null }],
+            pageParams: [null],
+        });
+
+        router.push({
+            pathname: "/secure/playlists/PlaylistSongs",
+            params: {
+                playlistId: virtualPlaylist.id,
+                playlistName: virtualPlaylist.name,
+                isVirtual: "true",
+            },
+        });
+    };
+
+    const renderListHeader = () => {
+        if (!hasQuery) return null;
+
+        const showCarousel = groupedPlaylists.length > 1;
+        const showTracksHeading = songs.length > 0;
+
+        if (!entityLabel && !showCarousel && !showTracksHeading) {
+            return null;
+        }
+
+        return (
+            <View style={styles.listHeader}>
+                {entityLabel && (
+                    <View style={styles.entityPill}>
+                        <Ionicons name="sparkles" size={13} color="#22f97e" />
+                        <Text style={styles.entityPillText}>{entityLabel}</Text>
+                    </View>
+                )}
+
+                {showCarousel && (
+                    <SmartPlaylistCarousel
+                        groupedPlaylists={groupedPlaylists}
+                        onSelectPlaylist={handleSelectPlaylist}
+                    />
+                )}
+
+                {showTracksHeading && (
+                    <View style={styles.tracksHeadingRow}>
+                        <Text style={styles.tracksHeading}>Songs</Text>
+                        <Text style={styles.tracksCount}>
+                            {formatSongCountLabel(songs.length)}
+                        </Text>
+                    </View>
+                )}
+            </View>
+        );
+    };
+
+    const renderEmptyState = () => {
+        if (!hasQuery) {
+            return (
+                <View style={styles.emptyDiscovery}>
+                    <Text style={styles.discoveryTitle}>Quick Vibes</Text>
+                    <Text style={styles.discoverySubtitle}>
+                        Search by mood, activity, language, era, movie, or artist
+                    </Text>
+
+                    <View style={styles.chipGrid}>
+                        {QUICK_SEARCH_CHIPS.map((chip) => (
+                            <TouchableOpacity
+                                key={chip}
+                                activeOpacity={0.75}
+                                onPress={() => handleQuickSearch(chip)}
+                                style={styles.chip}
+                            >
+                                <Ionicons
+                                    name="sparkles-outline"
+                                    size={14}
+                                    color="#fac3ec"
+                                />
+                                <Text style={styles.chipText}>{chip}</Text>
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                </View>
+            );
+        }
+
+        if (isLoading) {
+            return (
+                <Host matchContents style={{ alignSelf: "center", marginTop: 28 }}>
+                    <Loader />
+                </Host>
+            );
+        }
+
+        if (isError) {
+            return (
+                <View style={styles.feedbackWrap}>
+                    <Text style={styles.statusText}>Search failed. Please try again.</Text>
+                    <TouchableOpacity
+                        activeOpacity={0.75}
+                        onPress={() => refetch()}
+                        style={styles.retryBtn}
+                    >
+                        <Text style={styles.retryBtnText}>Retry</Text>
+                    </TouchableOpacity>
+                </View>
+            );
+        }
+
+        return (
+            <View style={styles.feedbackWrap}>
+                <Text style={styles.statusText}>No Songs Found!</Text>
+                <Text style={styles.emptyHint}>
+                    Try a mood like &quot;Driving&quot;, &quot;Romantic&quot;, or an artist/movie name.
+                </Text>
+            </View>
+        );
     };
 
     return (
         <SafeAreaView top={true} style={styles.container}>
             <View style={styles.searchContainer}>
-                <Host
-                    colorScheme="dark"
-                    matchContents={{ vertical: true }}
-                    style={styles.searchHost}
-                >
-                    <DockedSearchBar
-                        onQueryChange={handleChangeText}
-                        modifiers={[fillMaxWidth()]}
-                    >
-                        <DockedSearchBar.Placeholder>
-                            <ComposeText color="#8e8e93">
-                                Search songs...
-                            </ComposeText>
-                        </DockedSearchBar.Placeholder>
-                    </DockedSearchBar>
-                </Host>
+                <View style={styles.searchBar}>
+                    <Ionicons
+                        name="search"
+                        size={18}
+                        color="#8e8e93"
+                        style={styles.searchIcon}
+                    />
+                    <TextInput
+                        value={inputText}
+                        onChangeText={handleChangeText}
+                        onSubmitEditing={handleSubmit}
+                        placeholder="Search songs, artists, moods..."
+                        placeholderTextColor="#8e8e93"
+                        returnKeyType="search"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        selectionColor="#22f97e"
+                        style={styles.searchInput}
+                    />
+                    {inputText.length > 0 && (
+                        <TouchableOpacity
+                            onPress={handleClear}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            style={styles.clearBtn}
+                        >
+                            <Ionicons name="close-circle" size={18} color="#8e8e93" />
+                        </TouchableOpacity>
+                    )}
+                </View>
             </View>
 
-            <SearchSelectionBar debouncedText={debouncedText} />
+            <SearchSelectionBar debouncedText={trimmedQuery} />
 
             <FlashList
-                keyExtractor={item => item.id || item._id}
-                data={songs}
+                keyExtractor={(item) => item.id || item._id}
+                data={hasQuery ? songs : EMPTY_ARRAY}
+                estimatedItemSize={80}
                 renderItem={({ item }) => (
                     <ListItem
-                        ID={`SEARCH-${debouncedText}`}
+                        ID={searchListId}
                         item={item}
-                        text={debouncedText}
+                        text={trimmedQuery}
                     />
                 )}
+                ListHeaderComponent={renderListHeader()}
+                ListEmptyComponent={renderEmptyState()}
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingTop: 10, paddingBottom: 20 }}
-                onEndReached={handleLoadMore}
-                onEndReachedThreshold={0.2}
-                onScrollBeginDrag={handleScrollBeginDrag}
-                onMomentumScrollBegin={handleMomentumScrollBegin}
-                ListFooterComponent={
-                    isFetchingNextPage && songs.length > 1 ? (
-                        <Host matchContents style={{ alignSelf: "center", marginVertical: 10 }}>
-                            <Loader />
-                        </Host>
-                    ) : null
-                }
-                ListEmptyComponent={
-                    isLoading ? (
-                        <Host matchContents style={{ alignSelf: "center", marginTop: 20 }}>
-                            <Loader />
-                        </Host>
-                    ) : debouncedText.length >= 3 ? (
-                        <Text style={styles.statusText}>No Songs Found!</Text>
-                    ) : null
-                }
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ paddingTop: 6, paddingBottom: 110 }}
             />
         </SafeAreaView>
     );
@@ -189,24 +304,143 @@ const Search = () => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        position: "relative",
-        top: 0,
-        backgroundColor: "black"
+        backgroundColor: "black",
     },
     searchContainer: {
         width: "100%",
         paddingHorizontal: 16,
-        paddingBottom: 6
+        paddingTop: 6,
+        paddingBottom: 10,
     },
-    searchHost: {
-        width: "100%"
+    searchBar: {
+        flexDirection: "row",
+        alignItems: "center",
+        backgroundColor: "#141418",
+        borderRadius: 24,
+        borderWidth: 1,
+        borderColor: "rgba(255,255,255,0.1)",
+        paddingHorizontal: 14,
+        height: 46,
+    },
+    searchIcon: {
+        marginRight: 10,
+    },
+    searchInput: {
+        flex: 1,
+        color: "#ffffff",
+        fontSize: 15,
+        fontWeight: "500",
+        paddingVertical: 0,
+    },
+    clearBtn: {
+        marginLeft: 8,
+    },
+    listHeader: {
+        paddingTop: 4,
+    },
+    entityPill: {
+        alignSelf: "flex-start",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        marginHorizontal: 16,
+        marginBottom: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 16,
+        backgroundColor: "rgba(34,249,126,0.12)",
+        borderWidth: 1,
+        borderColor: "rgba(34,249,126,0.3)",
+    },
+    entityPillText: {
+        color: "#d1fae5",
+        fontSize: 12,
+        fontWeight: "700",
+    },
+    tracksHeadingRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingHorizontal: 16,
+        marginBottom: 6,
+    },
+    tracksHeading: {
+        color: "#ffffff",
+        fontSize: 16,
+        fontWeight: "700",
+        letterSpacing: -0.2,
+    },
+    tracksCount: {
+        color: "#8e8e93",
+        fontSize: 12,
+        fontWeight: "600",
+    },
+    emptyDiscovery: {
+        paddingHorizontal: 16,
+        paddingTop: 18,
+    },
+    discoveryTitle: {
+        color: "#ffffff",
+        fontSize: 18,
+        fontWeight: "800",
+        letterSpacing: -0.3,
+        marginBottom: 4,
+    },
+    discoverySubtitle: {
+        color: "#8e8e93",
+        fontSize: 13,
+        marginBottom: 16,
+    },
+    chipGrid: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: 10,
+    },
+    chip: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 14,
+        paddingVertical: 9,
+        borderRadius: 20,
+        backgroundColor: "#141418",
+        borderWidth: 1,
+        borderColor: "rgba(250,195,236,0.28)",
+    },
+    chipText: {
+        color: "#ffffff",
+        fontSize: 13,
+        fontWeight: "600",
+    },
+    feedbackWrap: {
+        alignItems: "center",
+        paddingHorizontal: 24,
+        marginTop: 24,
     },
     statusText: {
         color: "#fac3ec",
         fontWeight: "900",
+        fontSize: 16,
         textAlign: "center",
-        marginTop: 10
-    }
+    },
+    emptyHint: {
+        color: "#8e8e93",
+        fontSize: 13,
+        textAlign: "center",
+        marginTop: 6,
+    },
+    retryBtn: {
+        marginTop: 12,
+        paddingHorizontal: 18,
+        paddingVertical: 8,
+        borderRadius: 18,
+        backgroundColor: "#22f97e",
+    },
+    retryBtnText: {
+        color: "#000000",
+        fontWeight: "700",
+        fontSize: 13,
+    },
 });
 
 export default Search;

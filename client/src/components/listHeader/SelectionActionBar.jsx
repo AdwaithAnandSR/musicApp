@@ -17,6 +17,7 @@ const SelectionActionBar = ({ ID, title, isPlaylist, isRecentlyAdded }) => {
         (state) => state.selectedSongs.length,
     );
     const isAdmin = useAppStatus((state) => state.user?.role === "admin");
+    const isVirtualPlaylist = typeof ID === "string" && ID.startsWith("VIRTUAL-");
     const [destModalVisible, setDestModalVisible] = useState(false);
 
     if (selectedSongsCount === 0) return null;
@@ -68,7 +69,7 @@ const SelectionActionBar = ({ ID, title, isPlaylist, isRecentlyAdded }) => {
                 </TouchableOpacity>
 
                 <View style={styles.btnGroup}>
-                    {!isRecentlyAdded && isPlaylist && (
+                    {!isRecentlyAdded && !isVirtualPlaylist && isPlaylist && (
                         <TouchableOpacity
                             style={[styles.badgeBtn, styles.removeBtn]}
                             onPress={handleBatchRemove}

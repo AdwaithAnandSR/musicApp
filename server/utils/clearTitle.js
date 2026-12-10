@@ -1,6 +1,15 @@
 function cleanText(text) {
-    // Step 1: URL decode
-    let cleaned = decodeURIComponent(text);
+    if (typeof text !== "string" || !text.trim()) {
+        return "";
+    }
+
+    // Step 1: URL decode safely (raw titles may contain unencoded '%' like "100%")
+    let cleaned = text;
+    try {
+        cleaned = decodeURIComponent(text);
+    } catch {
+        cleaned = text;
+    }
 
     // Step 2: Remove common prefixes like "primary:Music/Telegram/"
     cleaned = cleaned.replace(/^(.*?\/)+/, ""); // remove anything before the last slash

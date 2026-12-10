@@ -1,0 +1,95 @@
+import { normalizeSongs } from "./playlistUtils.js";
+
+export const QUICK_SEARCH_CHIPS = [
+    "Driving",
+    "Romantic",
+    "Malayalam Classic",
+    "Sleeping",
+    "Morning",
+    "Chill",
+    "Workout",
+    "Party",
+];
+
+export const getGroupCover = (group) => {
+    const songs = Array.isArray(group?.songs) ? group.songs : [];
+    for (const song of songs) {
+        const uri = song?.artwork || song?.cover;
+        if (typeof uri === "string" && uri.trim()) {
+            return uri.trim();
+        }
+    }
+    return null;
+};
+
+export const formatSongCountLabel = (count) => {
+    const safeCount = Number.isFinite(count) ? count : 0;
+    return `${safeCount} ${safeCount === 1 ? "song" : "songs"}`;
+};
+
+export const formatDetectedEntityLabel = (detectedEntity) => {
+    if (!detectedEntity?.type || !detectedEntity?.value) return null;
+    const labels = {
+        artist: "Artist",
+        movie: "Movie",
+        language: "Language",
+    };
+    const prefix = labels[detectedEntity.type] || detectedEntity.type;
+    return `${prefix} · ${detectedEntity.value}`;
+};
+
+export const buildVirtualPlaylistPayload = ({
+    group,
+    query = "",
+    detectedEntity = null,
+}) => {
+    const songs = normalizeSongs(group?.songs);
+    const trimmedQuery = String(query || "").trim();
+    const groupId = String(group?.id || "all");
+    const groupLabel = String(group?.label || "All").trim();
+    const baseTitle = String(detectedEntity?.value || trimmedQuery || groupLabel).trim();
+
+    let playlistName = groupLabel;
+    if (groupId === "all") {
+        playlistName = baseTitle || "All";
+    } else if (baseTitle && baseTitle.toLowerCase() !== groupLabel.toLowerCase()) {
+        playlistName = `${groupLabel} · ${baseTitle}`;
+    }
+
+    const virtualId = `VIRTUAL-${trimmedQuery || "search"}-${groupId}`;
+    const cover = getGroupCover({ songs });
+
+    return {
+        _id: virtualId,
+        id: virtualId,
+        name: playlistName,
+        cover,
+        desc: formatSongCountLabel(songs.length),
+        isVirtualPlaylist: true,
+        songs,
+    };
+};
+
+export const shuffleSongsWithSeed = (songs, seed = 0.5) => {
+    if (!Array.isArray(songs) || songs.length <= 1) {
+        return Array.isArray(songs) ? [...songs] : [];
+    }
+
+    const result = [...songs];
+    let state = Math.floor((Number(seed) || 0.5) * 0xffffffff) >>> 0;
+    if (state === 0) state = 0x6d2b79f5;
+
+    const nextRandom = () => {
+        state = (state + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    for (let i = result.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(nextRandom() * (i + 1));
+        [result[i], result[j]] = [result[j], result[i]];
+    }
+
+    return result;
+};

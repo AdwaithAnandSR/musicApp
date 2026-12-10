@@ -1,0 +1,602 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import test from "node:test";
+import express from "express";
+import mongoose from "mongoose";
+
+import musicModel from "../models/musics.js";
+import indexRoutes from "../routes/index.routes.js";
+import cleanText from "../utils/clearTitle.js";
+import {
+  buildEntityRegexPattern,
+  getSongLanguageMatchers,
+} from "../utils/songSearchHelpers.js";
+import {
+  buildGroupedPlaylists,
+  buildSmartSearchPipeline,
+  createSmartSearchHandler,
+  detectPrimaryEntity,
+  parseSmartQuery,
+} from "../handlers/smartSearch.js";
+import {
+  buildBackfillPipeline,
+  buildSimilarTrackCandidates,
+  createSuggestNextHandler,
+  scoreSimilarTrackMatch,
+} from "../handlers/suggestNext.js";
+
+function makeObjectId(n) {
+  return new mongoose.Types.ObjectId(String(n).padStart(24, "0"));
+}
+
+async function withServer(app, fn) {
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  try {
+    return await fn(`http://127.0.0.1:${port}`);
+  } finally {
+    await new Promise((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
+  }
+}
+
+test("musics model defines indexes for smart search and suggest-next", () => {
+  const indexes = musicModel.schema.indexes();
+  const hasField = (field) =>
+    indexes.some(([spec]) => Object.prototype.hasOwnProperty.call(spec, field));
+
+  assert.equal(hasField("artist"), true);
+  assert.equal(hasField("lang"), true);
+  assert.equal(hasField("metadata.title"), true);
+  assert.equal(hasField("metadata.album_or_movie"), true);
+  assert.equal(hasField("metadata.language"), true);
+  assert.equal(hasField("metadata.release_year"), true);
+  assert.equal(hasField("metadata.decade"), true);
+  assert.equal(hasField("metadata.activities"), true);
+  assert.equal(hasField("metadata.moods"), true);
+  assert.equal(hasField("metadata.vibe_descriptors"), true);
+  assert.equal(hasField("metadata.lyrical_themes"), true);
+  assert.equal(hasField("metadata.composers"), true);
+});
+
+test("index.routes.js registers GET /api/search/smart and GET /api/songs/:id/suggest-next", () => {
+  const routeLayers = indexRoutes.stack.filter((layer) => layer.route);
+  const paths = routeLayers.map((layer) => ({
+    path: layer.route.path,
+    methods: layer.route.methods,
+  }));
+
+  assert.equal(
+    paths.some((r) => r.path === "/api/search/smart" && r.methods.get),
+    true,
+  );
+  assert.equal(
+    paths.some((r) => r.path === "/api/songs/:id/suggest-next" && r.methods.get),
+    true,
+  );
+});
+
+test("clearTitle handles normal titles, noise words, non-strings, and unencoded % safely", () => {
+  assert.equal(cleanText("Vennilave_Vennilave - 4K Audio Lyrics"), "Vennilave Vennilave");
+  assert.equal(cleanText("100% Love (Official Video)"), "100% Love Official");
+  assert.equal(cleanText(""), "");
+  assert.equal(cleanText(null), "");
+});
+
+test("parseSmartQuery strips filler words and normalizes intents, languages, and eras", () => {
+  const driving = parseSmartQuery("driving");
+  assert.equal(driving.residualQuery, "");
+  assert.ok(driving.activityTerms.includes("driving"));
+  assert.ok(driving.activityTerms.includes("roadtrip"));
+  assert.ok(driving.moodTerms.includes("upbeat"));
+
+  const sleeping = parseSmartQuery("sleeping music");
+  assert.equal(sleeping.cleanedQuery, "sleeping");
+  assert.equal(sleeping.residualQuery, "");
+  assert.ok(sleeping.activityTerms.includes("bedtime"));
+  assert.ok(sleeping.moodTerms.includes("calm"));
+  assert.ok(sleeping.moodTerms.includes("sleep"));
+  assert.deepEqual(sleeping.timeOfDay, ["Late Night", "Evening"]);
+
+  const night = parseSmartQuery("night hits");
+  assert.equal(night.cleanedQuery, "night");
+  assert.ok(night.moodTerms.includes("bedtime"));
+  assert.ok(night.moodTerms.includes("calm"));
+
+  const morning = parseSmartQuery("songs for morning");
+  assert.equal(morning.residualQuery, "");
+  assert.deepEqual(morning.timeOfDay, ["Morning"]);
+  assert.ok(morning.activityTerms.includes("morning"));
+
+  const malClassic = parseSmartQuery("Malayalam classic");
+  assert.equal(malClassic.languages[0].name, "Malayalam");
+  assert.equal(malClassic.languages[0].code, "ml");
+  assert.equal(malClassic.era.type, "classic");
+  assert.equal(malClassic.residualQuery, "");
+
+  const movie = parseSmartQuery("Premam songs");
+  assert.equal(movie.cleanedQuery, "Premam");
+  assert.equal(movie.residualQuery, "Premam");
+
+  const artist = parseSmartQuery("Arijit Singh hits");
+  assert.equal(artist.cleanedQuery, "Arijit Singh");
+  assert.equal(artist.residualQuery, "Arijit Singh");
+
+  const arMal = parseSmartQuery("AR Rahman Malayalam tracks");
+  assert.equal(arMal.languages[0].name, "Malayalam");
+  assert.equal(arMal.residualQuery, "AR Rahman");
+  assert.match("A.R. Rahman", new RegExp(buildEntityRegexPattern(arMal.residualQuery), "i"));
+
+  const emptyFiller = parseSmartQuery("songs hits music");
+  assert.equal(emptyFiller.cleanedQuery, "");
+});
+
+test("buildSmartSearchPipeline produces valid weighted stages and safe numeric/array guards", () => {
+  const parsedClassic = parseSmartQuery("Malayalam classic");
+  const pipeline = buildSmartSearchPipeline(parsedClassic, 25);
+  assert.ok(Array.isArray(pipeline));
+  assert.equal(pipeline[0].$match.$or[0].$and.length, 2);
+
+  // Verify numeric comparisons are guarded with $isNumber so null release_year doesn't pass $lte
+  const serialized = JSON.stringify(pipeline);
+  assert.ok(serialized.includes('"$isNumber":"$metadata.release_year"'));
+  assert.ok(serialized.includes('"$isArray"'));
+  assert.equal(pipeline[pipeline.length - 2].$limit, 25);
+  assert.deepEqual(pipeline[pipeline.length - 1].$project, {
+    lyrics: 0,
+    lyricsAsText: 0,
+  });
+
+  const parsedDriving = parseSmartQuery("driving");
+  const drivingPipeline = buildSmartSearchPipeline(parsedDriving, 50);
+  assert.ok(JSON.stringify(drivingPipeline).includes("roadtrip"));
+  assert.ok(JSON.stringify(drivingPipeline).includes("perceived_tempo"));
+});
+
+test("detectPrimaryEntity identifies artist, movie, language, or null accurately", () => {
+  const artistParsed = parseSmartQuery("Arijit Singh songs");
+  const artistSongs = [
+    { _id: "1", artist: "Arijit Singh", metadata: { artists: ["Arijit Singh"], album_or_movie: "Aashiqui 2" } },
+    { _id: "2", artist: "Arijit Singh, Shreya Ghoshal", metadata: { artists: ["Arijit Singh", "Shreya Ghoshal"] } },
+  ];
+  assert.deepEqual(detectPrimaryEntity(artistParsed, artistSongs), {
+    type: "artist",
+    value: "Arijit Singh",
+  });
+
+  const movieParsed = parseSmartQuery("Premam songs");
+  const movieSongs = [
+    { _id: "3", artist: "Vijay Yesudas", metadata: { artists: ["Vijay Yesudas"], album_or_movie: "Premam" } },
+    { _id: "4", artist: "Vineeth Sreenivasan", metadata: { artists: ["Vineeth Sreenivasan"], album_or_movie: "Premam" } },
+  ];
+  assert.deepEqual(detectPrimaryEntity(movieParsed, movieSongs), {
+    type: "movie",
+    value: "Premam",
+  });
+
+  const nightMovieParsed = parseSmartQuery("Kumbalangi Nights");
+  const nightMovieSongs = [
+    { _id: "5", metadata: { album_or_movie: "Kumbalangi Nights", artists: ["Sushin Shyam"] } },
+  ];
+  assert.deepEqual(detectPrimaryEntity(nightMovieParsed, nightMovieSongs), {
+    type: "movie",
+    value: "Kumbalangi Nights",
+  });
+
+  const langParsed = parseSmartQuery("Malayalam classic");
+  assert.deepEqual(detectPrimaryEntity(langParsed, [{ _id: "6", metadata: { language: "Malayalam" } }]), {
+    type: "language",
+    value: "Malayalam",
+  });
+
+  const moodParsed = parseSmartQuery("driving");
+  assert.equal(detectPrimaryEntity(moodParsed, [{ _id: "7", metadata: { activities: ["Driving"] } }]), null);
+});
+
+test("buildGroupedPlaylists creates All first and mood/activity groups >= 2 sorted descending", () => {
+  const s1 = { _id: "1", title: "S1", metadata: { moods: ["Romantic", "Calm"], activities: ["Bedtime"] } };
+  const s2 = { _id: "2", title: "S2", metadata: { moods: ["romantic"], activities: ["Driving", "Bedtime"] } };
+  const s3 = { _id: "3", title: "S3", metadata: { moods: ["Romantic"], activities: ["Driving", "Driving"] } };
+  const s4 = { _id: "4", title: "S4", metadata: { moods: ["Dance"], activities: ["RareTag"] } };
+
+  const playlists = buildGroupedPlaylists([s1, s2, s3, s4]);
+
+  assert.equal(playlists[0].id, "all");
+  assert.equal(playlists[0].label, "All");
+  assert.equal(playlists[0].songs.length, 4);
+
+  assert.deepEqual(
+    playlists.slice(1).map((p) => ({ id: p.id, label: p.label, count: p.songs.length })),
+    [
+      { id: "romantic", label: "Romantic", count: 3 },
+      { id: "bedtime", label: "Bedtime", count: 2 },
+      { id: "driving", label: "Driving", count: 2 },
+    ],
+  );
+  // Ensure S3 isn't duplicated inside Driving
+  const drivingGroup = playlists.find((p) => p.id === "driving");
+  assert.equal(drivingGroup.songs.length, 2);
+});
+
+test("suggestNext normalizes similarTracks via clearTitle and scores matches properly", () => {
+  const { entries, uniqueNormalized } = buildSimilarTrackCandidates([
+    "Uyire - A.R. Rahman",
+    "Munbe Vaa (Sillunu Oru Kaadhal)",
+    "4K Audio Lyrics",
+    "100% Love",
+  ]);
+
+  assert.equal(entries.length, 3);
+  assert.ok(uniqueNormalized.includes("Uyire"));
+  assert.ok(uniqueNormalized.includes("Munbe Vaa"));
+  assert.ok(uniqueNormalized.includes("100% Love"));
+
+  const exactMetaDoc = { title: "Uyire Song Bombay", metadata: { title: "Uyire" } };
+  const prefixTitleDoc = { title: "Munbe Vaa Sillunu Oru Kaadhal Full Song", metadata: {} };
+  const unrelatedDoc = { title: "Random Song", metadata: { title: "Random Song" } };
+
+  assert.ok(scoreSimilarTrackMatch(exactMetaDoc, entries).score >= 88);
+  assert.ok(scoreSimilarTrackMatch(prefixTitleDoc, entries).score >= 60);
+  assert.equal(scoreSimilarTrackMatch(unrelatedDoc, entries).score, 0);
+});
+
+test("buildBackfillPipeline enforces same language + overlapping moods/activities/genres", () => {
+  const target = {
+    _id: makeObjectId(1),
+    metadata: {
+      language: "Malayalam",
+      moods: ["Romantic", "Calm"],
+      activities: ["Driving"],
+      genre: "Film Score",
+      sub_genres: ["Melody"],
+    },
+  };
+  const pipeline = buildBackfillPipeline(target, [makeObjectId(1), makeObjectId(2)], 7);
+  assert.ok(Array.isArray(pipeline));
+  assert.equal(pipeline[0].$match._id.$nin.length, 2);
+  assert.equal(pipeline[0].$match.$and.length, 2);
+  assert.equal(pipeline[pipeline.length - 2].$limit, 7);
+
+  const langMatcher = getSongLanguageMatchers({ lang: "ml" });
+  assert.equal(langMatcher.names[0], "Malayalam");
+});
+
+test("HTTP integration: GET /api/search/smart returns songs, detectedEntity, and groupedPlaylists", async () => {
+  const sampleSongs = [
+    { _id: "s1", title: "Malare", metadata: { album_or_movie: "Premam", moods: ["Romantic", "Calm"], activities: ["Driving"] } },
+    { _id: "s2", title: "Aluva Puzha", metadata: { album_or_movie: "Premam", moods: ["Romantic"], activities: ["Driving"] } },
+    { _id: "s3", title: "Scene Contra", metadata: { album_or_movie: "Premam", moods: ["Energetic"], activities: ["Dance"] } },
+  ];
+
+  let capturedPipeline = null;
+  const mockModel = {
+    aggregate: async (pipeline) => {
+      capturedPipeline = pipeline;
+      return sampleSongs;
+    },
+  };
+
+  const app = express();
+  app.get("/api/search/smart", createSmartSearchHandler({ model: mockModel }));
+
+  await withServer(app, async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/search/smart?q=Premam%20songs`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+
+    assert.ok(capturedPipeline);
+    assert.equal(body.songs.length, 3);
+    assert.deepEqual(body.detectedEntity, { type: "movie", value: "Premam" });
+    assert.equal(body.groupedPlaylists[0].id, "all");
+    assert.equal(body.groupedPlaylists[0].songs.length, 3);
+    assert.deepEqual(
+      body.groupedPlaylists.slice(1).map((g) => g.id),
+      ["driving", "romantic"],
+    );
+
+    const emptyRes = await fetch(`${baseUrl}/api/search/smart?q=songs`);
+    assert.equal(emptyRes.status, 200);
+    const emptyBody = await emptyRes.json();
+    assert.deepEqual(emptyBody, {
+      songs: [],
+      detectedEntity: null,
+      groupedPlaylists: [{ id: "all", label: "All", songs: [] }],
+    });
+  });
+});
+
+test("HTTP integration: GET /api/songs/:id/suggest-next matches similarTracks, excludes IDs, and backfills to 10", async () => {
+  const targetId = makeObjectId(10);
+  const excludedId = makeObjectId(20);
+  const simMatchId1 = makeObjectId(30);
+  const simMatchId2 = makeObjectId(31);
+
+  const targetDoc = {
+    _id: targetId,
+    title: "Vennilave Vennilave",
+    lang: "ta",
+    metadata: {
+      language: "Tamil",
+      moods: ["Romantic", "Dreamy"],
+      activities: ["Late Night Drive"],
+      genre: "Melody",
+      similar_tracks: [
+        "Uyire - A.R. Rahman",
+        "Munbe Vaa (Lyrics)",
+        "Excluded Song",
+      ],
+    },
+  };
+
+  const dbDocs = [
+    { _id: simMatchId1, title: "Uyire Song Bombay", metadata: { title: "Uyire" } },
+    { _id: simMatchId2, title: "Munbe Vaa", metadata: { title: "Munbe Vaa" } },
+  ];
+
+  const backfillDocs = Array.from({ length: 8 }, (_, idx) => ({
+    _id: makeObjectId(100 + idx),
+    title: `Backfill Song ${idx + 1}`,
+    metadata: { language: "Tamil", moods: ["Romantic"] },
+  }));
+
+  let capturedFindQuery = null;
+  let capturedAggregatePipeline = null;
+
+  const mockModel = {
+    findById: (id) => ({
+      select: () => ({
+        lean: async () => (String(id) === String(targetId) ? targetDoc : null),
+      }),
+    }),
+    find: (query) => {
+      capturedFindQuery = query;
+      return {
+        select: () => ({
+          limit: () => ({
+            lean: async () => dbDocs,
+          }),
+        }),
+      };
+    },
+    aggregate: async (pipeline) => {
+      capturedAggregatePipeline = pipeline;
+      return backfillDocs;
+    },
+  };
+
+  const app = express();
+  app.get("/api/songs/:id/suggest-next", createSuggestNextHandler({ model: mockModel }));
+
+  await withServer(app, async (baseUrl) => {
+    const badRes = await fetch(`${baseUrl}/api/songs/not-an-id/suggest-next`);
+    assert.equal(badRes.status, 400);
+
+    const missingRes = await fetch(`${baseUrl}/api/songs/${makeObjectId(999)}/suggest-next`);
+    assert.equal(missingRes.status, 404);
+
+    const res = await fetch(
+      `${baseUrl}/api/songs/${targetId}/suggest-next?exclude=${excludedId},invalid-token`,
+    );
+    assert.equal(res.status, 200);
+    const body = await res.json();
+
+    assert.equal(body.songs.length, 10);
+    assert.deepEqual(
+      body.songs.slice(0, 2).map((s) => s.title),
+      ["Munbe Vaa", "Uyire Song Bombay"],
+    );
+
+    // Verify target and excludedId were passed to find $nin
+    const findNin = capturedFindQuery._id.$nin.map(String);
+    assert.ok(findNin.includes(String(targetId)));
+    assert.ok(findNin.includes(String(excludedId)));
+
+    // Verify target, excludedId, and matched similarTrack IDs were passed to backfill $nin, and limit is 8
+    const backfillMatch = capturedAggregatePipeline[0].$match;
+    const backfillNin = backfillMatch._id.$nin.map(String);
+    assert.ok(backfillNin.includes(String(targetId)));
+    assert.ok(backfillNin.includes(String(excludedId)));
+    assert.ok(backfillNin.includes(String(simMatchId1)));
+    assert.ok(backfillNin.includes(String(simMatchId2)));
+    assert.equal(
+      capturedAggregatePipeline.find((s) => s.$limit !== undefined).$limit,
+      8,
+    );
+  });
+});
+
+test("HTTP integration: suggest-next skips backfill when >= 10 similarTracks match", async () => {
+  const targetId = makeObjectId(50);
+  const similarTracks = Array.from({ length: 12 }, (_, i) => `Track ${i + 1}`);
+  const targetDoc = {
+    _id: targetId,
+    title: "Target",
+    metadata: { similar_tracks: similarTracks },
+  };
+  const dbDocs = Array.from({ length: 12 }, (_, i) => ({
+    _id: makeObjectId(200 + i),
+    title: `Track ${i + 1}`,
+    metadata: { title: `Track ${i + 1}` },
+  }));
+
+  let backfillCalled = false;
+  const mockModel = {
+    findById: () => ({
+      select: () => ({
+        lean: async () => targetDoc,
+      }),
+    }),
+    find: () => ({
+      select: () => ({
+        limit: () => ({
+          lean: async () => dbDocs,
+        }),
+      }),
+    }),
+    aggregate: async () => {
+      backfillCalled = true;
+      return [];
+    },
+  };
+
+  const app = express();
+  app.get("/api/songs/:id/suggest-next", createSuggestNextHandler({ model: mockModel }));
+
+  await withServer(app, async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/songs/${targetId}/suggest-next`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.songs.length, 10);
+    assert.equal(backfillCalled, false);
+  });
+});
+
+function getPathValue(obj, dotPath) {
+  return dotPath.split(".").reduce((acc, part) => (acc == null ? undefined : acc[part]), obj);
+}
+
+function matchesMongoCondition(doc, cond) {
+  if (!cond || typeof cond !== "object") return true;
+  if (cond.$and && !cond.$and.every((sub) => matchesMongoCondition(doc, sub))) {
+    return false;
+  }
+  if (cond.$or && !cond.$or.some((sub) => matchesMongoCondition(doc, sub))) {
+    return false;
+  }
+
+  for (const [field, expected] of Object.entries(cond)) {
+    if (field === "$and" || field === "$or") continue;
+    const val = getPathValue(doc, field);
+    const values = Array.isArray(val) ? val : [val];
+
+    if (expected instanceof RegExp) {
+      if (!values.some((v) => typeof v === "string" && expected.test(v))) return false;
+      continue;
+    }
+    if (expected && typeof expected === "object") {
+      if (expected.$in) {
+        const hit = expected.$in.some((item) =>
+          item instanceof RegExp
+            ? values.some((v) => typeof v === "string" && item.test(v))
+            : values.includes(item),
+        );
+        if (!hit) return false;
+        continue;
+      }
+      if (expected.$nin) {
+        const hit = expected.$nin.some((item) => values.some((v) => String(v) === String(item)));
+        if (hit) return false;
+        continue;
+      }
+      if (expected.$gte !== undefined || expected.$lte !== undefined) {
+        const hit = values.some(
+          (v) =>
+            typeof v === "number" &&
+            (expected.$gte === undefined || v >= expected.$gte) &&
+            (expected.$lte === undefined || v <= expected.$lte),
+        );
+        if (!hit) return false;
+        continue;
+      }
+    }
+    if (!values.includes(expected)) return false;
+  }
+  return true;
+}
+
+test("$match stages accurately filter realistic catalog documents for smart search and backfill", () => {
+  const catalog = [
+    {
+      _id: makeObjectId(1),
+      title: "Nee Oru Puzhayay Thilakkam Evergreen Malayalam",
+      lang: "ml",
+      metadata: {
+        title: "Nee Oru Puzhayay",
+        album_or_movie: "Thilakkam",
+        language: "Malayalam",
+        release_year: 2003,
+        decade: "2000s",
+        moods: ["Nostalgic", "Calm"],
+        activities: ["Sleeping"],
+        best_time_of_day: ["Late Night"],
+        perceived_tempo: "Slow",
+      },
+    },
+    {
+      _id: makeObjectId(2),
+      title: "Pacha Parishkari Malayalam Rap 2024",
+      lang: "ml",
+      metadata: {
+        title: "Pacha Parishkari",
+        language: "Malayalam",
+        release_year: 2024,
+        decade: "2020s",
+        moods: ["Energetic", "Upbeat"],
+        activities: ["Driving", "Party"],
+        perceived_tempo: "Upbeat",
+      },
+    },
+    {
+      _id: makeObjectId(3),
+      title: "Lag Ja Gale Old Hindi Classic",
+      lang: "hi",
+      metadata: {
+        title: "Lag Ja Gale",
+        language: "Hindi",
+        release_year: 1964,
+        decade: "1960s",
+        moods: ["Romantic", "Nostalgic"],
+        activities: ["Bedtime"],
+        best_time_of_day: ["Late Night"],
+      },
+    },
+    {
+      _id: makeObjectId(4),
+      title: "Tum Hi Ho",
+      artist: "Arijit Singh",
+      lang: "hi",
+      metadata: {
+        title: "Tum Hi Ho",
+        artists: ["Arijit Singh"],
+        album_or_movie: "Aashiqui 2",
+        language: "Hindi",
+        release_year: 2013,
+        decade: "2010s",
+        moods: ["Romantic"],
+        activities: ["Driving"],
+      },
+    },
+  ];
+
+  const malClassicMatch = buildSmartSearchPipeline(parseSmartQuery("Malayalam classic"), 10)[0].$match;
+  assert.deepEqual(
+    catalog.filter((d) => matchesMongoCondition(d, malClassicMatch)).map((d) => d.metadata.title),
+    ["Nee Oru Puzhayay"],
+  );
+
+  const sleepingMatch = buildSmartSearchPipeline(parseSmartQuery("sleeping"), 10)[0].$match;
+  assert.deepEqual(
+    catalog.filter((d) => matchesMongoCondition(d, sleepingMatch)).map((d) => d.metadata.title),
+    ["Nee Oru Puzhayay", "Lag Ja Gale"],
+  );
+
+  const drivingMatch = buildSmartSearchPipeline(parseSmartQuery("driving"), 10)[0].$match;
+  assert.deepEqual(
+    catalog.filter((d) => matchesMongoCondition(d, drivingMatch)).map((d) => d.metadata.title),
+    ["Pacha Parishkari", "Tum Hi Ho"],
+  );
+
+  const arijitMatch = buildSmartSearchPipeline(parseSmartQuery("Arijit Singh songs"), 10)[0].$match;
+  assert.deepEqual(
+    catalog.filter((d) => matchesMongoCondition(d, arijitMatch)).map((d) => d.metadata.title),
+    ["Tum Hi Ho"],
+  );
+
+  const backfillMatch = buildBackfillPipeline(catalog[2], [catalog[2]._id], 10)[0].$match;
+  assert.deepEqual(
+    catalog.filter((d) => matchesMongoCondition(d, backfillMatch)).map((d) => d.metadata.title),
+    ["Tum Hi Ho"],
+  );
+});

@@ -5,6 +5,8 @@ import userModel from "../models/users.js";
 
 import findSong from "../handlers/findSong.js";
 import addSong from "../handlers/addSong.js";
+import smartSearch from "../handlers/smartSearch.js";
+import suggestNext from "../handlers/suggestNext.js";
 import formateTitle from "../utils/clearTitle.js";
 
 const router = express.Router();
@@ -385,5 +387,8 @@ router.post("/searchSong", async (req, res) => {
         res.status(500).json({ error: "Internal Server Error" });
     }
 });
+
+router.get("/api/search/smart", smartSearch);
+router.get("/api/songs/:id/suggest-next", suggestNext);
 
 export default router;
