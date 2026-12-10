@@ -16,6 +16,9 @@ import Animated, {
 } from "react-native-reanimated";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
+
+import { formatRecommendedArtist } from "@components/fullView/fullViewLayout.js";
 
 import { deleteSongPermanent } from "@controllers/admin.js";
 import {
@@ -121,6 +124,30 @@ const PopUpOptionsSheet = ({ options, onOpenDownloadPicker }) => {
         }, 250);
     };
 
+    const handlePlayNext = () => {
+        const targetSong = options.song || {
+            id: options.songId,
+            _id: options.songId,
+        };
+        try {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        } catch {}
+        close();
+        usePlayer
+            .getState()
+            .addToPlayNext(targetSong)
+            .then((result) => {
+                const title = targetSong?.title || "Track";
+                Toast.show(
+                    result?.added
+                        ? `Playing next: ${title}`
+                        : "Already queued next",
+                    result?.added ? "success" : "info",
+                );
+            })
+            .catch(() => {});
+    };
+
     const handleDownloadSingle = () => {
         const targetSong = options.song || {
             id: options.songId,
@@ -218,6 +245,8 @@ const PopUpOptionsSheet = ({ options, onOpenDownloadPicker }) => {
     };
 
     const songTitle = options.song?.title || "Options";
+    const songSubtitle = formatRecommendedArtist(options.song);
+    const songCover = options.song?.cover || options.song?.artwork;
     const isRecentlyList = options.playId === "6a3e689cfba948ae55682fe3";
 
     return (
@@ -246,14 +275,34 @@ const PopUpOptionsSheet = ({ options, onOpenDownloadPicker }) => {
                         <View style={styles.handleBar} />
 
                         <View style={styles.header}>
-                            <Ionicons
-                                name="musical-notes"
-                                size={20}
-                                color="#a0a0a0"
-                            />
-                            <Text style={styles.headerText} numberOfLines={1}>
-                                {songTitle}
-                            </Text>
+                            {songCover ? (
+                                <Image
+                                    source={{ uri: songCover }}
+                                    contentFit="cover"
+                                    style={styles.headerCover}
+                                />
+                            ) : (
+                                <View style={styles.headerIconFallback}>
+                                    <Ionicons
+                                        name="musical-notes"
+                                        size={20}
+                                        color="#a0a0a0"
+                                    />
+                                </View>
+                            )}
+                            <View style={styles.headerTextCol}>
+                                <Text style={styles.headerText} numberOfLines={1}>
+                                    {songTitle}
+                                </Text>
+                                {!!songSubtitle && (
+                                    <Text
+                                        style={styles.headerSubtitle}
+                                        numberOfLines={1}
+                                    >
+                                        {songSubtitle}
+                                    </Text>
+                                )}
+                            </View>
                         </View>
 
                         <View style={styles.divider} />
@@ -337,6 +386,30 @@ const PopUpOptionsSheet = ({ options, onOpenDownloadPicker }) => {
                             </>
                         ) : (
                             <>
+                                {Boolean(options.song?.url) && (
+                                    <TouchableOpacity
+                                        style={styles.option}
+                                        activeOpacity={0.6}
+                                        onPress={handlePlayNext}
+                                    >
+                                        <View
+                                            style={[
+                                                styles.iconCircle,
+                                                styles.playNextIconBg,
+                                            ]}
+                                        >
+                                            <Ionicons
+                                                name="play-skip-forward-outline"
+                                                size={20}
+                                                color="#ffffff"
+                                            />
+                                        </View>
+                                        <Text style={styles.optionText}>
+                                            Play Next
+                                        </Text>
+                                    </TouchableOpacity>
+                                )}
+
                                 {!isRecentlyList && isPlaylist && (
                                     <TouchableOpacity
                                         style={styles.option}
@@ -510,14 +583,36 @@ const styles = StyleSheet.create({
     header: {
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
+        gap: 12,
         paddingBottom: 14,
     },
-    headerText: {
-        color: "#e0e0e0",
-        fontSize: 16,
-        fontWeight: "600",
+    headerCover: {
+        width: 42,
+        height: 42,
+        borderRadius: 10,
+        backgroundColor: "#262626",
+    },
+    headerIconFallback: {
+        width: 42,
+        height: 42,
+        borderRadius: 10,
+        backgroundColor: "#262626",
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    headerTextCol: {
         flex: 1,
+        gap: 2,
+    },
+    headerText: {
+        color: "#ffffff",
+        fontSize: 16,
+        fontWeight: "700",
+    },
+    headerSubtitle: {
+        color: "#94a3b8",
+        fontSize: 12.5,
+        fontWeight: "500",
     },
     divider: {
         height: StyleSheet.hairlineWidth,
@@ -539,6 +634,9 @@ const styles = StyleSheet.create({
     },
     neutralIconBg: {
         backgroundColor: "rgba(255, 255, 255, 0.1)",
+    },
+    playNextIconBg: {
+        backgroundColor: "rgba(255, 255, 255, 0.16)",
     },
     downloadIconBg: {
         backgroundColor: "rgba(34, 249, 126, 0.15)",

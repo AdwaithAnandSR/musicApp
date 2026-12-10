@@ -4,6 +4,7 @@ import {
     TouchableOpacity,
     StyleSheet,
 } from "react-native";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { Image } from "expo-image";
 
 import DownloadProgressText from "@components/listItem/DownloadProgressText.jsx";
@@ -18,6 +19,27 @@ import {
 import { usePlayer } from "../store/player.js";
 
 const { width: vw } = Dimensions.get("window");
+
+// Isolated leaf subscriber: only this button re-renders when selection count toggles.
+const MoreOptionsButton = ({ onOpen }) => {
+    const isSelecting = useMultiSelect(
+        (state) => state.selectedSongs.length > 0,
+    );
+    if (isSelecting) return null;
+
+    return (
+        <TouchableOpacity
+            onPress={onOpen}
+            activeOpacity={0.6}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Song options"
+            style={styles.moreBtn}
+        >
+            <Ionicons name="ellipsis-vertical" size={18} color="#94a3b8" />
+        </TouchableOpacity>
+    );
+};
 
 const ListItem = ({
     item,
@@ -49,8 +71,11 @@ const ListItem = ({
         }
     };
 
-    const handleLongPress = async ({ nativeEvent }) => {
-        const y = nativeEvent.pageY - nativeEvent.locationY;
+    const handleOpenOptions = ({ nativeEvent }) => {
+        const y = Math.max(
+            0,
+            (nativeEvent?.pageY ?? 0) - (nativeEvent?.locationY ?? 0),
+        );
         useAppStatus.getState().setPopUpOption(y, songId, ID, item);
     };
 
@@ -58,7 +83,7 @@ const ListItem = ({
         <TouchableOpacity
             activeOpacity={0.6}
             onPress={handleShortPress}
-            onLongPress={handleLongPress}
+            onLongPress={handleOpenOptions}
             style={styles.container}
         >
             <SelectionCheckmark songId={songId} />
@@ -88,6 +113,7 @@ const ListItem = ({
             </View>
 
             <PlayingIndicator songId={songId} />
+            <MoreOptionsButton onOpen={handleOpenOptions} />
         </TouchableOpacity>
     );
 };
@@ -115,6 +141,12 @@ const styles = StyleSheet.create({
     },
     content: {
         flex: 1,
+    },
+    moreBtn: {
+        paddingHorizontal: 6,
+        paddingVertical: 10,
+        justifyContent: "center",
+        alignItems: "center",
     },
 });
 
