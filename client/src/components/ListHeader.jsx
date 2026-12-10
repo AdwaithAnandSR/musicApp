@@ -3,6 +3,7 @@ import { TouchableOpacity, Text, StyleSheet, Animated } from "react-native";
 
 import PlaylistActionBar from "@components/listHeader/PlaylistActionBar.jsx";
 import SelectionActionBar from "@components/listHeader/SelectionActionBar.jsx";
+import { formatHeaderTotalLabel } from "@utils/playlistUtils.js";
 import { useMultiSelect } from "../store/appState.store.js";
 
 const HeaderTitle = ({ title, onPress, onLongPress, onLayout }) => (
@@ -80,6 +81,8 @@ const Header = ({
           })
         : 0;
 
+    const totalLabel = formatHeaderTotalLabel(total);
+
     return (
         <Animated.View
             style={[
@@ -113,6 +116,12 @@ const Header = ({
                     if (height > 0) setTextHeight(height);
                 }}
             />
+
+            {Boolean(totalLabel && !isSelecting) && (
+                <Text numberOfLines={1} style={styles.totalLabel}>
+                    {totalLabel}
+                </Text>
+            )}
 
             <SelectionActionBar
                 ID={ID}
@@ -157,6 +166,13 @@ const styles = StyleSheet.create({
     headerTextFlex: {
         flexShrink: 1,
         width: "100%",
+    },
+    totalLabel: {
+        color: "#94a3b8",
+        fontSize: 13,
+        fontWeight: "600",
+        paddingHorizontal: 12,
+        marginTop: 2,
     },
 });
 

@@ -1,6 +1,4 @@
-import { Text, Dimensions, StyleSheet } from "react-native";
-
-const { width: vw } = Dimensions.get("window");
+import { Text, StyleSheet } from "react-native";
 
 const HighlightedText = ({ title, search = "", isCurrent }) => {
     const cleanSearch = (search || "").trim();
@@ -49,9 +47,11 @@ const HighlightedText = ({ title, search = "", isCurrent }) => {
 const styles = StyleSheet.create({
     title: {
         color: "white",
-        width: vw * 0.7,
+        flexShrink: 1,
+        fontSize: 14.5,
+        lineHeight: 19,
         fontWeight: "bold",
-        paddingRight: 8
+        paddingRight: 4
     }
 });
 

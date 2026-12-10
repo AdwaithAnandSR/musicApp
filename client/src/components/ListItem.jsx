@@ -1,5 +1,6 @@
 import {
     View,
+    Text,
     Dimensions,
     TouchableOpacity,
     StyleSheet,
@@ -11,6 +12,10 @@ import DownloadProgressText from "@components/listItem/DownloadProgressText.jsx"
 import PlayingIndicator from "@components/listItem/PlayingIndicator.jsx";
 import SelectionCheckmark from "@components/listItem/SelectionCheckmark.jsx";
 import TrackTitleRow from "@components/listItem/TrackTitleRow.jsx";
+import {
+    formatTrackDuration,
+    formatTrackSubtitle,
+} from "@utils/playlistUtils.js";
 import {
     useMultiSelect,
     useStatus,
@@ -51,6 +56,8 @@ const ListItem = ({
     if (!item?.url) return null;
 
     const songId = item.id || item._id;
+    const subtitle = formatTrackSubtitle(item);
+    const durationLabel = formatTrackDuration(item.duration);
 
     const handleShortPress = async () => {
         useAppStatus.getState().setPopUpOption(-1, null, null);
@@ -109,6 +116,7 @@ const ListItem = ({
                     title={item.title}
                     search={text}
                 />
+                
                 <DownloadProgressText songId={songId} />
             </View>
 
@@ -121,7 +129,8 @@ const ListItem = ({
 const styles = StyleSheet.create({
     container: {
         backgroundColor: "#030303",
-        height: 80,
+        minHeight: 80,
+        paddingVertical: 10,
         flex: 1,
         paddingHorizontal: vw * 0.02,
         flexDirection: "row",
@@ -141,6 +150,24 @@ const styles = StyleSheet.create({
     },
     content: {
         flex: 1,
+        gap: 3,
+    },
+    metaRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+    },
+    subtitle: {
+        color: "#94a3b8",
+        fontSize: 12,
+        fontWeight: "500",
+        flexShrink: 1,
+    },
+    durationText: {
+        color: "#64748b",
+        fontSize: 11.5,
+        fontWeight: "600",
+        flexShrink: 0,
     },
     moreBtn: {
         paddingHorizontal: 6,

@@ -14,6 +14,58 @@ export const normalizeSong = (song) => {
 export const normalizeSongs = (list) =>
     Array.isArray(list) ? list.map(normalizeSong) : [];
 
+export const formatTrackDuration = (seconds) => {
+    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) {
+        return "";
+    }
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs < 10 ? `0${secs}` : secs}`;
+};
+
+export const formatTrackSubtitle = (track) => {
+    if (!track || typeof track !== "object") return "";
+    const metaArtists = Array.isArray(track?.metadata?.artists)
+        ? track.metadata.artists.filter(Boolean)
+        : [];
+    const artistText =
+        metaArtists.length > 0
+            ? metaArtists.join(", ")
+            : typeof track?.artist === "string" &&
+                track.artist.trim() &&
+                track.artist.trim().toLowerCase() !== "unknown"
+              ? track.artist.trim()
+              : "";
+    const rawAlbum =
+        track?.metadata?.album_or_movie ||
+        track?.album_or_movie ||
+        track?.album ||
+        track?.albumTitle ||
+        "";
+    const albumText = typeof rawAlbum === "string" ? rawAlbum.trim() : "";
+
+    if (
+        artistText &&
+        albumText &&
+        albumText.toLowerCase() !== artistText.toLowerCase()
+    ) {
+        return `${artistText} · ${albumText}`;
+    }
+    return artistText || albumText;
+};
+
+export const formatHeaderTotalLabel = (total) => {
+    if (typeof total === "number" && Number.isFinite(total)) {
+        if (total <= 0) return null;
+        return `${total} ${total === 1 ? "song" : "songs"}`;
+    }
+    if (typeof total === "string") {
+        const trimmed = total.trim();
+        return trimmed.length > 0 ? trimmed : null;
+    }
+    return null;
+};
+
 export const filterAddablePlaylists = (queryClient) => {
     const playlists =
         queryClient
