@@ -11,6 +11,7 @@ import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
 import Header from "@components/ListHeader.jsx";
 import ListItem from "@components/ListItem.jsx";
+import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 import { getDownloadedSongs, deleteDownloadedPlaylist } from "@services/downloads/downloadService.js";
 import { usePlayer } from "@store/player.js";
 import { useAppStatus, useDownloadStatus } from "@store/appState.store.js";
@@ -232,9 +233,10 @@ const DownloadedPlaylistSongs = () => {
                             : "No songs in this downloaded playlist."}
                     </Text>
                 }
+                ListFooterComponent={<MiniPlayerSpacer />}
                 contentContainerStyle={{
                     paddingTop: HEADER_HEIGHT + 10,
-                    paddingBottom: 150
+                    paddingBottom: 12
                 }}
                 refreshing={refreshing}
                 onRefresh={handleRefresh}

@@ -64,3 +64,46 @@ test("TrackControllerMinView isolates progress/controls/playNextQueue into leaf 
     assert.equal(outerBody.includes("useProgress"), false);
     assert.equal(outerBody.includes("playNextQueue"), false);
 });
+
+test("MiniPlayerSpacer isolates mini-player clearance across scrollable screens", () => {
+    const spacerSrc = fs.readFileSync(
+        path.join(srcDir, "components/MiniPlayerSpacer.jsx"),
+        "utf8",
+    );
+    assert.ok(spacerSrc.includes("useSafeAreaInsets"));
+    assert.ok(spacerSrc.includes("hasMiniPlayer"));
+    assert.ok(spacerSrc.includes("usePlayer("));
+
+    const screens = [
+        "app/secure/(tabs)/Home.jsx",
+        "app/secure/(tabs)/search/Search.jsx",
+        "app/secure/(tabs)/playlists/Playlists.jsx",
+        "app/secure/(tabs)/playlists/DownloadedPlaylists.jsx",
+        "app/secure/(tabs)/playlists/ArtistsPlaylists.jsx",
+        "app/secure/(tabs)/playlists/DownloadedPlaylistSongs.jsx",
+        "components/playlists/PlaylistSongsScreen.jsx",
+    ];
+    for (const relPath of screens) {
+        const src = fs.readFileSync(path.join(srcDir, relPath), "utf8");
+        assert.ok(
+            src.includes("MiniPlayerSpacer"),
+            `${relPath} should render MiniPlayerSpacer for bottom clearance`,
+        );
+    }
+});
+
+test("Card overlays use LinearGradient scrims and crisp green-button contrast", () => {
+    const smartCarouselSrc = fs.readFileSync(
+        path.join(srcDir, "components/search/SmartPlaylistCarousel.jsx"),
+        "utf8",
+    );
+    assert.ok(smartCarouselSrc.includes("LinearGradient"));
+
+    const playlistCardSrc = fs.readFileSync(
+        path.join(srcDir, "components/playlists/ListItem.jsx"),
+        "utf8",
+    );
+    assert.ok(playlistCardSrc.includes("LinearGradient"));
+    assert.ok(playlistCardSrc.includes('color="#000000"'));
+    assert.ok(playlistCardSrc.includes('color: "#000000"'));
+});

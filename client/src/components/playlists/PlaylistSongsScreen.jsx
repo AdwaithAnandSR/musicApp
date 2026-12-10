@@ -29,6 +29,7 @@ import { shuffleSongsWithSeed } from "@utils/smartSearchUtils.js";
 
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
+import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
 
@@ -652,15 +653,18 @@ const PlaylistSongsScreen = () => {
                 onScrollBeginDrag={handleScrollBeginDrag}
                 onMomentumScrollBegin={handleMomentumScrollBegin}
                 ListFooterComponent={
-                    isFetchingNextPage && displayedSongs.length > 1 ? (
-                        <Host matchContents style={{ alignSelf: "center", marginVertical: 10 }}>
-                            <Loader />
-                        </Host>
-                    ) : !cleanSearch && songs.length > 8 && !hasNextPage ? (
-                        <Text
-                            style={styles.loader}
-                        >{`• ${displayFooterText} •`}</Text>
-                    ) : null
+                    <>
+                        {isFetchingNextPage && displayedSongs.length > 1 ? (
+                            <Host matchContents style={{ alignSelf: "center", marginVertical: 10 }}>
+                                <Loader />
+                            </Host>
+                        ) : !cleanSearch && songs.length > 8 && !hasNextPage ? (
+                            <Text
+                                style={styles.loader}
+                            >{`• ${displayFooterText} •`}</Text>
+                        ) : null}
+                        <MiniPlayerSpacer />
+                    </>
                 }
                 ListEmptyComponent={
                     isLoading || (isSearchingServer && isServerSearchLoading) ? (
@@ -677,7 +681,7 @@ const PlaylistSongsScreen = () => {
                 }
                 contentContainerStyle={{
                     paddingTop: HEADER_HEIGHT + 10,
-                    paddingBottom: 20
+                    paddingBottom: 12
                 }}
                 onScroll={Animated.event(
                     [{ nativeEvent: { contentOffset: { y: scrollY } } }],

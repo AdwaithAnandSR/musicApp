@@ -19,6 +19,7 @@ import {
 } from "@expo/ui/jetpack-compose";
 
 import ListItem from "@components/ListItem.jsx";
+import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 import SearchSelectionBar from "@components/search/SearchSelectionBar.jsx";
 import SmartPlaylistCarousel from "@components/search/SmartPlaylistCarousel.jsx";
 import searchSongs from "@controllers/search.controller.js";
@@ -374,11 +375,14 @@ const Search = () => {
                 )}
                 ListHeaderComponent={renderListHeader()}
                 ListFooterComponent={
-                    isFetchingNextPage ? (
-                        <Host matchContents style={{ alignSelf: "center", marginVertical: 14 }}>
-                            <Loader />
-                        </Host>
-                    ) : null
+                    <>
+                        {isFetchingNextPage ? (
+                            <Host matchContents style={{ alignSelf: "center", marginVertical: 14 }}>
+                                <Loader />
+                            </Host>
+                        ) : null}
+                        <MiniPlayerSpacer />
+                    </>
                 }
                 ListEmptyComponent={renderEmptyState()}
                 onEndReached={handleLoadMore}
@@ -390,7 +394,7 @@ const Search = () => {
                 scrollEventThrottle={16}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ paddingTop: 6, paddingBottom: 110 }}
+                contentContainerStyle={{ paddingTop: 6, paddingBottom: 12 }}
             />
         </SafeAreaView>
     );

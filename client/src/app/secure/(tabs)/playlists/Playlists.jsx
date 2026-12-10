@@ -7,6 +7,7 @@ import { Host, LoadingIndicator as Loader } from "@expo/ui/jetpack-compose";
 import ListItem from "@components/playlists/ListItem.jsx";
 import CreatePlaylistCard from "@components/playlists/CreatePlaylistCard.jsx";
 import Header from "@components/ListHeader.jsx";
+import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 
 import { fetchPlaylists } from "@controllers/playlists/fetch";
 
@@ -92,15 +93,18 @@ const Playlists = () => {
                     )
                 }
                 ListFooterComponent={
-                    isFetchingNextPage && (
-                        <Host matchContents style={{ alignSelf: "center" }}>
-                            <Loader />
-                        </Host>
-                    )
+                    <>
+                        {isFetchingNextPage && (
+                            <Host matchContents style={{ alignSelf: "center" }}>
+                                <Loader />
+                            </Host>
+                        )}
+                        <MiniPlayerSpacer />
+                    </>
                 }
                 contentContainerStyle={{
                     paddingTop: HEADER_HEIGHT,
-                    paddingBottom: 5,
+                    paddingBottom: 12,
                 }}
                 onEndReached={() => {
                     if (hasNextPage && !isFetchingNextPage) fetchNextPage();

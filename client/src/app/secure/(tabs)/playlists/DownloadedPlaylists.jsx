@@ -4,6 +4,7 @@ import { FlashList } from "@shopify/flash-list";
 import { useFocusEffect } from "expo-router";
 
 import Header from "@components/ListHeader.jsx";
+import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 import ListItem from "@components/playlists/ListItem.jsx";
 import {
     fetchDownloadedPlaylistsWithStats,
@@ -95,9 +96,10 @@ const DownloadedPlaylists = () => {
                         No downloaded playlists.
                     </Text>
                 }
+                ListFooterComponent={<MiniPlayerSpacer />}
                 contentContainerStyle={{
                     paddingTop: HEADER_HEIGHT,
-                    paddingBottom: 150,
+                    paddingBottom: 12,
                 }}
                 onScroll={Animated.event(
                     [{ nativeEvent: { contentOffset: { y: scrollY } } }],

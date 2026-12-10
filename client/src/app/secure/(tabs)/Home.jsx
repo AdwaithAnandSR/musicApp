@@ -7,6 +7,7 @@ import { Host, LoadingIndicator as Loader } from '@expo/ui/jetpack-compose';
 import { fetchSongs } from "@controllers/song.controller.js";
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
+import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 
 import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
 import { usePlayer } from "@store/player";
@@ -94,7 +95,7 @@ const Home = () => {
                     if (!isFetchingNextPage && hasNextPage) fetchNextPage();
                 }}
                 contentContainerStyle={{
-                    paddingBottom: 100,
+                    paddingBottom: 12,
                     paddingTop: HEADER_HEIGHT + 10
                 }}
                 ListEmptyComponent={
@@ -107,11 +108,14 @@ const Home = () => {
                     )
                 }
                 ListFooterComponent={
-                    isFetchingNextPage && (
-                        <Host matchContents style={{ alignSelf: "center" }}>
-                            <Loader />
-                        </Host>
-                    )
+                    <>
+                        {isFetchingNextPage && (
+                            <Host matchContents style={{ alignSelf: "center" }}>
+                                <Loader />
+                            </Host>
+                        )}
+                        <MiniPlayerSpacer />
+                    </>
                 }
                 onScroll={Animated.event(
                     [{ nativeEvent: { contentOffset: { y: scrollY } } }],

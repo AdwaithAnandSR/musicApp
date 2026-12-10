@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 
 import {
@@ -77,7 +78,16 @@ const PlaylistCard = ({ item, index, scrollX, scrollY, onPress }) => {
                     />
                 </View>
 
-            <View style={styles.overlay} />
+                <LinearGradient
+                    pointerEvents="none"
+                    colors={[
+                        "rgba(0,0,0,0.08)",
+                        "rgba(0,0,0,0.28)",
+                        "rgba(0,0,0,0.9)",
+                    ]}
+                    locations={[0, 0.48, 1]}
+                    style={styles.overlay}
+                />
                 <View style={styles.cardOverlayBody}>
                     <Text numberOfLines={1} style={styles.cardTitle}>
                         {item.label}
@@ -188,12 +198,11 @@ const styles = StyleSheet.create({
         
     },
     overlay: {
-      position: "absolute",
-      right: 0,
-      top: 0,
-      width: "100%",
-      height: "100%",
-      backgroundColor: "rgba(0,0,0,0.35)"
+        position: "absolute",
+        right: 0,
+        top: 0,
+        width: "100%",
+        height: "100%",
     },
     badge: {
         position: "absolute",

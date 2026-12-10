@@ -12,6 +12,7 @@ import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
 import ListItem from "@components/playlists/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
+import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 
 import { fetchArtists } from "@controllers/playlists/fetch";
 
@@ -221,15 +222,18 @@ const ArtistsPlaylists = () => {
                     )
                 }
                 ListFooterComponent={
-                    isFetchingNextPage && playlists.length > 1 ? (
-                        <Host matchContents style={{ alignSelf: "center", marginVertical: 10 }}>
-                            <Loader />
-                        </Host>
-                    ) : null
+                    <>
+                        {isFetchingNextPage && playlists.length > 1 ? (
+                            <Host matchContents style={{ alignSelf: "center", marginVertical: 10 }}>
+                                <Loader />
+                            </Host>
+                        ) : null}
+                        <MiniPlayerSpacer />
+                    </>
                 }
                 contentContainerStyle={{
                     paddingTop: HEADER_HEIGHT,
-                    paddingBottom: 20
+                    paddingBottom: 12
                 }}
                 onEndReached={handleEndReached}
                 onEndReachedThreshold={0.2}

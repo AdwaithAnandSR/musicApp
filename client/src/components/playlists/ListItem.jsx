@@ -10,6 +10,7 @@ import {
 import Entypo from "@react-native-vector-icons/entypo/static";
 import { router } from "expo-router";
 import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 
 import { useMultiSelect, useAppStatus } from "@store/appState.store.js";
@@ -40,7 +41,7 @@ const AddToPlaylistButton = ({ playlistId }) => {
             }
             style={styles.btn}
         >
-            <Entypo name="plus" size={15} color="white" />
+            <Entypo name="plus" size={15} color="#000000" />
             <Text style={styles.text}>Add</Text>
         </TouchableOpacity>
     );
@@ -135,7 +136,15 @@ const ListItem = ({ item, index = 0, scrollY }) => {
                     />
 
                     {/* Overlay for text readability */}
-                    <View style={styles.overlay}>
+                    <LinearGradient
+                        colors={[
+                            "transparent",
+                            "rgba(0,0,0,0.52)",
+                            "rgba(0,0,0,0.9)",
+                        ]}
+                        locations={[0, 0.45, 1]}
+                        style={styles.overlay}
+                    >
                         <Text style={styles.name}>{item?.name}</Text>
                         {!item.isLocalDownloadsFolder &&
                             item._id !== "6a3e689cfba948ae55682fe3" &&
@@ -143,7 +152,7 @@ const ListItem = ({ item, index = 0, scrollY }) => {
                             !item.isArtistPlaylist && (
                                 <AddToPlaylistButton playlistId={item._id} />
                             )}
-                    </View>
+                    </LinearGradient>
                 </View>
             </TouchableOpacity>
 
@@ -186,11 +195,10 @@ const styles = StyleSheet.create({
         left: 0,
         right: 0,
         padding: 16,
-        paddingTop: 20,
+        paddingTop: 28,
         flexDirection: "row",
         justifyContent: "space-between",
         alignItems: "flex-end",
-        backgroundColor: "rgba(0,0,0,0.8)"
     },
     name: {
         color: "white",
@@ -212,7 +220,7 @@ const styles = StyleSheet.create({
         gap: 4
     },
     text: {
-        color: "white",
+        color: "#000000",
         fontWeight: "bold",
         fontSize: 13
     }
