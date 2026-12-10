@@ -8,6 +8,7 @@ import {
   buildFlexibleSpaceRegex,
   escapeRegex,
   getSongLanguageMatchers,
+  safeRegexMatchExpr,
 } from "../utils/songSearchHelpers.js";
 
 const DEFAULT_SUGGESTION_LIMIT = 10;
@@ -344,22 +345,17 @@ export function buildBackfillPipeline(targetSong, excludedObjectIds, limit) {
   if (sameLanguageClause) {
     const langConditions = [];
     if (langMatchers.names.length) {
-      langConditions.push({
-        $regexMatch: {
-          input: { $ifNull: ["$metadata.language", ""] },
-          regex: exactAlternativesPattern(langMatchers.names),
-          options: "i",
-        },
-      });
+      langConditions.push(
+        safeRegexMatchExpr(
+          "$metadata.language",
+          exactAlternativesPattern(langMatchers.names),
+        ),
+      );
     }
     if (langMatchers.codes.length) {
-      langConditions.push({
-        $regexMatch: {
-          input: { $ifNull: ["$lang", ""] },
-          regex: exactAlternativesPattern(langMatchers.codes),
-          options: "i",
-        },
-      });
+      langConditions.push(
+        safeRegexMatchExpr("$lang", exactAlternativesPattern(langMatchers.codes)),
+      );
     }
     if (langConditions.length) {
       scoreComponents.push({
@@ -388,13 +384,7 @@ export function buildBackfillPipeline(targetSong, excludedObjectIds, limit) {
   if (genre) {
     scoreComponents.push({
       $cond: [
-        {
-          $regexMatch: {
-            input: { $ifNull: ["$metadata.genre", ""] },
-            regex: `^${escapeRegex(genre)}$`,
-            options: "i",
-          },
-        },
+        safeRegexMatchExpr("$metadata.genre", `^${escapeRegex(genre)}$`),
         18,
         0,
       ],
@@ -458,13 +448,7 @@ export function buildBackfillPipeline(targetSong, excludedObjectIds, limit) {
   if (tempo) {
     scoreComponents.push({
       $cond: [
-        {
-          $regexMatch: {
-            input: { $ifNull: ["$metadata.perceived_tempo", ""] },
-            regex: `^${escapeRegex(tempo)}$`,
-            options: "i",
-          },
-        },
+        safeRegexMatchExpr("$metadata.perceived_tempo", `^${escapeRegex(tempo)}$`),
         6,
         0,
       ],

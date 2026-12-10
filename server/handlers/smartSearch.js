@@ -7,6 +7,7 @@ import {
   escapeRegex,
   isNumberInRangeExpr,
   safeArrayExpr,
+  safeRegexMatchExpr,
   slugify,
   toTitleCase,
 } from "../utils/songSearchHelpers.js";
@@ -1073,33 +1074,15 @@ function stringFieldTierScore(fieldExpr, exactRegex, prefixRegex, wordRegex, wei
     $switch: {
       branches: [
         {
-          case: {
-            $regexMatch: {
-              input: { $ifNull: [fieldExpr, ""] },
-              regex: exactRegex,
-              options: "i",
-            },
-          },
+          case: safeRegexMatchExpr(fieldExpr, exactRegex),
           then: weights.exact,
         },
         {
-          case: {
-            $regexMatch: {
-              input: { $ifNull: [fieldExpr, ""] },
-              regex: prefixRegex,
-              options: "i",
-            },
-          },
+          case: safeRegexMatchExpr(fieldExpr, prefixRegex),
           then: weights.prefix,
         },
         {
-          case: {
-            $regexMatch: {
-              input: { $ifNull: [fieldExpr, ""] },
-              regex: wordRegex,
-              options: "i",
-            },
-          },
+          case: safeRegexMatchExpr(fieldExpr, wordRegex),
           then: weights.contains,
         },
       ],
@@ -1121,33 +1104,15 @@ function arrayFieldTierScore(fieldPath, exactRegex, prefixRegex, wordRegex, weig
               $switch: {
                 branches: [
                   {
-                    case: {
-                      $regexMatch: {
-                        input: { $ifNull: ["$$item", ""] },
-                        regex: exactRegex,
-                        options: "i",
-                      },
-                    },
+                    case: safeRegexMatchExpr("$$item", exactRegex),
                     then: weights.exact,
                   },
                   {
-                    case: {
-                      $regexMatch: {
-                        input: { $ifNull: ["$$item", ""] },
-                        regex: prefixRegex,
-                        options: "i",
-                      },
-                    },
+                    case: safeRegexMatchExpr("$$item", prefixRegex),
                     then: weights.prefix,
                   },
                   {
-                    case: {
-                      $regexMatch: {
-                        input: { $ifNull: ["$$item", ""] },
-                        regex: wordRegex,
-                        options: "i",
-                      },
-                    },
+                    case: safeRegexMatchExpr("$$item", wordRegex),
                     then: weights.contains,
                   },
                 ],
@@ -1250,26 +1215,14 @@ function buildEntityScoreExprs(phrase, residualTokens) {
       },
       {
         $cond: [
-          {
-            $regexMatch: {
-              input: { $ifNull: ["$metadata.genre", ""] },
-              regex: genericTagPattern,
-              options: "i",
-            },
-          },
+          safeRegexMatchExpr("$metadata.genre", genericTagPattern),
           20,
           0,
         ],
       },
       {
         $cond: [
-          {
-            $regexMatch: {
-              input: { $ifNull: ["$metadata.semantic_summary", ""] },
-              regex: genericTagPattern,
-              options: "i",
-            },
-          },
+          safeRegexMatchExpr("$metadata.semantic_summary", genericTagPattern),
           8,
           0,
         ],
@@ -1290,34 +1243,10 @@ function buildEntityScoreExprs(phrase, residualTokens) {
               $cond: [
                 {
                   $or: [
-                    {
-                      $regexMatch: {
-                        input: { $ifNull: ["$title", ""] },
-                        regex: p,
-                        options: "i",
-                      },
-                    },
-                    {
-                      $regexMatch: {
-                        input: { $ifNull: ["$metadata.title", ""] },
-                        regex: p,
-                        options: "i",
-                      },
-                    },
-                    {
-                      $regexMatch: {
-                        input: { $ifNull: ["$artist", ""] },
-                        regex: p,
-                        options: "i",
-                      },
-                    },
-                    {
-                      $regexMatch: {
-                        input: { $ifNull: ["$metadata.album_or_movie", ""] },
-                        regex: p,
-                        options: "i",
-                      },
-                    },
+                    safeRegexMatchExpr("$title", p),
+                    safeRegexMatchExpr("$metadata.title", p),
+                    safeRegexMatchExpr("$artist", p),
+                    safeRegexMatchExpr("$metadata.album_or_movie", p),
                   ],
                 },
                 12,
@@ -1347,20 +1276,8 @@ function buildLanguageScoreExpr(languages) {
       $cond: [
         {
           $or: [
-            {
-              $regexMatch: {
-                input: { $ifNull: ["$metadata.language", ""] },
-                regex: nameExact,
-                options: "i",
-              },
-            },
-            {
-              $regexMatch: {
-                input: { $ifNull: ["$lang", ""] },
-                regex: codeExact,
-                options: "i",
-              },
-            },
+            safeRegexMatchExpr("$metadata.language", nameExact),
+            safeRegexMatchExpr("$lang", codeExact),
           ],
         },
         35,
@@ -1368,20 +1285,8 @@ function buildLanguageScoreExpr(languages) {
           $cond: [
             {
               $or: [
-                {
-                  $regexMatch: {
-                    input: { $ifNull: ["$metadata.region_or_scene", ""] },
-                    regex: aliasPattern,
-                    options: "i",
-                  },
-                },
-                {
-                  $regexMatch: {
-                    input: { $ifNull: ["$title", ""] },
-                    regex: aliasPattern,
-                    options: "i",
-                  },
-                },
+                safeRegexMatchExpr("$metadata.region_or_scene", aliasPattern),
+                safeRegexMatchExpr("$title", aliasPattern),
               ],
             },
             20,
@@ -1446,20 +1351,8 @@ function buildEraScoreExpr(era) {
                     0,
                   ],
                 },
-                {
-                  $regexMatch: {
-                    input: { $ifNull: ["$metadata.semantic_summary", ""] },
-                    regex: classicTagPattern,
-                    options: "i",
-                  },
-                },
-                {
-                  $regexMatch: {
-                    input: { $ifNull: ["$title", ""] },
-                    regex: classicTagPattern,
-                    options: "i",
-                  },
-                },
+                safeRegexMatchExpr("$metadata.semantic_summary", classicTagPattern),
+                safeRegexMatchExpr("$title", classicTagPattern),
               ],
             },
             18,
@@ -1476,13 +1369,7 @@ function buildEraScoreExpr(era) {
       $cond: [
         {
           $or: [
-            {
-              $regexMatch: {
-                input: { $ifNull: ["$metadata.decade", ""] },
-                regex: decRegex,
-                options: "i",
-              },
-            },
+            safeRegexMatchExpr("$metadata.decade", decRegex),
             isNumberInRangeExpr("$metadata.release_year", era.minYear, era.maxYear),
           ],
         },
@@ -1578,13 +1465,7 @@ function buildIntentScoreExprs(parsed) {
     });
     exprs.push({
       $cond: [
-        {
-          $regexMatch: {
-            input: { $ifNull: ["$metadata.semantic_summary", ""] },
-            regex: primaryPattern,
-            options: "i",
-          },
-        },
+        safeRegexMatchExpr("$metadata.semantic_summary", primaryPattern),
         8,
         0,
       ],
@@ -1636,13 +1517,7 @@ function buildIntentScoreExprs(parsed) {
   if (genrePattern) {
     exprs.push({
       $cond: [
-        {
-          $regexMatch: {
-            input: { $ifNull: ["$metadata.genre", ""] },
-            regex: genrePattern,
-            options: "i",
-          },
-        },
+        safeRegexMatchExpr("$metadata.genre", genrePattern),
         24,
         0,
       ],
@@ -1659,13 +1534,7 @@ function buildIntentScoreExprs(parsed) {
     const ttPattern = `^(?:${parsed.trackTypeTerms.map(escapeRegex).join("|")})$`;
     exprs.push({
       $cond: [
-        {
-          $regexMatch: {
-            input: { $ifNull: ["$metadata.track_type", ""] },
-            regex: ttPattern,
-            options: "i",
-          },
-        },
+        safeRegexMatchExpr("$metadata.track_type", ttPattern),
         22,
         0,
       ],
@@ -1676,13 +1545,7 @@ function buildIntentScoreExprs(parsed) {
     const vsPattern = `^(?:${parsed.vocalStyleTerms.map(escapeRegex).join("|")})$`;
     exprs.push({
       $cond: [
-        {
-          $regexMatch: {
-            input: { $ifNull: ["$metadata.vocal_style", ""] },
-            regex: vsPattern,
-            options: "i",
-          },
-        },
+        safeRegexMatchExpr("$metadata.vocal_style", vsPattern),
         18,
         0,
       ],
@@ -1693,13 +1556,7 @@ function buildIntentScoreExprs(parsed) {
     const psPattern = `^(?:${parsed.productionStyleTerms.map(escapeRegex).join("|")})$`;
     exprs.push({
       $cond: [
-        {
-          $regexMatch: {
-            input: { $ifNull: ["$metadata.production_style", ""] },
-            regex: psPattern,
-            options: "i",
-          },
-        },
+        safeRegexMatchExpr("$metadata.production_style", psPattern),
         16,
         0,
       ],
@@ -1710,13 +1567,7 @@ function buildIntentScoreExprs(parsed) {
     const tempoPattern = `^(?:${parsed.tempoTerms.map(escapeRegex).join("|")})$`;
     exprs.push({
       $cond: [
-        {
-          $regexMatch: {
-            input: { $ifNull: ["$metadata.perceived_tempo", ""] },
-            regex: tempoPattern,
-            options: "i",
-          },
-        },
+        safeRegexMatchExpr("$metadata.perceived_tempo", tempoPattern),
         8,
         0,
       ],

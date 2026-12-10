@@ -204,6 +204,33 @@ export function safeArrayExpr(fieldPath) {
   };
 }
 
+export function safeStringExpr(expr) {
+  return {
+    $cond: [
+      { $eq: [{ $type: expr }, "string"] },
+      expr,
+      {
+        $convert: {
+          input: expr,
+          to: "string",
+          onError: "",
+          onNull: "",
+        },
+      },
+    ],
+  };
+}
+
+export function safeRegexMatchExpr(expr, regexPattern) {
+  return {
+    $regexMatch: {
+      input: safeStringExpr(expr),
+      regex: regexPattern,
+      options: "i",
+    },
+  };
+}
+
 export function arrayMatchCountExpr(fieldPath, regexPattern) {
   if (!regexPattern) return 0;
   return {
@@ -213,7 +240,7 @@ export function arrayMatchCountExpr(fieldPath, regexPattern) {
         as: "item",
         cond: {
           $regexMatch: {
-            input: { $trim: { input: { $toString: { $ifNull: ["$$item", ""] } } } },
+            input: { $trim: { input: safeStringExpr("$$item") } },
             regex: regexPattern,
             options: "i",
           },

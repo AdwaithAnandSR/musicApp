@@ -143,6 +143,8 @@ test("buildSmartSearchPipeline produces valid weighted stages and safe numeric/a
   const serialized = JSON.stringify(pipeline);
   assert.ok(serialized.includes('"$isNumber":"$metadata.release_year"'));
   assert.ok(serialized.includes('"$isArray"'));
+  assert.ok(serialized.includes('"onError":""'));
+  assert.equal(serialized.includes('"$toString"'), false);
   const projectIndex = pipeline.findIndex((s) => s.$project);
   const sortIndex = pipeline.findIndex((s) => s.$sort);
   assert.ok(projectIndex > 0 && projectIndex < sortIndex);
