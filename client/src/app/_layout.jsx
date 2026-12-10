@@ -42,7 +42,7 @@ const Layout = () => {
     }, []);
 
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
+        <GestureHandlerRootView style={{ flex: 1, backgroundColor:"black" }}>
             <QueryClientProvider client={queryClient}>
                 <Stack screenOptions={{ headerShown: false }}>
                     {/* Unauthenticated: splash check + login/register */}

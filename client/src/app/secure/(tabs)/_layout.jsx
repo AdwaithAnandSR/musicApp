@@ -8,14 +8,12 @@ const Layout = () => {
   const isAdmin = useAppStatus((state) => state.user?.role === "admin");
 
   return (
-    <View style={{ flex: 1, backgroundColor: "black" }}>
+    <View style={{ flex: 1 }}>
       <NativeTabs
-        
         rippleColor="transparent"
         labelVisibilityMode="unlabeled"
         minimizeBehavior="onScrollDown"
         backgroundColor="black"
-        disableAutomaticContentInsets
       >
         <NativeTabs.Trigger name="Home">
           <NativeTabs.Trigger.Icon md="music_note" sf="music.note" />
