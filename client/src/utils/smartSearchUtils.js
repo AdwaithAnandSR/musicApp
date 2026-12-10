@@ -42,6 +42,7 @@ export const buildVirtualPlaylistPayload = ({
     group,
     query = "",
     detectedEntity = null,
+    smartHasMore = false,
 }) => {
     const songs = normalizeSongs(group?.songs);
     const trimmedQuery = String(query || "").trim();
@@ -66,6 +67,9 @@ export const buildVirtualPlaylistPayload = ({
         cover,
         desc: formatSongCountLabel(songs.length),
         isVirtualPlaylist: true,
+        smartQuery: trimmedQuery,
+        smartGroupId: groupId,
+        smartHasMore: Boolean(smartHasMore),
         songs,
     };
 };

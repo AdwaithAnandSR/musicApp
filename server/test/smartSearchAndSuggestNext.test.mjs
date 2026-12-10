@@ -139,15 +139,20 @@ test("buildSmartSearchPipeline produces valid weighted stages and safe numeric/a
   assert.ok(Array.isArray(pipeline));
   assert.equal(pipeline[0].$match.$or[0].$and.length, 2);
 
-  // Verify numeric comparisons are guarded with $isNumber so null release_year doesn't pass $lte
+  // Verify lyrics arrays are projected out BEFORE $sort and $limit immediately follows $sort (Top-K sort)
   const serialized = JSON.stringify(pipeline);
   assert.ok(serialized.includes('"$isNumber":"$metadata.release_year"'));
   assert.ok(serialized.includes('"$isArray"'));
-  assert.equal(pipeline[pipeline.length - 2].$limit, 25);
-  assert.deepEqual(pipeline[pipeline.length - 1].$project, {
+  const projectIndex = pipeline.findIndex((s) => s.$project);
+  const sortIndex = pipeline.findIndex((s) => s.$sort);
+  assert.ok(projectIndex > 0 && projectIndex < sortIndex);
+  assert.deepEqual(pipeline[projectIndex].$project, {
     lyrics: 0,
     lyricsAsText: 0,
   });
+  assert.equal(sortIndex + 1, pipeline.length - 1);
+  assert.equal(pipeline[pipeline.length - 1].$limit, 25);
+  assert.equal(pipeline.some((s) => Boolean(s.$facet)), false);
 
   const parsedDriving = parseSmartQuery("driving");
   const drivingPipeline = buildSmartSearchPipeline(parsedDriving, 50);
@@ -257,7 +262,10 @@ test("buildBackfillPipeline enforces same language + overlapping moods/activitie
   assert.ok(Array.isArray(pipeline));
   assert.equal(pipeline[0].$match._id.$nin.length, 2);
   assert.equal(pipeline[0].$match.$and.length, 2);
-  assert.equal(pipeline[pipeline.length - 2].$limit, 7);
+  const projectIdx = pipeline.findIndex((s) => s.$project);
+  const sortIdx = pipeline.findIndex((s) => s.$sort);
+  assert.ok(projectIdx > 0 && projectIdx < sortIdx);
+  assert.equal(pipeline[pipeline.length - 1].$limit, 7);
 
   const langMatcher = getSongLanguageMatchers({ lang: "ml" });
   assert.equal(langMatcher.names[0], "Malayalam");
@@ -296,14 +304,72 @@ test("HTTP integration: GET /api/search/smart returns songs, detectedEntity, and
       ["driving", "romantic"],
     );
 
+    assert.equal(body.hasMore, false);
+    assert.equal(body.nextPage, null);
+
     const emptyRes = await fetch(`${baseUrl}/api/search/smart?q=songs`);
     assert.equal(emptyRes.status, 200);
     const emptyBody = await emptyRes.json();
     assert.deepEqual(emptyBody, {
       songs: [],
+      hasMore: false,
+      nextPage: null,
       detectedEntity: null,
       groupedPlaylists: [{ id: "all", label: "All", songs: [] }],
     });
+  });
+});
+
+test("HTTP integration: GET /api/search/smart supports page/limit pagination, Top-K groupPool, and group filter", async () => {
+  const allDocs = Array.from({ length: 6 }, (_, i) => ({
+    _id: `s${i + 1}`,
+    title: `Track ${i + 1}`,
+    metadata: { moods: i % 2 === 0 ? ["Romantic"] : ["Energetic"], activities: ["Driving"] },
+  }));
+
+  const capturedPipelines = [];
+  const mockModel = {
+    aggregate: async (pipeline) => {
+      capturedPipelines.push(pipeline);
+      const skipStage = pipeline.find((s) => s.$skip !== undefined);
+      if (!skipStage && !pipeline.some((s) => s.$match?.$or?.[0]?.["metadata.moods"])) {
+        return allDocs;
+      }
+      return allDocs.slice(2, 4);
+    },
+  };
+
+  const app = express();
+  app.get("/api/search/smart", createSmartSearchHandler({ model: mockModel }));
+
+  await withServer(app, async (baseUrl) => {
+    const p1Res = await fetch(`${baseUrl}/api/search/smart?q=driving&page=1&limit=2`);
+    const p1 = await p1Res.json();
+    assert.equal(p1.songs.length, 2);
+    assert.equal(p1.hasMore, true);
+    assert.equal(p1.nextPage, 2);
+    assert.equal(p1.groupedPlaylists[0].songs.length, 6);
+    assert.equal(capturedPipelines[0].some((s) => Boolean(s.$facet)), false);
+    assert.equal(capturedPipelines[0].at(-1).$limit, 101);
+
+    const p2Res = await fetch(`${baseUrl}/api/search/smart?q=driving&page=2&limit=2`);
+    const p2 = await p2Res.json();
+    assert.equal(p2.songs.length, 2);
+    assert.equal(p2.hasMore, false);
+    assert.equal(p2.nextPage, null);
+    assert.equal(p2.groupedPlaylists.length, 0);
+    assert.equal(
+      capturedPipelines[1].find((s) => s.$skip !== undefined).$skip,
+      2,
+    );
+    assert.equal(capturedPipelines[1].at(-1).$limit, 3);
+
+    const groupRes = await fetch(`${baseUrl}/api/search/smart?q=driving&group=romantic&page=1&limit=2`);
+    assert.equal(groupRes.status, 200);
+    const groupPipeline = capturedPipelines[2];
+    assert.ok(
+      groupPipeline.some((s) => s.$match && s.$match.$or && s.$match.$or[0]["metadata.moods"]),
+    );
   });
 });
 

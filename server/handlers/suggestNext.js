@@ -497,6 +497,7 @@ export function buildBackfillPipeline(targetSong, excludedObjectIds, limit) {
 
   return [
     { $match: matchFilter },
+    { $project: SONG_EXCLUDE_PROJECTION },
     {
       $addFields: {
         score:
@@ -507,7 +508,6 @@ export function buildBackfillPipeline(targetSong, excludedObjectIds, limit) {
     },
     { $sort: { score: -1, createdAt: -1, _id: 1 } },
     { $limit: limit },
-    { $project: SONG_EXCLUDE_PROJECTION },
   ];
 }
 

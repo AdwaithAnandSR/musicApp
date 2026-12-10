@@ -21,7 +21,7 @@ const Layout = () => {
           <NativeTabs.Trigger.Icon md="music_note" sf="music.note" />
         </NativeTabs.Trigger>
 
-        <NativeTabs.Trigger name="Search">
+        <NativeTabs.Trigger name="search">
           <NativeTabs.Trigger.Icon md="search" sf="magnifyingglass" />
         </NativeTabs.Trigger>
 

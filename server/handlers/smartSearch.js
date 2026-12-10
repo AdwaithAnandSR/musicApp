@@ -1764,10 +1764,43 @@ function buildIntentScoreExprs(parsed) {
   return exprs;
 }
 
+function buildGroupFilterStage(groupSlug) {
+  if (!groupSlug || groupSlug === "all") return null;
+  const parts = String(groupSlug)
+    .trim()
+    .toLowerCase()
+    .split("-")
+    .filter(Boolean);
+  if (!parts.length) return null;
+
+  const pattern = `^${parts.map(escapeRegex).join("[\\s\\-_]+")}$`;
+  const groupRe = new RegExp(pattern, "i");
+  return {
+    $match: {
+      $or: [{ "metadata.moods": groupRe }, { "metadata.activities": groupRe }],
+    },
+  };
+}
+
 /**
  * Builds the weighted MongoDB aggregation pipeline for a parsed smart search query.
  */
-export function buildSmartSearchPipeline(parsed, limit = 50) {
+export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
+  const options =
+    typeof limitOrOptions === "number"
+      ? { limit: limitOrOptions, page: 1, group: null, groupPoolLimit: 0 }
+      : {
+          limit: limitOrOptions?.limit ?? 25,
+          page: limitOrOptions?.page ?? 1,
+          group: limitOrOptions?.group ?? null,
+          groupPoolLimit: limitOrOptions?.groupPoolLimit ?? 0,
+        };
+
+  const limit = Math.min(Math.max(Number(options.limit) || 25, 1), 100);
+  const page = Math.max(1, Number(options.page) || 1);
+  const skip = (page - 1) * limit;
+  const groupStage = buildGroupFilterStage(options.group);
+
   const constraints = [];
 
   if (parsed.languages.length > 0) {
@@ -1851,8 +1884,11 @@ export function buildSmartSearchPipeline(parsed, limit = 50) {
 
   const safeComponents = scoreComponents.length ? scoreComponents : [0];
 
-  return [
+  const baseStages = [
     { $match: matchStage },
+    ...(groupStage ? [groupStage] : []),
+    // Drop heavy lyrics arrays before scoring/sorting so sort buffers stay tiny on Atlas M0
+    { $project: SONG_EXCLUDE_PROJECTION },
     {
       $addFields: {
         score:
@@ -1861,9 +1897,25 @@ export function buildSmartSearchPipeline(parsed, limit = 50) {
     },
     { $match: { score: { $gt: 0 } } },
     { $sort: { score: -1, createdAt: -1, _id: 1 } },
-    { $limit: limit },
-    { $project: SONG_EXCLUDE_PROJECTION },
   ];
+
+  const tailStages = [];
+  if (skip > 0) {
+    tailStages.push({ $skip: skip });
+  }
+
+  // Keep $limit immediately after $sort/$skip (no $facet) so MongoDB uses a bounded Top-K sort
+  let fetchLimit;
+  if (typeof limitOrOptions === "number") {
+    fetchLimit = limit;
+  } else if (options.groupPoolLimit > 0 && page === 1 && !groupStage) {
+    fetchLimit = Math.max(limit + 1, options.groupPoolLimit + 1);
+  } else {
+    fetchLimit = limit + 1;
+  }
+  tailStages.push({ $limit: fetchLimit });
+
+  return [...baseStages, ...tailStages];
 }
 
 function splitArtistField(artistStr) {
@@ -2060,28 +2112,55 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
         : typeof req.query.q === "string"
           ? req.query.q
           : "";
+      const requestedPage = Number.parseInt(req.query.page, 10);
+      const page = Math.max(1, Number.isFinite(requestedPage) ? requestedPage : 1);
       const requestedLimit = Number.parseInt(req.query.limit, 10);
       const limit = Math.min(
-        Math.max(Number.isFinite(requestedLimit) ? requestedLimit : 50, 1),
+        Math.max(Number.isFinite(requestedLimit) ? requestedLimit : 25, 1),
         100,
       );
+      const group =
+        typeof req.query.group === "string" && req.query.group.trim()
+          ? req.query.group.trim().toLowerCase()
+          : null;
 
       const parsed = parseSmartQuery(rawQuery);
       if (!parsed.cleanedQuery) {
         return res.json({
           songs: [],
+          hasMore: false,
+          nextPage: null,
           detectedEntity: null,
           groupedPlaylists: buildGroupedPlaylists([]),
         });
       }
 
-      const pipeline = buildSmartSearchPipeline(parsed, limit);
-      const songs = pipeline ? await model.aggregate(pipeline) : [];
-      const detectedEntity = detectPrimaryEntity(parsed, songs);
-      const groupedPlaylists = buildGroupedPlaylists(songs);
+      const includeGroups = page === 1 && (!group || group === "all");
+      const groupPoolLimit = includeGroups ? 100 : 0;
+      const pipeline = buildSmartSearchPipeline(parsed, {
+        limit,
+        page,
+        group,
+        groupPoolLimit,
+      });
+
+      const rawSongs = pipeline ? await model.aggregate(pipeline) : [];
+      const hasMore = rawSongs.length > limit;
+      const songs = hasMore ? rawSongs.slice(0, limit) : rawSongs;
+      const nextPage = hasMore ? page + 1 : null;
+      const groupPool = includeGroups ? rawSongs.slice(0, groupPoolLimit) : [];
+
+      const detectedEntity = includeGroups
+        ? detectPrimaryEntity(parsed, groupPool.length ? groupPool : songs)
+        : null;
+      const groupedPlaylists = includeGroups
+        ? buildGroupedPlaylists(groupPool.length ? groupPool : songs)
+        : [];
 
       return res.json({
         songs,
+        hasMore,
+        nextPage,
         detectedEntity,
         groupedPlaylists,
       });

@@ -33,9 +33,9 @@ export const ensureBackgroundAudioMode = async (force = false) => {
 
 export const formatLockScreenMetadata = (track) => ({
   title: track?.title,
-  artist: track?.artist?.split?.(",")?.[0] || track?.artist,
+  artist: track?.metadata?.artists?.join(", ") || track?.artist?.split?.(",")?.[0] || track?.artist,
   artworkUrl: track?.cover || track?.artwork,
-  albumTitle: track?.album || track?.albumTitle,
+  albumTitle: track?.metadata?.album_or_movie || track?.album || track?.albumTitle,
 });
 
 export const getTrackMetadataKey = (index, track) =>

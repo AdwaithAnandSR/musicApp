@@ -35,9 +35,11 @@ const loadSearchController = async (mockResponseData) => {
   return { searchSongs: module.default, calls };
 };
 
-test("searchSongs calls GET /api/search/smart and normalizes songs & groupedPlaylists", async () => {
+test("searchSongs calls GET /api/search/smart with pagination/group and normalizes songs & groupedPlaylists", async () => {
   const { searchSongs, calls } = await loadSearchController({
     songs: [{ _id: "1", title: "Malare", cover: "https://img/1.jpg", url: "https://a/1.mp3" }],
+    hasMore: true,
+    nextPage: 2,
     detectedEntity: { type: "movie", value: "Premam" },
     groupedPlaylists: [
       {
@@ -59,18 +61,24 @@ test("searchSongs calls GET /api/search/smart and normalizes songs & groupedPlay
   const controller = new AbortController();
   const result = await searchSongs({
     query: "  Premam songs  ",
+    page: 2,
     limit: 30,
+    group: "romantic",
     signal: controller.signal,
   });
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "/api/search/smart");
   assert.equal(calls[0].config.params.q, "Premam songs");
+  assert.equal(calls[0].config.params.page, 2);
   assert.equal(calls[0].config.params.limit, 30);
+  assert.equal(calls[0].config.params.group, "romantic");
   assert.equal(calls[0].config.signal, controller.signal);
 
   assert.equal(result.songs[0].id, "1");
   assert.equal(result.songs[0].artwork, "https://img/1.jpg");
+  assert.equal(result.hasMore, true);
+  assert.equal(result.nextPage, 2);
   assert.equal(result.detectedEntity.type, "movie");
   assert.equal(result.detectedEntity.value, "Premam");
   assert.equal(result.groupedPlaylists.length, 2);
@@ -78,6 +86,8 @@ test("searchSongs calls GET /api/search/smart and normalizes songs & groupedPlay
 
   const emptyResult = await searchSongs({ query: "   " });
   assert.equal(emptyResult.songs.length, 0);
+  assert.equal(emptyResult.hasMore, false);
+  assert.equal(emptyResult.nextPage, null);
   assert.equal(emptyResult.detectedEntity, null);
   assert.equal(emptyResult.groupedPlaylists.length, 0);
   assert.equal(calls.length, 1);
@@ -122,6 +132,7 @@ test("smartSearchUtils resolves covers, counts, entity labels, virtual playlists
     },
     query: "Premam songs",
     detectedEntity: { type: "movie", value: "Premam" },
+    smartHasMore: true,
   });
 
   assert.equal(virtualAll.id, "VIRTUAL-Premam songs-all");
@@ -129,6 +140,9 @@ test("smartSearchUtils resolves covers, counts, entity labels, virtual playlists
   assert.equal(virtualAll.cover, "https://c/10.jpg");
   assert.equal(virtualAll.desc, "1 song");
   assert.equal(virtualAll.isVirtualPlaylist, true);
+  assert.equal(virtualAll.smartQuery, "Premam songs");
+  assert.equal(virtualAll.smartGroupId, "all");
+  assert.equal(virtualAll.smartHasMore, true);
   assert.equal(virtualAll.songs[0].id, "10");
 
   const virtualMood = buildVirtualPlaylistPayload({

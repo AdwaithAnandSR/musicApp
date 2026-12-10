@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
     View,
     Text,
@@ -8,7 +8,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FlashList } from "@shopify/flash-list";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
@@ -21,6 +21,7 @@ import ListItem from "@components/ListItem.jsx";
 import SearchSelectionBar from "@components/search/SearchSelectionBar.jsx";
 import SmartPlaylistCarousel from "@components/search/SmartPlaylistCarousel.jsx";
 import searchSongs from "@controllers/search.controller.js";
+import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
 import queryClient from "@services/queryClient";
 import { useAppStatus, useMultiSelect } from "@store/appState.store.js";
 import { usePlayer } from "@store/player.js";
@@ -31,6 +32,7 @@ import {
     formatSongCountLabel,
 } from "@utils/smartSearchUtils.js";
 
+const LIMIT = 25;
 const EMPTY_ARRAY = [];
 
 const Search = () => {
@@ -45,18 +47,51 @@ const Search = () => {
     const {
         data,
         isLoading,
+        isFetching,
+        isFetchingNextPage,
+        fetchNextPage,
+        hasNextPage,
         isError,
         refetch,
-    } = useQuery({
+    } = useInfiniteQuery({
         queryKey: ["SMART_SEARCH", trimmedQuery],
-        queryFn: ({ signal }) => searchSongs({ query: trimmedQuery, signal }),
+        queryFn: ({ pageParam = 1, signal }) =>
+            searchSongs({
+                query: trimmedQuery,
+                page: pageParam,
+                limit: LIMIT,
+                signal,
+            }),
+        initialPageParam: 1,
+        getNextPageParam: (lastPage) =>
+            lastPage?.hasMore && lastPage?.nextPage ? lastPage.nextPage : undefined,
         enabled: hasQuery,
     });
 
-    const songs = data?.songs ?? EMPTY_ARRAY;
-    const detectedEntity = data?.detectedEntity ?? null;
-    const groupedPlaylists = data?.groupedPlaylists ?? EMPTY_ARRAY;
+    const songs = useMemo(() => {
+        if (!data?.pages) return EMPTY_ARRAY;
+        const deduped = new Map();
+        for (const page of data.pages) {
+            for (const song of page?.songs || []) {
+                const songId = song?.id || song?._id;
+                if (songId && !deduped.has(songId)) {
+                    deduped.set(songId, song);
+                }
+            }
+        }
+        return Array.from(deduped.values());
+    }, [data]);
+
+    const firstPage = data?.pages?.[0];
+    const detectedEntity = firstPage?.detectedEntity ?? null;
+    const groupedPlaylists = firstPage?.groupedPlaylists ?? EMPTY_ARRAY;
     const entityLabel = formatDetectedEntityLabel(detectedEntity);
+
+    usePlaylistControllerRegistration(searchListId, {
+        fetchNextPage,
+        hasNextPage: Boolean(hasNextPage),
+        isFetchingNextPage,
+    });
 
     useEffect(() => {
         if (!searchListId || songs.length === 0) return;
@@ -112,6 +147,20 @@ const Search = () => {
         setDebouncedText(chipQuery);
     };
 
+    const handleLoadMore = () => {
+        if (
+            !hasQuery ||
+            !hasNextPage ||
+            isFetchingNextPage ||
+            isLoading ||
+            isFetching ||
+            songs.length === 0
+        ) {
+            return;
+        }
+        fetchNextPage();
+    };
+
     const handleSelectPlaylist = (group) => {
         if (!group || !Array.isArray(group.songs) || group.songs.length === 0) {
             return;
@@ -120,10 +169,23 @@ const Search = () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         } catch (_) {}
 
+        const isAllGroup = group.id === "all";
+        const allGroupLength = groupedPlaylists[0]?.songs?.length ?? 0;
+        const effectiveGroup =
+            isAllGroup && songs.length > group.songs.length
+                ? { ...group, songs }
+                : group;
+        const smartHasMore = isAllGroup
+            ? songs.length > group.songs.length
+                ? Boolean(hasNextPage)
+                : group.songs.length >= 100
+            : allGroupLength >= 100;
+
         const virtualPlaylist = buildVirtualPlaylistPayload({
-            group,
+            group: effectiveGroup,
             query: trimmedQuery,
             detectedEntity,
+            smartHasMore,
         });
 
         useAppStatus.getState().setCurrentSelectedPlaylist(virtualPlaylist);
@@ -133,11 +195,14 @@ const Search = () => {
         });
 
         router.push({
-            pathname: "/secure/playlists/PlaylistSongs",
+            pathname: "/secure/search/PlaylistSongs",
             params: {
                 playlistId: virtualPlaylist.id,
                 playlistName: virtualPlaylist.name,
                 isVirtual: "true",
+                smartQuery: trimmedQuery,
+                smartGroupId: group.id,
+                smartHasMore: smartHasMore ? "true" : "false",
             },
         });
     };
@@ -151,6 +216,11 @@ const Search = () => {
         if (!entityLabel && !showCarousel && !showTracksHeading) {
             return null;
         }
+
+        const headerCount =
+            groupedPlaylists[0]?.songs?.length && !hasNextPage
+                ? Math.max(songs.length, groupedPlaylists[0].songs.length)
+                : songs.length;
 
         return (
             <View style={styles.listHeader}>
@@ -172,7 +242,9 @@ const Search = () => {
                     <View style={styles.tracksHeadingRow}>
                         <Text style={styles.tracksHeading}>Songs</Text>
                         <Text style={styles.tracksCount}>
-                            {formatSongCountLabel(songs.length)}
+                            {hasNextPage
+                                ? `${headerCount}+ songs`
+                                : formatSongCountLabel(headerCount)}
                         </Text>
                     </View>
                 )}
@@ -292,7 +364,16 @@ const Search = () => {
                     />
                 )}
                 ListHeaderComponent={renderListHeader()}
+                ListFooterComponent={
+                    isFetchingNextPage ? (
+                        <Host matchContents style={{ alignSelf: "center", marginVertical: 14 }}>
+                            <Loader />
+                        </Host>
+                    ) : null
+                }
                 ListEmptyComponent={renderEmptyState()}
+                onEndReached={handleLoadMore}
+                onEndReachedThreshold={0.4}
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingTop: 6, paddingBottom: 110 }}
