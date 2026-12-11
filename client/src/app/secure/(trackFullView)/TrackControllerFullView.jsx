@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { StyleSheet, View, Dimensions } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   GestureDetector,
   GestureHandlerRootView,
@@ -37,11 +37,11 @@ import {
   VIEWPORT_HEIGHT as vh,
   VIEWPORT_WIDTH as vw,
 } from "@components/fullView/fullViewLayout.js";
-const PLAYLIST_CLOSED_Y = vh * 0.7;
 
 const TrackControllerFullView = () => {
   const [showVideo, setShowVideo] = useState(false);
   const [skipCoverTransition, setSkipCoverTransition] = useState(false);
+  const [playlistSheetVisible, setPlaylistSheetVisible] = useState(false);
 
   const trackId = usePlayer((state) => getTrackId(state.currentTrack));
   const coverUrl = usePlayer(
@@ -59,7 +59,7 @@ const TrackControllerFullView = () => {
   );
 
   const translateY = useSharedValue(0);
-  const playlistTranslateY = useSharedValue(PLAYLIST_CLOSED_Y);
+  const isPlaylistOpenSV = useSharedValue(false);
   const cardSizeSV = useSharedValue({ width: vw, height: vh });
   const cardAngle = useSharedValue(0);
   const isCommittingSwipe = useSharedValue(false);
@@ -78,6 +78,10 @@ const TrackControllerFullView = () => {
   }, [trackId]);
 
   useEffect(() => {
+    isPlaylistOpenSV.set(playlistSheetVisible);
+  }, [playlistSheetVisible, isPlaylistOpenSV]);
+
+  useEffect(() => {
     useStatus.getState().setFullViewOpen(true);
     return () => {
       useStatus.getState().setFullViewOpen(false);
@@ -90,7 +94,8 @@ const TrackControllerFullView = () => {
     videoUrl,
     showLyrics,
     translateY,
-    playlistTranslateY,
+    isPlaylistOpenSV,
+    onOpenPlaylistSheet: () => setPlaylistSheetVisible(true),
     cardSizeSV,
     cardAngle,
     isCommittingSwipe,
@@ -199,7 +204,7 @@ const TrackControllerFullView = () => {
 
                 <SideSpeedZone
                   isSpeedActiveSV={isSpeedActiveSV}
-                  playlistTranslateY={playlistTranslateY}
+                  isPlaylistOpenSV={isPlaylistOpenSV}
                   translateY={translateY}
                   cardAngle={cardAngle}
                   isCommittingSwipe={isCommittingSwipe}
@@ -208,7 +213,10 @@ const TrackControllerFullView = () => {
                 />
               </LinearGradient>
             </Animated.View>
-            <PlaylistBottomSheet playlistTranslateY={playlistTranslateY} />
+            <PlaylistBottomSheet
+              visible={playlistSheetVisible && Boolean(trackId)}
+              onClose={() => setPlaylistSheetVisible(false)}
+            />
           </Animated.View>
         </GestureDetector>
       </View>

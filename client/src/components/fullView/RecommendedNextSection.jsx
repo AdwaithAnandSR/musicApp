@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Dimensions,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { BottomSheetView } from "@expo/ui/community/bottom-sheet";
 import { FlashList } from "@shopify/flash-list";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import * as Haptics from "expo-haptics";
@@ -21,14 +21,13 @@ import Animated, {
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
+import ExpoBottomSheet from "@components/ExpoBottomSheet.jsx";
 import { fetchSuggestedNext } from "@controllers/song.controller.js";
 import Toast from "@services/Toast.js";
 import { usePlayer } from "@store/player";
 import { getTrackId, normalizeTracks } from "../../player/trackNormalizer.js";
 import {
   RECOMMENDED_BAR_HEIGHT,
-  RECOMMENDED_BAR_MARGIN_TOP,
-  RECOMMENDED_BAR_MARGIN_X,
   buildTrackExcludeIds,
   formatRecommendedArtist,
   pickHighlightedRecommendation,
@@ -141,11 +140,12 @@ const RecommendationsModal = ({
   sheetFeedback,
   onPlayNext,
 }) => {
+  const sheetRef = useRef(null);
   const sheetRows = visible
     ? buildSheetRows(playNextQueue, recommendations, queuedIdSet)
     : [];
   const listHeight = Math.min(
-    Math.round(vh * 0.5),
+    Math.round(vh * 0.54),
     Math.max(160, sheetRows.length * 64 + 12),
   );
 
@@ -180,58 +180,51 @@ const RecommendationsModal = ({
   };
 
   return (
-    <Modal
+    <ExpoBottomSheet
+      ref={sheetRef}
       visible={visible}
-      transparent
-      animationType="slide"
-      statusBarTranslucent
-      onRequestClose={onClose}
+      onClose={onClose}
     >
-      <View style={styles.modalRoot}>
-        <Pressable style={styles.sheetBackdrop} onPress={onClose} />
-        <View style={styles.sheetContainer}>
-          <View style={styles.sheetHandle} />
-
-          <View style={styles.sheetHeader}>
-            <View style={styles.sheetHeaderTextCol}>
-              <Text style={styles.sheetTitle}>Recommended Next</Text>
-              <SmartQueueSheetSubtitle />
-            </View>
-            <TouchableOpacity
-              onPress={onClose}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              style={styles.closeBtn}
-            >
-              <Ionicons name="close" size={20} color="#cbd5e1" />
-            </TouchableOpacity>
+      <BottomSheetView style={styles.sheetContainer}>
+        <View style={styles.sheetHeader}>
+          <View style={styles.sheetHeaderTextCol}>
+            <Text style={styles.sheetTitle}>Recommended Next</Text>
+            <SmartQueueSheetSubtitle />
           </View>
-
-          {!!sheetFeedback && (
-            <View style={styles.sheetFeedbackPill}>
-              <Ionicons name="checkmark-circle" size={15} color="#22c55e" />
-              <Text numberOfLines={1} style={styles.sheetFeedbackText}>
-                {sheetFeedback}
-              </Text>
-            </View>
-          )}
-
-          {visible && (
-            <View style={[styles.sheetListFrame, { height: listHeight }]}>
-              <FlashList
-                data={sheetRows}
-                keyExtractor={(row) => row.key}
-                getItemType={(row) => row.type}
-                estimatedItemSize={64}
-                renderItem={renderSheetRow}
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.sheetListContent}
-              />
-            </View>
-          )}
+          <TouchableOpacity
+            onPress={() => sheetRef.current?.close()}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            style={styles.closeBtn}
+          >
+            <Ionicons name="close" size={20} color="#cbd5e1" />
+          </TouchableOpacity>
         </View>
-      </View>
-    </Modal>
+
+        {!!sheetFeedback && (
+          <View style={styles.sheetFeedbackPill}>
+            <Ionicons name="checkmark-circle" size={15} color="#22c55e" />
+            <Text numberOfLines={1} style={styles.sheetFeedbackText}>
+              {sheetFeedback}
+            </Text>
+          </View>
+        )}
+
+        {visible && (
+          <View style={[styles.sheetListFrame, { height: listHeight }]}>
+            <FlashList
+              data={sheetRows}
+              keyExtractor={(row) => row.key}
+              getItemType={(row) => row.type}
+              estimatedItemSize={64}
+              renderItem={renderSheetRow}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.sheetListContent}
+            />
+          </View>
+        )}
+      </BottomSheetView>
+    </ExpoBottomSheet>
   );
 };
 
@@ -517,32 +510,10 @@ const styles = StyleSheet.create({
   nextBtnTextQueued: {
     color: "#22c55e",
   },
-  modalRoot: {
-    flex: 1,
-    justifyContent: "flex-end",
-  },
-  sheetBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(0, 0, 0, 0.55)",
-  },
   sheetContainer: {
-    backgroundColor: "#111115",
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
-    borderTopWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
-    maxHeight: vh * 0.68,
-    paddingTop: 10,
-    paddingBottom: 24,
+    paddingTop: 4,
+    paddingBottom: 20,
     paddingHorizontal: 18,
-  },
-  sheetHandle: {
-    width: 42,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "rgba(255, 255, 255, 0.22)",
-    alignSelf: "center",
-    marginBottom: 14,
   },
   sheetHeader: {
     flexDirection: "row",

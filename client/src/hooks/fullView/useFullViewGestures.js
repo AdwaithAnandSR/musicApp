@@ -28,9 +28,8 @@ import { usePlayer } from "@store/player";
 import { getAdjacentTracks } from "@utils/playlistUtils.js";
 import { updateCurrentTrackFavourite } from "../../player/favouriteState.js";
 
-const PLAYLIST_CLOSED_Y = vh * 0.7;
 const SWIPE_THRESHOLD = vh * 0.15;
-const PLAYLIST_MID = vh * 0.35;
+const PLAYLIST_OPEN_THRESHOLD = Math.min(72, vh * 0.085);
 const HORIZONTAL_SWIPE_THRESHOLD = vw * 0.24;
 const HORIZONTAL_SWIPE_VELOCITY = 520;
 const MAX_RUBBER_BAND_ANGLE = 10;
@@ -50,7 +49,8 @@ export const useFullViewGestures = ({
     videoUrl,
     showLyrics,
     translateY,
-    playlistTranslateY,
+    isPlaylistOpenSV,
+    onOpenPlaylistSheet,
     cardSizeSV,
     cardAngle,
     isCommittingSwipe,
@@ -67,10 +67,10 @@ export const useFullViewGestures = ({
     const canGoNext = usePlayer((state) => getAdjacentTracks(state).canGoNext);
     const canGoPrev = usePlayer((state) => getAdjacentTracks(state).canGoPrev);
 
-    const startPlaylistY = useSharedValue(PLAYLIST_CLOSED_Y);
     const startViewY = useSharedValue(0);
     const dragTarget = useSharedValue(DRAG_TARGET_NONE);
     const dragInitialized = useSharedValue(false);
+    const didTriggerPlaylistSheet = useSharedValue(false);
     const canGoNextSV = useSharedValue(canGoNext);
     const canGoPrevSV = useSharedValue(canGoPrev);
     const showLyricsSV = useSharedValue(showLyrics);
@@ -219,14 +219,15 @@ export const useFullViewGestures = ({
         failOffsetX: [-18, 18],
         onActivate: () => {
             "worklet";
-            startPlaylistY.set(PLAYLIST_CLOSED_Y);
             startViewY.set(0);
             dragTarget.set(DRAG_TARGET_NONE);
             dragInitialized.set(false);
+            didTriggerPlaylistSheet.set(false);
         },
         onUpdate: (event) => {
             "worklet";
             if (
+                isPlaylistOpenSV.get() ||
                 isCommittingSwipe.get() ||
                 Math.abs(cardAngle.get()) > 0.5 ||
                 isSpeedActiveSV.get()
@@ -234,16 +235,13 @@ export const useFullViewGestures = ({
                 return;
             }
             if (!dragInitialized.get()) {
-                startPlaylistY.set(playlistTranslateY.get());
                 startViewY.set(translateY.get());
                 dragTarget.set(DRAG_TARGET_NONE);
                 dragInitialized.set(true);
             }
             let target = dragTarget.get();
             if (target === DRAG_TARGET_NONE) {
-                if (startPlaylistY.get() < PLAYLIST_CLOSED_Y) {
-                    target = DRAG_TARGET_PLAYLIST;
-                } else if (startViewY.get() > 0) {
+                if (startViewY.get() > 0) {
                     target = DRAG_TARGET_FULL_VIEW;
                 } else if (event.translationY < 0) {
                     target = DRAG_TARGET_PLAYLIST;
@@ -257,9 +255,14 @@ export const useFullViewGestures = ({
             }
 
             if (target === DRAG_TARGET_PLAYLIST) {
-                let newY = startPlaylistY.get() + event.translationY;
-                newY = Math.max(0, Math.min(newY, PLAYLIST_CLOSED_Y));
-                playlistTranslateY.set(newY);
+                if (
+                    !didTriggerPlaylistSheet.get() &&
+                    event.translationY <= -PLAYLIST_OPEN_THRESHOLD
+                ) {
+                    didTriggerPlaylistSheet.set(true);
+                    scheduleOnRN(triggerLightHaptic);
+                    scheduleOnRN(onOpenPlaylistSheet);
+                }
             } else if (target === DRAG_TARGET_FULL_VIEW) {
                 const newY = startViewY.get() + event.translationY;
                 translateY.set(newY > 0 ? newY : 0);
@@ -277,35 +280,14 @@ export const useFullViewGestures = ({
             const target = dragTarget.get();
             if (target === DRAG_TARGET_PLAYLIST) {
                 if (
-                    event.velocityY > 500 ||
-                    event.translationY > SWIPE_THRESHOLD
+                    !event.canceled &&
+                    !didTriggerPlaylistSheet.get() &&
+                    event.velocityY < -500 &&
+                    event.translationY < -24
                 ) {
-                    playlistTranslateY.set(
-                        withTiming(PLAYLIST_CLOSED_Y, { duration: 250 }),
-                    );
-                } else if (
-                    event.velocityY < -500 ||
-                    event.translationY < -SWIPE_THRESHOLD
-                ) {
-                    playlistTranslateY.set(
-                        withSpring(0, {
-                            damping: 20,
-                            stiffness: 150,
-                            overshootClamping: true,
-                        }),
-                    );
-                } else if (playlistTranslateY.get() > PLAYLIST_MID) {
-                    playlistTranslateY.set(
-                        withTiming(PLAYLIST_CLOSED_Y, { duration: 250 }),
-                    );
-                } else {
-                    playlistTranslateY.set(
-                        withSpring(0, {
-                            damping: 20,
-                            stiffness: 150,
-                            overshootClamping: true,
-                        }),
-                    );
+                    didTriggerPlaylistSheet.set(true);
+                    scheduleOnRN(triggerLightHaptic);
+                    scheduleOnRN(onOpenPlaylistSheet);
                 }
             } else if (
                 !event.canceled &&
@@ -339,7 +321,7 @@ export const useFullViewGestures = ({
         onActivate: () => {
             "worklet";
             if (
-                playlistTranslateY.get() < PLAYLIST_CLOSED_Y - 10 ||
+                isPlaylistOpenSV.get() ||
                 translateY.get() > 5 ||
                 isCommittingSwipe.get() ||
                 isSpeedActiveSV.get()
@@ -351,7 +333,7 @@ export const useFullViewGestures = ({
         onUpdate: (event) => {
             "worklet";
             if (
-                playlistTranslateY.get() < PLAYLIST_CLOSED_Y - 10 ||
+                isPlaylistOpenSV.get() ||
                 translateY.get() > 5 ||
                 isCommittingSwipe.get() ||
                 isSpeedActiveSV.get()
@@ -391,7 +373,7 @@ export const useFullViewGestures = ({
             if (isCommittingSwipe.get()) return;
 
             if (
-                playlistTranslateY.get() < PLAYLIST_CLOSED_Y - 10 ||
+                isPlaylistOpenSV.get() ||
                 translateY.get() > 5 ||
                 isSpeedActiveSV.get()
             ) {

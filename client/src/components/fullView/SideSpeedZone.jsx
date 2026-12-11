@@ -21,7 +21,6 @@ import {
 } from "@components/fullView/fullViewLayout.js";
 import { usePlayer } from "@store/player";
 
-const PLAYLIST_CLOSED_Y = vh * 0.7;
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2.0;
 const SPEED_STEP = 0.25;
@@ -34,7 +33,7 @@ const ARTWORK_STRIP_HEIGHT = ARTWORK_SIZE + ARTWORK_MARGIN_Y * 2;
 
 const SideSpeedZone = ({
     isSpeedActiveSV,
-    playlistTranslateY,
+    isPlaylistOpenSV,
     translateY,
     cardAngle,
     isCommittingSwipe,
@@ -103,7 +102,7 @@ const SideSpeedZone = ({
         onActivate: () => {
             "worklet";
             if (
-                playlistTranslateY.get() < PLAYLIST_CLOSED_Y - 10 ||
+                isPlaylistOpenSV.get() ||
                 translateY.get() > 5 ||
                 Math.abs(cardAngle.get()) > 0.5 ||
                 isCommittingSwipe.get()

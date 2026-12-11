@@ -124,7 +124,7 @@ const TrackControllerMinView = () => {
 
   if (!trackId || !hasUrl || isStopped) return null;
 
-  const eqColor = colors?.lightVibrant || colors?.dominant || "white";
+  const eqColor =  colors?.lightVibrant;
   const bgColor =
     colors?.darkVibrant || colors?.dominant || colors?.average || "#51847c";
   const bottomOffset = BASE_TAB_BAR_OFFSET + Math.max(insets.bottom, 14);

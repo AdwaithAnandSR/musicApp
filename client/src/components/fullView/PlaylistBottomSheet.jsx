@@ -1,33 +1,18 @@
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, Dimensions, TouchableOpacity } from "react-native";
 import {
-    View,
-    Text,
-    StyleSheet,
-    Dimensions,
-    TouchableOpacity,
-    Pressable,
-    BackHandler
-} from "react-native";
-import Animated, {
-    useAnimatedStyle,
-    withTiming,
-    useAnimatedReaction,
-    interpolate,
-    Extrapolation
-} from "react-native-reanimated";
-import { scheduleOnRN } from "react-native-worklets";
-import { ScrollView } from "react-native-gesture-handler";
+    BottomSheetScrollView,
+    BottomSheetView,
+} from "@expo/ui/community/bottom-sheet";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 
+import ExpoBottomSheet from "@components/ExpoBottomSheet.jsx";
 import { usePlayer } from "@store/player.js";
 import queryClient from "@services/queryClient";
 import addSongsToPlaylist from "@controllers/playlists/addSongsToPlaylist.js";
 import { filterAddablePlaylists } from "@utils/playlistUtils.js";
 
 const { height: vh, width: vw } = Dimensions.get("window");
-
-const PLAYLIST_CLOSED_Y = vh * 0.7;
-const OPEN_THRESHOLD = vh * 0.65;
 
 const MenuItem = ({ label, onPress }) => (
     <TouchableOpacity
@@ -56,80 +41,34 @@ const arePlaylistListsEqual = (prevList, nextList) => {
     return true;
 };
 
-const PlaylistSheetBackdrop = ({ playlistTranslateY, onClose }) => {
-    const [isOpen, setIsOpen] = useState(false);
-
-    useAnimatedReaction(
-        () => playlistTranslateY.get() < OPEN_THRESHOLD,
-        (isOpenNow, wasOpen) => {
-            if (isOpenNow !== wasOpen) {
-                scheduleOnRN(setIsOpen, isOpenNow);
-            }
-        }
-    );
-
-    const backdropStyle = useAnimatedStyle(() => ({
-        opacity: interpolate(
-            playlistTranslateY.get(),
-            [0, PLAYLIST_CLOSED_Y],
-            [0.6, 0],
-            Extrapolation.CLAMP
-        )
-    }));
-
-    useEffect(() => {
-        if (!isOpen) return;
-        const onBackPress = () => {
-            onClose();
-            return true;
-        };
-
-        const subscription = BackHandler.addEventListener(
-            "hardwareBackPress",
-            onBackPress
-        );
-        return () => subscription.remove();
-    }, [isOpen, onClose]);
-
-    return (
-        <Animated.View
-            pointerEvents={isOpen ? "auto" : "none"}
-            style={[styles.backdrop, backdropStyle]}
-        >
-            <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        </Animated.View>
-    );
-};
-
-const PlaylistSheetContent = ({ onSelect }) => {
+const PlaylistSheetContent = ({ visible, onSelect }) => {
     const [playlists, setPlaylists] = useState(() =>
-        filterAddablePlaylists(queryClient)
+        filterAddablePlaylists(queryClient),
     );
 
     useEffect(() => {
         const syncPlaylists = () => {
             const next = filterAddablePlaylists(queryClient);
-            setPlaylists(prev =>
-                arePlaylistListsEqual(prev, next) ? prev : next
+            setPlaylists((prev) =>
+                arePlaylistListsEqual(prev, next) ? prev : next,
             );
         };
 
         syncPlaylists();
-        const unsubscribe = queryClient.getQueryCache().subscribe(event => {
+        const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
             const key = event?.query?.queryKey;
             if (!Array.isArray(key) || key[0] !== "playlists") return;
             syncPlaylists();
         });
         return unsubscribe;
-    }, []);
+    }, [visible]);
 
     return (
         <>
-            <View style={styles.handleContainer}>
-                <View style={styles.handle} />
+            <View style={styles.headerContainer}>
                 <Text style={styles.headerTitle}>Add to Playlist</Text>
             </View>
-            <ScrollView
+            <BottomSheetScrollView
                 style={styles.scrollContainer}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -146,92 +85,56 @@ const PlaylistSheetContent = ({ onSelect }) => {
                 ) : (
                     <Text style={styles.emptyText}>No playlists found</Text>
                 )}
-            </ScrollView>
+            </BottomSheetScrollView>
         </>
     );
 };
 
-const PlaylistBottomSheet = ({ playlistTranslateY, closeSheet }) => {
-    const animatedStyle = useAnimatedStyle(() => ({
-        transform: [{ translateY: playlistTranslateY.get() }]
-    }));
+const PlaylistBottomSheet = ({ visible, onClose }) => {
+    const sheetRef = useRef(null);
 
-    const handleClose = () => {
-        playlistTranslateY.set(
-            withTiming(
-                PLAYLIST_CLOSED_Y,
-                { duration: 200 },
-                finished => {
-                    if (finished && closeSheet) {
-                        scheduleOnRN(closeSheet);
-                    }
-                }
-            )
-        );
-    };
-
-    const handleAdd = item => {
+    const handleAdd = (item) => {
         addSongsToPlaylist({
             id: item._id || item.id,
             selectedSongs: [usePlayer.getState().currentTrack],
-            reset: handleClose
+            reset: () => sheetRef.current?.close(),
         });
     };
 
     return (
-        <>
-            <PlaylistSheetBackdrop
-                playlistTranslateY={playlistTranslateY}
-                onClose={handleClose}
-            />
-            <Animated.View style={[styles.bottomSheet, animatedStyle]}>
-                <PlaylistSheetContent onSelect={handleAdd} />
-            </Animated.View>
-        </>
+        <ExpoBottomSheet
+            ref={sheetRef}
+            visible={visible}
+            onClose={onClose}
+        >
+            <BottomSheetView style={styles.bottomSheet}>
+                <PlaylistSheetContent visible={visible} onSelect={handleAdd} />
+            </BottomSheetView>
+        </ExpoBottomSheet>
     );
 };
 
 const styles = StyleSheet.create({
-    backdrop: {
-        ...StyleSheet.absoluteFillObject,
-        backgroundColor: "black",
-        zIndex: 90
-    },
     bottomSheet: {
-        position: "absolute",
-        bottom: 0,
-        left: 0,
-        right: 0,
-        height: PLAYLIST_CLOSED_Y,
-        backgroundColor: "#000000e0",
-        borderTopLeftRadius: 32,
-        borderTopRightRadius: 32,
-        paddingTop: 16,
+        paddingTop: 4,
+        paddingBottom: 20,
         paddingHorizontal: vw * 0.05,
-        zIndex: 100
     },
-    handleContainer: {
+    headerContainer: {
         alignItems: "center",
-        paddingBottom: 24,
+        paddingBottom: 16,
         borderBottomWidth: 1,
-        borderBottomColor: "rgba(255, 255, 255, 0.05)",
-        marginBottom: 16
-    },
-    handle: {
-        width: 48,
-        height: 5,
-        backgroundColor: "rgba(255, 255, 255, 0.2)",
-        borderRadius: 3,
-        marginBottom: 16
+        borderBottomColor: "rgba(255, 255, 255, 0.08)",
+        marginBottom: 16,
     },
     headerTitle: {
         color: "white",
         fontSize: 18,
         fontWeight: "700",
-        letterSpacing: 0.3
+        letterSpacing: 0.3,
     },
     scrollContainer: {
-        flex: 1
+        maxHeight: Math.round(vh * 0.55),
     },
     menuItem: {
         flexDirection: "row",
@@ -240,7 +143,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         marginBottom: 12,
         backgroundColor: "rgba(255, 255, 255, 0.05)",
-        borderRadius: 16
+        borderRadius: 16,
     },
     iconContainer: {
         width: 48,
@@ -249,21 +152,21 @@ const styles = StyleSheet.create({
         backgroundColor: "rgba(255, 255, 255, 0.08)",
         justifyContent: "center",
         alignItems: "center",
-        marginRight: 16
+        marginRight: 16,
     },
     menuText: {
         color: "#f8fafc",
         fontWeight: "600",
         fontSize: 16,
-        flex: 1
+        flex: 1,
     },
     emptyText: {
         color: "#94a3b8",
         fontSize: 15,
         textAlign: "center",
         paddingVertical: 40,
-        fontWeight: "500"
-    }
+        fontWeight: "500",
+    },
 });
 
 export default PlaylistBottomSheet;
