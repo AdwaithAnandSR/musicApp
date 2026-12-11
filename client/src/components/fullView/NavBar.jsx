@@ -163,7 +163,7 @@ const NavBar = () => {
 const styles = StyleSheet.create({
   navbar: {
     width: "100%",
-    minHeight: NAVBAR_HEIGHT,
+    height: NAVBAR_HEIGHT,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",

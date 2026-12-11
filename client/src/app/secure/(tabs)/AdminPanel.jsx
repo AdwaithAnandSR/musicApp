@@ -107,10 +107,10 @@ const AdminPanel = () => {
           <Text style={styles.headerTitle}>Admin Panel</Text>
           <View style={styles.headerActions}>
             <TouchableOpacity
-              style={styles.metadataBtn}
+              style={styles.youtubeBtn}
               onPress={() => router.push("/secure/others/SongMetadata")}
             >
-              <Text style={styles.metadataBtnText}>Metadata</Text>
+              <Text style={styles.colorsBtnText}>Metadata</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.youtubeBtn}
@@ -217,7 +217,6 @@ const styles = StyleSheet.create({
   },
   headerActions: {
     flexDirection: "row",
-    flexWrap: "wrap",
     gap: 8,
   },
   headerTitle: {

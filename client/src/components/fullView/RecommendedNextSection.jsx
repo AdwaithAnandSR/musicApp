@@ -186,6 +186,7 @@ const QueueModalListBody = ({
   );
 
   const renderSheetRow = ({ item: row }) => {
+    
     if (row.type === "playNextHeader") {
       return (
         <View style={styles.sectionHeaderRow}>
@@ -258,6 +259,8 @@ const QueueModalListBody = ({
       />
     );
   };
+
+  
 
   return (
     <View style={[styles.sheetListFrame, { height: listHeight }]}>

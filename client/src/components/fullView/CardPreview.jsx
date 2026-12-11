@@ -63,7 +63,7 @@ import {
   TITLE_WRAPPER_HEIGHT,
   formatTrackTime,
   getTrackArtists,
-  RECOMMENDED_BAR_HEIGHT
+  RECOMMENDED_BAR_HEIGHT,
 } from "./fullViewLayout.js";
 
 /**
@@ -91,7 +91,7 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
     (track?.colors && Object.keys(track.colors).length > 0
       ? track.colors
       : null);
-  const { topColor, lightColor, accentColor } =
+  const { topColor, lightColor, accentColor, lightVibrant } =
     deriveTrackTheme(resolvedColors);
 
   const activeLyricColor = lightColor ?? "rgb(246,7,135)";
@@ -107,6 +107,10 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
 
     return { opacity };
   });
+
+  const smartQueueEnabled = usePlayer((state) =>
+    Boolean(state.smartQueueEnabled),
+  );
 
   return (
     <Animated.View
@@ -165,28 +169,34 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
               </View>
             )}
           </View>
-            <View style={styles.optionsRight}>
-              <View style={[styles.options,{ borderColor: "rgba(255, 255, 255, 0.48)"}]}>
+          <View style={styles.optionsRight}>
+            <View
+              style={[
+                styles.options,
+                smartQueueEnabled
+                  ? {
+                      borderColor: lightColor,
+                      backgroundColor: "rgba(255, 255, 255, 0.14)",
+                    }
+                  : { borderColor: "rgba(255, 255, 255, 0.48)" },
+              ]}
+            >
               <Ionicons
-                name={"sparkles-outline"}
+                name={smartQueueEnabled ? "sparkles" : "sparkles-outline"}
                 size={OPTIONS_LYRIC_ICON_SIZE}
                 color={
-                  "rgba(255,255,255,0.75)"
+                  smartQueueEnabled ? lightColor : "rgba(255,255,255,0.75)"
                 }
               />
               <Text
                 adjustsFontSizeToFit
                 numberOfLines={1}
-                style={
-                  styles.optionsText
-                  
-                }
+                style={styles.optionsText}
               >
                 Smart
               </Text>
-              </View>
             </View>
-          
+          </View>
         </View>
 
         {/* CoverArtwork */}
@@ -306,7 +316,7 @@ const styles = StyleSheet.create({
   navbarRight: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: (RECOMMENDED_BAR_HEIGHT/4),
+    marginBottom: RECOMMENDED_BAR_HEIGHT / 2,
     gap: NAVBAR_GAP,
   },
   titleWrapper: {

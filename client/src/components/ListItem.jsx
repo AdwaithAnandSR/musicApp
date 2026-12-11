@@ -104,7 +104,6 @@ const ListItem = ({
 
       <View style={styles.content}>
         <TrackTitleRow songId={songId} title={item.title} search={text} />
-
         <DownloadProgressText songId={songId} />
       </View>
 
@@ -136,9 +135,8 @@ const styles = StyleSheet.create({
     height: "100%",
   },
   content: {
-    flex: 1,
     gap: 3,
-    width: "85%"
+    width: "75%"
   },
   metaRow: {
     flexDirection: "row",

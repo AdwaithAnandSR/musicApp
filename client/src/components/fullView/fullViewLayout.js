@@ -8,7 +8,7 @@ export const VIEWPORT_HEIGHT = vh;
 export const CARD_BORDER_RADIUS = 26;
 
 // NavBar
-export const NAVBAR_HEIGHT = "10%";
+export const NAVBAR_HEIGHT = "13%";
 export const NAVBAR_PADDING_X = vw * 0.05;
 export const NAVBAR_GAP = vw * 0.05;
 export const NAVBAR_ICON_SIZE = 24;

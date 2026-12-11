@@ -75,16 +75,7 @@ const MiniTransportControls = () => {
           color="#ffffff"
         />
       </TouchableOpacity>
-      <TouchableOpacity
-        onPress={() => usePlayer.getState().next()}
-        activeOpacity={0.7}
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        accessibilityRole="button"
-        accessibilityLabel="Next track"
-        style={styles.controlBtn}
-      >
-        <Ionicons name="play-skip-forward" size={18} color="#ffffff" />
-      </TouchableOpacity>
+      
     </View>
   );
 };
