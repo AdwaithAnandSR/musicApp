@@ -14,6 +14,33 @@ const getSelectedSongIds = () =>
         .selectedSongs.map((s) => s.id || s._id)
         .filter(Boolean);
 
+export const playSelectedSongsNext = async () => {
+    const songs = [...useMultiSelect.getState().selectedSongs];
+    if (!songs.length) return 0;
+
+    useMultiSelect.getState().reset();
+
+    let addedCount = 0;
+    const player = usePlayer.getState();
+    for (const song of songs) {
+        const result = await player.addToPlayNext(song);
+        if (result?.added) {
+            addedCount += 1;
+        }
+    }
+
+    if (addedCount > 0) {
+        Toast.show(
+            `Playing ${addedCount} ${addedCount === 1 ? "song" : "songs"} next`,
+            "success",
+        );
+    } else {
+        Toast.show("Already queued next", "info");
+    }
+
+    return addedCount;
+};
+
 export const removeSelectedSongsFromPlaylist = async ({
     playlistId,
     isFavPlaylist = false,

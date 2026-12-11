@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { loadPlayerModule } from "../player/helpers/loadPlayerModule.mjs";
 import {
     formatHeaderTotalLabel,
     formatTrackDuration,
@@ -160,4 +161,78 @@ test("AddPlaylist route renders playlist form and Home exposes AccountMenuButton
     assert.ok(logoutSrc.includes("clearPlayer"));
     assert.ok(logoutSrc.includes("removeUser"));
     assert.ok(logoutSrc.includes("queryClient.clear"));
+});
+
+test("Recent search storage helpers deduplicate, cap at 8, remove, and clear cleanly", async () => {
+    const store = new Map();
+    class MMKV {
+        get size() {
+            return 0;
+        }
+        getString(k) {
+            return store.get(k);
+        }
+        getNumber(k) {
+            return store.get(k);
+        }
+        getBoolean(k) {
+            return store.get(k);
+        }
+        set(k, v) {
+            store.set(k, v);
+        }
+        delete(k) {
+            store.delete(k);
+        }
+        trim() {}
+    }
+
+    const storageMod = await loadPlayerModule(
+        path.join(srcDir, "services/storage.js"),
+        { "react-native-mmkv": { MMKV } },
+    );
+
+    assert.deepEqual(Array.from(storageMod.getRecentSearches()), []);
+    // Ignore 1-char noise
+    assert.deepEqual(Array.from(storageMod.saveRecentSearch("a")), []);
+
+    for (let i = 1; i <= 10; i += 1) {
+        storageMod.saveRecentSearch(`query ${i}`);
+    }
+    // Deduplicates case-insensitively to front and caps at 8
+    const latest = storageMod.saveRecentSearch("Query 2");
+    assert.equal(latest.length, 8);
+    assert.equal(latest[0], "Query 2");
+
+    const afterRemove = storageMod.removeRecentSearch("query 10");
+    assert.equal(afterRemove.includes("query 10"), false);
+    assert.equal(afterRemove.length, 7);
+
+    assert.deepEqual(Array.from(storageMod.clearRecentSearches()), []);
+    assert.deepEqual(Array.from(storageMod.getRecentSearches()), []);
+});
+
+test("Search renders recent searches, dismisses keyboard on scroll, and exposes batch Next/Playlist/Download", () => {
+    const searchSrc = fs.readFileSync(
+        path.join(srcDir, "app/secure/(tabs)/search/Search.jsx"),
+        "utf8",
+    );
+    assert.ok(searchSrc.includes("Recent Searches"));
+    assert.ok(searchSrc.includes("saveRecentSearch"));
+    assert.ok(searchSrc.includes('keyboardDismissMode="on-drag"'));
+
+    const searchBarSrc = fs.readFileSync(
+        path.join(srcDir, "components/search/SearchSelectionBar.jsx"),
+        "utf8",
+    );
+    assert.ok(searchBarSrc.includes("playSelectedSongsNext"));
+    assert.ok(searchBarSrc.includes("BatchPlaylistPickerModal"));
+    assert.ok(searchBarSrc.includes("DestinationPickerModal"));
+
+    const selectionBarSrc = fs.readFileSync(
+        path.join(srcDir, "components/listHeader/SelectionActionBar.jsx"),
+        "utf8",
+    );
+    assert.ok(selectionBarSrc.includes("playSelectedSongsNext"));
+    assert.ok(selectionBarSrc.includes("BatchPlaylistPickerModal"));
 });

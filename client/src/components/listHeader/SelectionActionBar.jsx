@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { View, TouchableOpacity, Text, StyleSheet } from "react-native";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 
+import BatchPlaylistPickerModal from "@components/playlists/BatchPlaylistPickerModal.jsx";
 import DestinationPickerModal from "@components/playlists/DestinationPickerModal.jsx";
 import {
     downloadSongsToTarget,
@@ -8,6 +10,7 @@ import {
 } from "@controllers/downloads/downloadActions.js";
 import {
     confirmAndDeleteSelectedSongs,
+    playSelectedSongsNext,
     removeSelectedSongsFromPlaylist,
 } from "@controllers/playlists/batchSongActions.js";
 import { useAppStatus, useMultiSelect } from "@store/appState.store.js";
@@ -19,6 +22,7 @@ const SelectionActionBar = ({ ID, title, isPlaylist, isRecentlyAdded }) => {
     const isAdmin = useAppStatus((state) => state.user?.role === "admin");
     const isVirtualPlaylist = typeof ID === "string" && ID.startsWith("VIRTUAL-");
     const [destModalVisible, setDestModalVisible] = useState(false);
+    const [playlistPickerVisible, setPlaylistPickerVisible] = useState(false);
 
     if (selectedSongsCount === 0) return null;
 
@@ -62,6 +66,8 @@ const SelectionActionBar = ({ ID, title, isPlaylist, isRecentlyAdded }) => {
                 <TouchableOpacity
                     onPress={() => useMultiSelect.getState().reset()}
                     activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear selection"
                 >
                     <Text style={styles.selectedText}>
                         Selected: {selectedSongsCount} ✕
@@ -69,10 +75,38 @@ const SelectionActionBar = ({ ID, title, isPlaylist, isRecentlyAdded }) => {
                 </TouchableOpacity>
 
                 <View style={styles.btnGroup}>
+                    <TouchableOpacity
+                        style={[styles.badgeBtn, styles.removeBtn]}
+                        onPress={() => {
+                            void playSelectedSongsNext();
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Play selected songs next"
+                    >
+                        <Ionicons
+                            name="play-skip-forward"
+                            size={12}
+                            color="#fff"
+                        />
+                        <Text style={styles.badgeBtnText}>Next</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[styles.badgeBtn, styles.removeBtn]}
+                        onPress={() => setPlaylistPickerVisible(true)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Add selected songs to playlist"
+                    >
+                        <Ionicons name="add" size={13} color="#fff" />
+                        <Text style={styles.badgeBtnText}>Playlist</Text>
+                    </TouchableOpacity>
+
                     {!isRecentlyAdded && !isVirtualPlaylist && isPlaylist && (
                         <TouchableOpacity
                             style={[styles.badgeBtn, styles.removeBtn]}
                             onPress={handleBatchRemove}
+                            accessibilityRole="button"
+                            accessibilityLabel="Remove selected songs from playlist"
                         >
                             <Text style={styles.badgeBtnText}>Remove</Text>
                         </TouchableOpacity>
@@ -81,6 +115,8 @@ const SelectionActionBar = ({ ID, title, isPlaylist, isRecentlyAdded }) => {
                         <TouchableOpacity
                             style={[styles.badgeBtn, styles.deleteBtn]}
                             onPress={handleBatchDelete}
+                            accessibilityRole="button"
+                            accessibilityLabel="Delete selected songs permanently"
                         >
                             <Text style={styles.badgeBtnText}>Delete</Text>
                         </TouchableOpacity>
@@ -88,6 +124,8 @@ const SelectionActionBar = ({ ID, title, isPlaylist, isRecentlyAdded }) => {
                     <TouchableOpacity
                         style={[styles.badgeBtn, styles.downloadBtn]}
                         onPress={() => setDestModalVisible(true)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Download selected songs"
                     >
                         <Text style={[styles.badgeBtnText, styles.downloadBtnText]}>
                             Download
@@ -104,6 +142,14 @@ const SelectionActionBar = ({ ID, title, isPlaylist, isRecentlyAdded }) => {
                     defaultName={title || "My Downloads"}
                 />
             )}
+
+            {playlistPickerVisible && (
+                <BatchPlaylistPickerModal
+                    visible={playlistPickerVisible}
+                    selectedCount={selectedSongsCount}
+                    onClose={() => setPlaylistPickerVisible(false)}
+                />
+            )}
         </>
     );
 };
@@ -111,29 +157,34 @@ const SelectionActionBar = ({ ID, title, isPlaylist, isRecentlyAdded }) => {
 const styles = StyleSheet.create({
     actionRow: {
         flexDirection: "row",
+        flexWrap: "wrap",
         alignItems: "center",
         justifyContent: "space-between",
+        gap: 6,
         paddingRight: 10,
         marginTop: 4,
     },
     selectedText: {
         color: "white",
         fontWeight: "bold",
-        fontSize: 18,
-        letterSpacing: -1,
+        fontSize: 16,
+        letterSpacing: -0.5,
         paddingLeft: 10,
     },
     btnGroup: {
         flexDirection: "row",
-        gap: 8,
+        flexWrap: "wrap",
+        gap: 6,
         alignItems: "center",
     },
     badgeBtn: {
-        paddingHorizontal: 12,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 3,
+        paddingHorizontal: 10,
         paddingVertical: 5,
         borderRadius: 12,
         justifyContent: "center",
-        alignItems: "center",
     },
     removeBtn: {
         backgroundColor: "#2a2a2a",
@@ -149,7 +200,7 @@ const styles = StyleSheet.create({
     badgeBtnText: {
         color: "white",
         fontWeight: "bold",
-        fontSize: 13,
+        fontSize: 12,
     },
     downloadBtnText: {
         color: "black",

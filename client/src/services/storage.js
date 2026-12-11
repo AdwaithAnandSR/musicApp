@@ -43,6 +43,62 @@ export const setSmartQueueEnabled = (enabled) => {
     }
 };
 
+// ── Recent Smart Searches ───────────────────────────────
+const RECENT_SEARCHES_KEY = "recent_smart_searches";
+const MAX_RECENT_SEARCHES = 8;
+
+export const getRecentSearches = () => {
+    try {
+        const raw = storage.getString(RECENT_SEARCHES_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed)
+            ? parsed.filter((item) => typeof item === "string" && item.trim().length >= 2)
+            : [];
+    } catch (e) {
+        return [];
+    }
+};
+
+export const saveRecentSearch = (query) => {
+    const cleaned = typeof query === "string" ? query.trim() : "";
+    if (cleaned.length < 2) return getRecentSearches();
+
+    try {
+        const existing = getRecentSearches().filter(
+            (item) => item.toLowerCase() !== cleaned.toLowerCase(),
+        );
+        const next = [cleaned, ...existing].slice(0, MAX_RECENT_SEARCHES);
+        storage.set(RECENT_SEARCHES_KEY, JSON.stringify(next));
+        return next;
+    } catch (e) {
+        return [];
+    }
+};
+
+export const removeRecentSearch = (query) => {
+    const target = typeof query === "string" ? query.trim().toLowerCase() : "";
+    if (!target) return getRecentSearches();
+
+    try {
+        const next = getRecentSearches().filter(
+            (item) => item.toLowerCase() !== target,
+        );
+        storage.set(RECENT_SEARCHES_KEY, JSON.stringify(next));
+        return next;
+    } catch (e) {
+        return [];
+    }
+};
+
+export const clearRecentSearches = () => {
+    try {
+        storage.delete(RECENT_SEARCHES_KEY);
+    } catch (e) {
+        console.warn("Failed to clear recent searches:", e);
+    }
+    return [];
+};
+
 // ── Last Playback Session ──────────────────────────────────
 export const saveLastPlaybackSession = session => {
     try {

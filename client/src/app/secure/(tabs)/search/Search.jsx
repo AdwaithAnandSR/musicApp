@@ -25,6 +25,12 @@ import SmartPlaylistCarousel from "@components/search/SmartPlaylistCarousel.jsx"
 import searchSongs from "@controllers/search.controller.js";
 import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
 import queryClient from "@services/queryClient";
+import {
+    clearRecentSearches,
+    getRecentSearches,
+    removeRecentSearch,
+    saveRecentSearch,
+} from "@services/storage.js";
 import { useAppStatus, useMultiSelect } from "@store/appState.store.js";
 import { usePlayer } from "@store/player.js";
 import {
@@ -43,6 +49,9 @@ const Search = () => {
     const [scrollY] = useState(() => new Animated.Value(0));
     const [inputText, setInputText] = useState("");
     const [debouncedText, setDebouncedText] = useState("");
+    const [recentSearches, setRecentSearches] = useState(() =>
+        getRecentSearches(),
+    );
     const typingTimeout = useRef(null);
 
     const trimmedQuery = debouncedText.trim();
@@ -112,6 +121,14 @@ const Search = () => {
     }, [songs, searchListId]);
 
     useEffect(() => {
+        if (!hasQuery || isFetching || songs.length === 0) return;
+        const timer = setTimeout(() => {
+            setRecentSearches(saveRecentSearch(trimmedQuery));
+        }, 1200);
+        return () => clearTimeout(timer);
+    }, [hasQuery, isFetching, songs.length, trimmedQuery]);
+
+    useEffect(() => {
         return () => {
             if (typingTimeout.current) clearTimeout(typingTimeout.current);
         };
@@ -136,6 +153,9 @@ const Search = () => {
     const handleSubmit = () => {
         if (typingTimeout.current) clearTimeout(typingTimeout.current);
         const cleaned = inputText.trim();
+        if (cleaned.length >= 2) {
+            setRecentSearches(saveRecentSearch(cleaned));
+        }
         setDebouncedText(cleaned);
     };
 
@@ -154,6 +174,15 @@ const Search = () => {
         useMultiSelect.getState().reset();
         setInputText(chipQuery);
         setDebouncedText(chipQuery);
+        setRecentSearches(saveRecentSearch(chipQuery));
+    };
+
+    const handleRemoveRecent = (term) => {
+        setRecentSearches(removeRecentSearch(term));
+    };
+
+    const handleClearRecent = () => {
+        setRecentSearches(clearRecentSearches());
     };
 
     const handleLoadMore = () => {
@@ -173,6 +202,9 @@ const Search = () => {
     const handleSelectPlaylist = (group) => {
         if (!group || !Array.isArray(group.songs) || group.songs.length === 0) {
             return;
+        }
+        if (trimmedQuery.length >= 2) {
+            setRecentSearches(saveRecentSearch(trimmedQuery));
         }
         try {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -266,6 +298,75 @@ const Search = () => {
         if (!hasQuery) {
             return (
                 <View style={styles.emptyDiscovery}>
+                    {recentSearches.length > 0 && (
+                        <View style={styles.recentSection}>
+                            <View style={styles.recentHeader}>
+                                <Text style={styles.discoveryTitle}>
+                                    Recent Searches
+                                </Text>
+                                <TouchableOpacity
+                                    onPress={handleClearRecent}
+                                    hitSlop={{
+                                        top: 8,
+                                        bottom: 8,
+                                        left: 8,
+                                        right: 8,
+                                    }}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Clear recent searches"
+                                >
+                                    <Text style={styles.clearRecentText}>
+                                        Clear
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                            <View style={styles.chipGrid}>
+                                {recentSearches.map((term) => (
+                                    <View key={term} style={styles.recentChip}>
+                                        <TouchableOpacity
+                                            activeOpacity={0.75}
+                                            onPress={() =>
+                                                handleQuickSearch(term)
+                                            }
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`Search ${term}`}
+                                            style={styles.recentChipTap}
+                                        >
+                                            <Ionicons
+                                                name="time-outline"
+                                                size={14}
+                                                color="#94a3b8"
+                                            />
+                                            <Text style={styles.chipText}>
+                                                {term}
+                                            </Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            onPress={() =>
+                                                handleRemoveRecent(term)
+                                            }
+                                            hitSlop={{
+                                                top: 8,
+                                                bottom: 8,
+                                                left: 4,
+                                                right: 8,
+                                            }}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`Remove ${term} from recent searches`}
+                                            style={styles.recentRemoveBtn}
+                                        >
+                                            <Ionicons
+                                                name="close"
+                                                size={13}
+                                                color="#64748b"
+                                            />
+                                        </TouchableOpacity>
+                                    </View>
+                                ))}
+                            </View>
+                        </View>
+                    )}
+
                     <Text style={styles.discoveryTitle}>Quick Vibes</Text>
                     <Text style={styles.discoverySubtitle}>
                         Search by mood, activity, language, era, movie, or artist
@@ -345,6 +446,7 @@ const Search = () => {
                         autoCapitalize="none"
                         autoCorrect={false}
                         selectionColor="#22f97e"
+                        accessibilityLabel="Search songs, artists, and moods"
                         style={styles.searchInput}
                     />
                     {inputText.length > 0 && (
@@ -352,6 +454,8 @@ const Search = () => {
                             onPress={handleClear}
                             activeOpacity={0.7}
                             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Clear search"
                             style={styles.clearBtn}
                         >
                             <Ionicons name="close-circle" size={18} color="#8e8e93" />
@@ -393,6 +497,7 @@ const Search = () => {
                 )}
                 scrollEventThrottle={16}
                 keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingTop: 6, paddingBottom: 12 }}
             />
@@ -477,6 +582,41 @@ const styles = StyleSheet.create({
     emptyDiscovery: {
         paddingHorizontal: 16,
         paddingTop: 18,
+    },
+    recentSection: {
+        marginBottom: 22,
+    },
+    recentHeader: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        marginBottom: 10,
+    },
+    clearRecentText: {
+        color: "#8e8e93",
+        fontSize: 12.5,
+        fontWeight: "700",
+    },
+    recentChip: {
+        flexDirection: "row",
+        alignItems: "center",
+        borderRadius: 20,
+        backgroundColor: "#141418",
+        borderWidth: 1,
+        borderColor: "rgba(255,255,255,0.14)",
+    },
+    recentChipTap: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingLeft: 12,
+        paddingRight: 6,
+        paddingVertical: 8,
+    },
+    recentRemoveBtn: {
+        paddingRight: 10,
+        paddingLeft: 2,
+        paddingVertical: 8,
     },
     discoveryTitle: {
         color: "#ffffff",
