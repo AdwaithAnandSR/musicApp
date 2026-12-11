@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { View, Text, StyleSheet, Animated } from "react-native";
+import { View, Animated } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Host, LoadingIndicator as Loader } from '@expo/ui/jetpack-compose';
 
 import { fetchSongs } from "@controllers/song.controller.js";
+import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
@@ -27,6 +28,7 @@ const Home = () => {
         hasNextPage,
         isFetchingNextPage,
         isLoading,
+        isError,
         refetch,
         isFetching
     } = useInfiniteQuery({
@@ -105,7 +107,16 @@ const Home = () => {
                             <Loader />
                         </Host>
                     ) : (
-                        <Text style={styles.text}>No songs</Text>
+                        <ListFeedbackState
+                            isError={isError}
+                            title={isError ? "Couldn't load songs" : "No songs yet"}
+                            subtitle={
+                                isError
+                                    ? "Check your connection and try again."
+                                    : "Pull down to refresh your library."
+                            }
+                            onRetry={isError ? refetch : undefined}
+                        />
                     )
                 }
                 ListFooterComponent={
@@ -130,7 +141,3 @@ const Home = () => {
 };
 
 export default Home;
-
-const styles = StyleSheet.create({
-    text: { color: "white", fontWeight: "bold", textAlign: "center" }
-});

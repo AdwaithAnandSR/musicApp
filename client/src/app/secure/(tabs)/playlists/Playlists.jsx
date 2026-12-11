@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { View, Text, StyleSheet, Animated } from "react-native";
+import { View, StyleSheet, Animated } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Host, LoadingIndicator as Loader } from "@expo/ui/jetpack-compose";
 
+import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/playlists/ListItem.jsx";
 import CreatePlaylistCard from "@components/playlists/CreatePlaylistCard.jsx";
 import Header from "@components/ListHeader.jsx";
@@ -27,6 +28,7 @@ const Playlists = () => {
     const {
         data,
         isLoading,
+        isError,
         fetchNextPage,
         hasNextPage,
         isFetchingNextPage,
@@ -81,15 +83,21 @@ const Playlists = () => {
                             <Loader />
                         </Host>
                     ) : (
-                        <Text
-                            style={{
-                                color: "white",
-                                textAlign: "center",
-                                marginTop: 10,
-                            }}
-                        >
-                            no playlists.
-                        </Text>
+                        <ListFeedbackState
+                            isError={isError}
+                            icon="albums-outline"
+                            title={
+                                isError
+                                    ? "Couldn't load playlists"
+                                    : "No playlists yet"
+                            }
+                            subtitle={
+                                isError
+                                    ? "Check your connection and try again."
+                                    : undefined
+                            }
+                            onRetry={isError ? refetch : undefined}
+                        />
                     )
                 }
                 ListFooterComponent={

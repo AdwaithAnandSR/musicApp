@@ -1,11 +1,46 @@
 import { useState } from "react";
 import { TouchableOpacity, Text, StyleSheet, Animated } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
+import { router } from "expo-router";
 
 import AccountMenuButton from "@components/AccountMenuButton.jsx";
 import PlaylistActionBar from "@components/listHeader/PlaylistActionBar.jsx";
 import SelectionActionBar from "@components/listHeader/SelectionActionBar.jsx";
 import { formatHeaderTotalLabel } from "@utils/playlistUtils.js";
 import { useMultiSelect } from "../store/appState.store.js";
+
+const HeaderBackButton = () => {
+    const insets = useSafeAreaInsets();
+    const isSelecting = useMultiSelect(
+        (state) => state.selectedSongs.length > 0,
+    );
+
+    if (isSelecting) return null;
+
+    const top = Math.max(insets.top + 8, 36);
+
+    const handleBack = () => {
+        if (router.canGoBack()) {
+            router.back();
+        } else {
+            router.replace("/secure/(tabs)/playlists/Playlists");
+        }
+    };
+
+    return (
+        <TouchableOpacity
+            onPress={handleBack}
+            activeOpacity={0.75}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            style={[styles.backBtn, { top }]}
+        >
+            <Ionicons name="chevron-back" size={22} color="#ffffff" />
+        </TouchableOpacity>
+    );
+};
 
 const HeaderTitle = ({ title, onPress, onLongPress, onLayout }) => (
     <TouchableOpacity
@@ -34,6 +69,7 @@ const Header = ({
     ID,
     isRandom = false,
     showAccountButton = false,
+    showBackButton = false,
     onToggleRandom,
     onReshuffle,
     onPlayShuffled,
@@ -96,6 +132,14 @@ const Header = ({
                 },
             ]}
         >
+            {showBackButton && (
+                <Animated.View
+                    pointerEvents="box-none"
+                    style={[styles.accountSlot, { opacity: shuffleOpacity }]}
+                >
+                    <HeaderBackButton />
+                </Animated.View>
+            )}
             {showAccountButton && (
                 <Animated.View
                     pointerEvents="box-none"
@@ -190,6 +234,19 @@ const styles = StyleSheet.create({
         top: 0,
         left: 0,
         right: 0,
+        zIndex: 5,
+    },
+    backBtn: {
+        position: "absolute",
+        left: 16,
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: "rgba(255,255,255,0.08)",
+        borderWidth: 1,
+        borderColor: "rgba(255,255,255,0.14)",
+        alignItems: "center",
+        justifyContent: "center",
         zIndex: 5,
     },
 });

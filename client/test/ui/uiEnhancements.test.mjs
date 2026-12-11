@@ -236,3 +236,39 @@ test("Search renders recent searches, dismisses keyboard on scroll, and exposes 
     assert.ok(selectionBarSrc.includes("playSelectedSongsNext"));
     assert.ok(selectionBarSrc.includes("BatchPlaylistPickerModal"));
 });
+
+test("Subscreens expose HeaderBackButton and scrollable screens render ListFeedbackState with Retry", () => {
+    const headerSrc = fs.readFileSync(
+        path.join(srcDir, "components/ListHeader.jsx"),
+        "utf8",
+    );
+    assert.ok(headerSrc.includes("HeaderBackButton"));
+    assert.ok(headerSrc.includes("showBackButton"));
+
+    for (const rel of [
+        "app/secure/(tabs)/playlists/ArtistsPlaylists.jsx",
+        "app/secure/(tabs)/playlists/DownloadedPlaylists.jsx",
+        "app/secure/(tabs)/playlists/DownloadedPlaylistSongs.jsx",
+        "components/playlists/PlaylistSongsScreen.jsx",
+    ]) {
+        const src = fs.readFileSync(path.join(srcDir, rel), "utf8");
+        assert.ok(src.includes("showBackButton={true}"), `${rel} missing showBackButton`);
+        assert.ok(src.includes("ListFeedbackState"), `${rel} missing ListFeedbackState`);
+    }
+
+    for (const rel of [
+        "app/secure/(tabs)/Home.jsx",
+        "app/secure/(tabs)/playlists/Playlists.jsx",
+    ]) {
+        const src = fs.readFileSync(path.join(srcDir, rel), "utf8");
+        assert.ok(src.includes("ListFeedbackState"), `${rel} missing ListFeedbackState`);
+        assert.ok(src.includes("onRetry="), `${rel} missing Retry handler`);
+    }
+
+    // Tab bar remains unlabeled per user preference
+    const tabLayoutSrc = fs.readFileSync(
+        path.join(srcDir, "app/secure/(tabs)/_layout.jsx"),
+        "utf8",
+    );
+    assert.ok(tabLayoutSrc.includes('labelVisibilityMode="unlabeled"'));
+});

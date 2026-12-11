@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, Animated, Alert } from 'react-native';
+import { View, StyleSheet, Animated, Alert } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
 import {
@@ -10,6 +10,7 @@ import {
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
 import Header from "@components/ListHeader.jsx";
+import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/ListItem.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 import { getDownloadedSongs, deleteDownloadedPlaylist } from "@services/downloads/downloadService.js";
@@ -189,6 +190,7 @@ const DownloadedPlaylistSongs = () => {
                 scrollY={scrollY}
                 scrollToMiddle={scrollToMiddle}
                 ID={`local-${playlistId}`}
+                showBackButton={true}
                 containerStyles={{ height: HEADER_HEIGHT }}
                 onPlayShuffled={handlePlayShuffled}
                 onDelete={handleDeletePlaylist}
@@ -227,11 +229,19 @@ const DownloadedPlaylistSongs = () => {
                 }
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={
-                    <Text style={styles.emptyText}>
-                        {cleanSearch
-                            ? `No songs found for "${debouncedSearch}".`
-                            : "No songs in this downloaded playlist."}
-                    </Text>
+                    <ListFeedbackState
+                        icon="download-outline"
+                        title={
+                            cleanSearch
+                                ? `No songs found for "${debouncedSearch}"`
+                                : "No downloaded songs"
+                        }
+                        subtitle={
+                            cleanSearch
+                                ? "Try a different keyword."
+                                : "Downloaded tracks in this playlist appear here."
+                        }
+                    />
                 }
                 ListFooterComponent={<MiniPlayerSpacer />}
                 contentContainerStyle={{

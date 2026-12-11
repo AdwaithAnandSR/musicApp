@@ -10,6 +10,7 @@ import {
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
+import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/playlists/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
@@ -82,6 +83,7 @@ const ArtistsPlaylists = () => {
     const {
         data,
         isLoading,
+        isError,
         fetchNextPage,
         hasNextPage,
         isFetchingNextPage,
@@ -174,6 +176,7 @@ const ArtistsPlaylists = () => {
             <Header
                 title="Artists"
                 scrollY={scrollY}
+                showBackButton={true}
                 containerStyles={{ height: HEADER_HEIGHT }}
             />
 
@@ -208,17 +211,23 @@ const ArtistsPlaylists = () => {
                             <Loader />
                         </Host>
                     ) : (
-                        <Text
-                            style={{
-                                color: "white",
-                                textAlign: "center",
-                                marginTop: 20
-                            }}
-                        >
-                            {debouncedSearch
-                                ? `No artists found for "${debouncedSearch}".`
-                                : "No artists found."}
-                        </Text>
+                        <ListFeedbackState
+                            isError={isError}
+                            icon="people-outline"
+                            title={
+                                isError
+                                    ? "Couldn't load artists"
+                                    : debouncedSearch
+                                      ? `No artists found for "${debouncedSearch}"`
+                                      : "No artists found"
+                            }
+                            subtitle={
+                                isError
+                                    ? "Check your connection and try again."
+                                    : undefined
+                            }
+                            onRetry={isError ? refetch : undefined}
+                        />
                     )
                 }
                 ListFooterComponent={

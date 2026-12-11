@@ -27,6 +27,7 @@ import {
 } from "@utils/playlistUtils.js";
 import { shuffleSongsWithSeed } from "@utils/smartSearchUtils.js";
 
+import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
@@ -143,6 +144,8 @@ const PlaylistSongsScreen = () => {
     const {
         data: remoteSongs = [],
         isLoading: isRemoteLoading,
+        isError: isRemoteError,
+        refetch: refetchRemote,
         fetchNextPage: fetchRemoteNextPage,
         hasNextPage: hasRemoteNextPage,
         isFetchingNextPage: isFetchingRemoteNextPage,
@@ -342,7 +345,9 @@ const PlaylistSongsScreen = () => {
 
     const {
         data: serverSearchResults = [],
-        isLoading: isServerSearchLoading
+        isLoading: isServerSearchLoading,
+        isError: isServerSearchError,
+        refetch: refetchServerSearch
     } = useQuery({
         queryKey: ["playlist_song_search", computedPlaylistId, cleanSearch],
         queryFn: async ({ signal }) => {
@@ -595,6 +600,7 @@ const PlaylistSongsScreen = () => {
                 scrollY={scrollY}
                 scrollToMiddle={scrollToMiddle}
                 ID={computedPlaylistId}
+                showBackButton={true}
                 containerStyles={{ height: HEADER_HEIGHT }}
                 isRandom={isRandom}
                 onToggleRandom={handleToggleRandom}
@@ -672,11 +678,38 @@ const PlaylistSongsScreen = () => {
                             <Loader />
                         </Host>
                     ) : (
-                        <Text style={styles.loader}>
-                            {cleanSearch
-                                ? `No songs found for "${debouncedSearch}".`
-                                : "No songs found."}
-                        </Text>
+                        <ListFeedbackState
+                            isError={
+                                isSearchingServer
+                                    ? isServerSearchError
+                                    : !isVirtualPlaylist && isRemoteError
+                            }
+                            title={
+                                (isSearchingServer
+                                    ? isServerSearchError
+                                    : !isVirtualPlaylist && isRemoteError)
+                                    ? "Couldn't load songs"
+                                    : cleanSearch
+                                      ? `No songs found for "${debouncedSearch}"`
+                                      : "No songs found"
+                            }
+                            subtitle={
+                                (isSearchingServer
+                                    ? isServerSearchError
+                                    : !isVirtualPlaylist && isRemoteError)
+                                    ? "Check your connection and try again."
+                                    : cleanSearch
+                                      ? "Try a different keyword."
+                                      : undefined
+                            }
+                            onRetry={
+                                isSearchingServer && isServerSearchError
+                                    ? refetchServerSearch
+                                    : !isVirtualPlaylist && isRemoteError
+                                      ? refetchRemote
+                                      : undefined
+                            }
+                        />
                     )
                 }
                 contentContainerStyle={{

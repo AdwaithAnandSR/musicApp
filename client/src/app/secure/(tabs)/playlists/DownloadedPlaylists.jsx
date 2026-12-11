@@ -1,9 +1,10 @@
 import React, { useState, useCallback, useRef, useEffect } from "react";
-import { View, Text, StyleSheet, Animated } from "react-native";
+import { View, StyleSheet, Animated } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { useFocusEffect } from "expo-router";
 
 import Header from "@components/ListHeader.jsx";
+import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 import ListItem from "@components/playlists/ListItem.jsx";
 import {
@@ -80,6 +81,7 @@ const DownloadedPlaylists = () => {
             <Header
                 title="Downloads"
                 scrollY={scrollY}
+                showBackButton={true}
                 containerStyles={{ height: HEADER_HEIGHT }}
                 total={formattedSpace ? `Space used: ${formattedSpace}` : " "}
             />
@@ -92,9 +94,11 @@ const DownloadedPlaylists = () => {
                 )}
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={
-                    <Text style={styles.emptyText}>
-                        No downloaded playlists.
-                    </Text>
+                    <ListFeedbackState
+                        icon="download-outline"
+                        title="No downloaded playlists"
+                        subtitle="Download songs or playlists for offline playback."
+                    />
                 }
                 ListFooterComponent={<MiniPlayerSpacer />}
                 contentContainerStyle={{
@@ -114,11 +118,6 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: "black",
-    },
-    emptyText: {
-        color: "white",
-        textAlign: "center",
-        marginTop: 20,
     },
 });
 
