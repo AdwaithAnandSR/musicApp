@@ -81,6 +81,7 @@ const Home = () => {
                 scrollY={scrollY}
                 scrollToMiddle={scrollToMiddle}
                 ID={"HOME"}
+                showAccountButton={true}
                 containerStyles={{ height: HEADER_HEIGHT }}
             />
 

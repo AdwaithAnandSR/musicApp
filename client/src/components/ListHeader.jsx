@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { TouchableOpacity, Text, StyleSheet, Animated } from "react-native";
 
+import AccountMenuButton from "@components/AccountMenuButton.jsx";
 import PlaylistActionBar from "@components/listHeader/PlaylistActionBar.jsx";
 import SelectionActionBar from "@components/listHeader/SelectionActionBar.jsx";
 import { formatHeaderTotalLabel } from "@utils/playlistUtils.js";
@@ -32,6 +33,7 @@ const Header = ({
     scrollToMiddle,
     ID,
     isRandom = false,
+    showAccountButton = false,
     onToggleRandom,
     onReshuffle,
     onPlayShuffled,
@@ -94,6 +96,15 @@ const Header = ({
                 },
             ]}
         >
+            {showAccountButton && (
+                <Animated.View
+                    pointerEvents="box-none"
+                    style={[styles.accountSlot, { opacity: shuffleOpacity }]}
+                >
+                    <AccountMenuButton />
+                </Animated.View>
+            )}
+
             <PlaylistActionBar
                 isPlaylist={isPlaylist}
                 isRecentlyAdded={isRecentlyAdded}
@@ -173,6 +184,13 @@ const styles = StyleSheet.create({
         fontWeight: "600",
         paddingHorizontal: 12,
         marginTop: 2,
+    },
+    accountSlot: {
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        zIndex: 5,
     },
 });
 

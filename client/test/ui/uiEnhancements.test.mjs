@@ -128,3 +128,36 @@ test("Auth screen provides KeyboardAvoidingView, ScrollView, focus chaining, vec
     assert.equal(authSrc.includes("👁️"), false);
     assert.equal(authSrc.includes("🙈"), false);
 });
+
+test("AddPlaylist route renders playlist form and Home exposes AccountMenuButton + complete logout", () => {
+    const addPlaylistSrc = fs.readFileSync(
+        path.join(srcDir, "app/secure/others/AddPlaylist.jsx"),
+        "utf8",
+    );
+    assert.ok(addPlaylistSrc.includes("handleCreatePlaylist"));
+    assert.ok(addPlaylistSrc.includes("KeyboardAvoidingView"));
+    assert.ok(addPlaylistSrc.includes("SafeAreaView"));
+    assert.equal(addPlaylistSrc.includes("WidgetPreview"), false);
+
+    const accountBtnSrc = fs.readFileSync(
+        path.join(srcDir, "components/AccountMenuButton.jsx"),
+        "utf8",
+    );
+    assert.ok(accountBtnSrc.includes("logout"));
+    assert.ok(accountBtnSrc.includes("useSafeAreaInsets"));
+    assert.ok(accountBtnSrc.includes("Sign Out"));
+
+    const homeSrc = fs.readFileSync(
+        path.join(srcDir, "app/secure/(tabs)/Home.jsx"),
+        "utf8",
+    );
+    assert.ok(homeSrc.includes("showAccountButton={true}"));
+
+    const logoutSrc = fs.readFileSync(
+        path.join(srcDir, "controllers/auth/logout.js"),
+        "utf8",
+    );
+    assert.ok(logoutSrc.includes("clearPlayer"));
+    assert.ok(logoutSrc.includes("removeUser"));
+    assert.ok(logoutSrc.includes("queryClient.clear"));
+});
