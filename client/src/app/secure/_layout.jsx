@@ -36,6 +36,12 @@ const _layout = () => {
             animation: "slide_from_right",
           }}
         />
+        <Stack.Screen
+          name="others/SongMetadata"
+          options={{
+            animation: "slide_from_right",
+          }}
+        />
       </Stack>
       <PopUpOptions />
       <Toast />

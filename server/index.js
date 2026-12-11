@@ -27,7 +27,7 @@ import { syncFavoriteVideos } from "./scripts/videoSync.js";
 
 import { requireAuth, requireAdmin } from "./moddileware/auth.js";
 
-app.use(express.json());
+app.use(express.json({ limit: "5mb" }));
 app.use(
     cors({
         origin: [
