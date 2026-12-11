@@ -232,4 +232,28 @@ test("All edited Full View & Toast JSX files parse cleanly, isolate recommendati
   assert.ok(recommendedSrc.includes("Recommended Next"));
   assert.ok(recommendedSrc.includes("addToPlayNext(track)"));
   assert.ok(recommendedSrc.includes("Playing next: ${title}"));
+
+  // Full View accessibility, queue management, safe-area NavBar, and narrow CoverArtwork selectors
+  assert.ok(navBarSrc.includes("useSafeAreaInsets"));
+  assert.ok(navBarSrc.includes("Up Next & Queue"));
+  assert.ok(recommendedSrc.includes("removeFromPlayNext"));
+  assert.ok(recommendedSrc.includes("clearPlayNextQueue"));
+  assert.ok(recommendedSrc.includes('name="chevron-down"'));
+
+  const coverArtworkSrc = fs.readFileSync(
+    path.join(srcDir, "components/fullView/CoverArtwork.jsx"),
+    "utf8",
+  );
+  assert.equal(
+    coverArtworkSrc.includes("usePlayer(state => state.currentTrack)"),
+    false,
+  );
+  const controllersSrc = fs.readFileSync(
+    path.join(srcDir, "components/fullView/ControllersContainer.jsx"),
+    "utf8",
+  );
+  assert.ok(controllersSrc.includes('accessibilityLabel="Previous track"'));
+  assert.ok(controllersSrc.includes('accessibilityLabel="Next track"'));
+  assert.ok(footerSrc.includes('accessibilityLabel="Sleep timer"'));
+  assert.ok(optionsSrc.includes("accessibilityState={{ selected:"));
 });

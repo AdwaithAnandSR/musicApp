@@ -21,6 +21,7 @@ import {
   advanceNextTrack,
   advancePrevTrack,
   appendTracksToQueue,
+  clearPlayNextQueue,
   executeChangePlaylistAndPlay,
   executeRemoveFromQueue,
   executeTrackTransition,
@@ -30,6 +31,7 @@ import {
   peekNext as peekNextTrack,
   prefetchNextPageIfNeeded,
   recordRecentlyPlayedId,
+  removeFromPlayNext,
   resetTransientSmartQueueState,
 } from "../player/queueManager.js";
 import {
@@ -265,6 +267,21 @@ export const usePlayer = create((set, get) => {
         getState: get,
         setState: set,
         playPlayNextTrack: get().playPlayNextTrack,
+        syncLoopMode: get().syncLoopMode,
+      }),
+
+    removeFromPlayNext: (trackId) =>
+      removeFromPlayNext({
+        trackId,
+        getState: get,
+        setState: set,
+        syncLoopMode: get().syncLoopMode,
+      }),
+
+    clearPlayNextQueue: () =>
+      clearPlayNextQueue({
+        getState: get,
+        setState: set,
         syncLoopMode: get().syncLoopMode,
       }),
 

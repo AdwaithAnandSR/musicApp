@@ -48,6 +48,15 @@ const RepeatButton = () => {
       style={styles.repeatBtnContainer}
       onPress={handlePress}
       activeOpacity={0.7}
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      accessibilityRole="button"
+      accessibilityLabel={
+        repeatMode === "one"
+          ? "Repeat one track"
+          : repeatMode === "off"
+            ? "Repeat off"
+            : "Repeat queue"
+      }
     >
       {repeatMode === "one" ? (
         <MaterialIcons
@@ -230,6 +239,8 @@ const TimerButton = () => {
           style={styles.timerBtnContainer}
           onLayout={measureButton}
           collapsable={false}
+          accessibilityRole="button"
+          accessibilityLabel="Sleep timer"
         >
           <TimerCountdownBadge />
         </Animated.View>
@@ -284,6 +295,10 @@ const FavoriteButton = () => {
       style={styles.iconBtnContainer}
       onPress={handlePress}
       activeOpacity={0.7}
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      accessibilityRole="button"
+      accessibilityLabel={isFav ? "Remove from favorites" : "Add to favorites"}
+      accessibilityState={{ selected: isFav }}
     >
       <Animated.View style={animatedStyle}>
         <Entypo

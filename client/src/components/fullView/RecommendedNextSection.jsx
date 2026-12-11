@@ -79,11 +79,17 @@ const PlayNextBadgeButton = ({ isQueued, onPress, accessibilityLabel }) => (
   </TouchableOpacity>
 );
 
-const buildSheetRows = (playNextQueue, recommendations, queuedIdSet) => {
+const buildSheetRows = (
+  playNextQueue,
+  recommendations,
+  queuedIdSet,
+  queue = [],
+  currentTrackIndex = -1,
+) => {
   const rows = [];
   if (playNextQueue.length > 0) {
     rows.push({
-      type: "header",
+      type: "playNextHeader",
       key: "header-play-next",
       title: `Playing Next (${playNextQueue.length})`,
     });
@@ -93,27 +99,51 @@ const buildSheetRows = (playNextQueue, recommendations, queuedIdSet) => {
         type: "playNext",
         key: `pn-${id}-${idx}`,
         item,
+        trackId: id,
         order: idx + 1,
       });
     });
   }
 
-  rows.push({
-    type: "header",
-    key: "header-suggestions",
-    title:
-      playNextQueue.length > 0 ? "More Suggestions" : "Up Next Suggestions",
-  });
-
-  recommendations.forEach((item, idx) => {
-    const id = getTrackId(item) || idx;
+  if (recommendations.length > 0) {
     rows.push({
-      type: "suggestion",
-      key: `rec-${id}-${idx}`,
-      item,
-      isQueued: Boolean(id && queuedIdSet.has(id)),
+      type: "header",
+      key: "header-suggestions",
+      title:
+        playNextQueue.length > 0 ? "More Suggestions" : "Up Next Suggestions",
     });
-  });
+
+    recommendations.forEach((item, idx) => {
+      const id = getTrackId(item) || idx;
+      rows.push({
+        type: "suggestion",
+        key: `rec-${id}-${idx}`,
+        item,
+        isQueued: Boolean(id && queuedIdSet.has(id)),
+      });
+    });
+  }
+
+  const upcomingStart = currentTrackIndex >= 0 ? currentTrackIndex + 1 : 0;
+  const upcomingSlice = Array.isArray(queue)
+    ? queue.slice(upcomingStart, upcomingStart + 15)
+    : [];
+  if (upcomingSlice.length > 0) {
+    rows.push({
+      type: "header",
+      key: "header-queue",
+      title: `In Queue (${queue.length - upcomingStart})`,
+    });
+    upcomingSlice.forEach((item, offset) => {
+      const id = getTrackId(item) || offset;
+      rows.push({
+        type: "queue",
+        key: `q-${id}-${upcomingStart + offset}`,
+        item,
+        queueIndex: upcomingStart + offset,
+      });
+    });
+  }
 
   return rows;
 };
@@ -131,25 +161,47 @@ const SmartQueueSheetSubtitle = () => {
   );
 };
 
-const RecommendationsModal = ({
-  visible,
-  onClose,
+const QueueModalListBody = ({
   recommendations,
   playNextQueue,
   queuedIdSet,
-  sheetFeedback,
   onPlayNext,
+  onRemovePlayNext,
+  onClearPlayNext,
+  onJumpToQueueIndex,
 }) => {
-  const sheetRef = useRef(null);
-  const sheetRows = visible
-    ? buildSheetRows(playNextQueue, recommendations, queuedIdSet)
-    : [];
+  const queue = usePlayer((state) => state.queue);
+  const currentTrackIndex = usePlayer((state) => state.currentTrackIndex);
+
+  const sheetRows = buildSheetRows(
+    playNextQueue,
+    recommendations,
+    queuedIdSet,
+    queue,
+    currentTrackIndex,
+  );
   const listHeight = Math.min(
-    Math.round(vh * 0.54),
+    Math.round(vh * 0.56),
     Math.max(160, sheetRows.length * 64 + 12),
   );
 
   const renderSheetRow = ({ item: row }) => {
+    if (row.type === "playNextHeader") {
+      return (
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionLabel}>{row.title}</Text>
+          <TouchableOpacity
+            onPress={onClearPlayNext}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel="Clear Playing Next queue"
+            style={styles.clearQueueBtn}
+          >
+            <Text style={styles.clearQueueText}>Clear</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
     if (row.type === "header") {
       return <Text style={styles.sectionLabel}>{row.title}</Text>;
     }
@@ -158,11 +210,39 @@ const RecommendationsModal = ({
         <RecommendationTrackRow
           item={row.item}
           rightElement={
-            <View style={styles.queueOrderPill}>
-              <Text style={styles.queueOrderText}>#{row.order}</Text>
+            <View style={styles.playNextActions}>
+              <View style={styles.queueOrderPill}>
+                <Text style={styles.queueOrderText}>#{row.order}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => onRemovePlayNext(row.trackId)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${row.item?.title || "track"} from Playing Next`}
+                style={styles.removeQueueBtn}
+              >
+                <Ionicons name="close" size={16} color="#94a3b8" />
+              </TouchableOpacity>
             </View>
           }
         />
+      );
+    }
+    if (row.type === "queue") {
+      return (
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => onJumpToQueueIndex(row.queueIndex)}
+          accessibilityRole="button"
+          accessibilityLabel={`Play ${row.item?.title || "queued track"}`}
+        >
+          <RecommendationTrackRow
+            item={row.item}
+            rightElement={
+              <Ionicons name="play-outline" size={16} color="#94a3b8" />
+            }
+          />
+        </TouchableOpacity>
       );
     }
     return (
@@ -180,6 +260,48 @@ const RecommendationsModal = ({
   };
 
   return (
+    <View style={[styles.sheetListFrame, { height: listHeight }]}>
+      <FlashList
+        data={sheetRows}
+        keyExtractor={(row) => row.key}
+        getItemType={(row) => row.type}
+        estimatedItemSize={64}
+        renderItem={renderSheetRow}
+        ListEmptyComponent={
+          <View style={styles.emptySheetWrap}>
+            <Ionicons
+              name="musical-notes-outline"
+              size={28}
+              color="rgba(255,255,255,0.35)"
+            />
+            <Text style={styles.emptySheetText}>
+              No upcoming songs or suggestions
+            </Text>
+          </View>
+        }
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.sheetListContent}
+      />
+    </View>
+  );
+};
+
+const RecommendationsModal = ({
+  visible,
+  onClose,
+  recommendations,
+  playNextQueue,
+  queuedIdSet,
+  sheetFeedback,
+  onPlayNext,
+  onRemovePlayNext,
+  onClearPlayNext,
+  onJumpToQueueIndex,
+}) => {
+  const sheetRef = useRef(null);
+
+  return (
     <ExpoBottomSheet
       ref={sheetRef}
       visible={visible}
@@ -194,6 +316,8 @@ const RecommendationsModal = ({
           <TouchableOpacity
             onPress={() => sheetRef.current?.close()}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Close recommendations and queue sheet"
             style={styles.closeBtn}
           >
             <Ionicons name="close" size={20} color="#cbd5e1" />
@@ -210,34 +334,43 @@ const RecommendationsModal = ({
         )}
 
         {visible && (
-          <View style={[styles.sheetListFrame, { height: listHeight }]}>
-            <FlashList
-              data={sheetRows}
-              keyExtractor={(row) => row.key}
-              getItemType={(row) => row.type}
-              estimatedItemSize={64}
-              renderItem={renderSheetRow}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.sheetListContent}
-            />
-          </View>
+          <QueueModalListBody
+            recommendations={recommendations}
+            playNextQueue={playNextQueue}
+            queuedIdSet={queuedIdSet}
+            onPlayNext={onPlayNext}
+            onRemovePlayNext={onRemovePlayNext}
+            onClearPlayNext={onClearPlayNext}
+            onJumpToQueueIndex={(idx) => {
+              sheetRef.current?.close(() => onJumpToQueueIndex(idx));
+            }}
+          />
         )}
       </BottomSheetView>
     </ExpoBottomSheet>
   );
 };
 
-const RecommendedNextSection = ({ lightColor = null }) => {
+const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
   const [recommendations, setRecommendations] = useState([]);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [sheetFeedback, setSheetFeedback] = useState("");
 
   const recommendationsCacheRef = useRef(new Map());
   const feedbackTimerRef = useRef(null);
+  const lastOpenReqRef = useRef(openRequest);
 
   const trackId = usePlayer((state) => getTrackId(state.currentTrack));
   const playNextQueue = usePlayer((state) => state.playNextQueue || []);
+
+  useEffect(() => {
+    if (openRequest !== lastOpenReqRef.current) {
+      lastOpenReqRef.current = openRequest;
+      if (openRequest > 0) {
+        setSheetVisible(true);
+      }
+    }
+  }, [openRequest]);
 
   useEffect(() => {
     return () => {
@@ -325,14 +458,15 @@ const RecommendedNextSection = ({ lightColor = null }) => {
   };
 
   const hasHighlight = Boolean(highlightedTrack);
+  const barTrack =
+    highlightedTrack || (playNextQueue.length > 0 ? playNextQueue[0] : null);
+  const isQueueFallbackBar = !highlightedTrack && Boolean(barTrack);
 
   useEffect(() => {
-    if (hasHighlight)
+    if (barTrack)
       entryScale.value = withSpring(1, { damping: 14, stiffness: 180 });
     else entryScale.value = 0.35;
-  }, [hasHighlight, entryScale]);
-
-  if (!highlightedTrack) return null;
+  }, [barTrack, entryScale]);
 
   const showInlineSheetFeedback = (text) => {
     setSheetFeedback(text);
@@ -366,71 +500,105 @@ const RecommendedNextSection = ({ lightColor = null }) => {
     }
   };
 
+  const handleRemovePlayNext = (removeId) => {
+    if (!removeId) return;
+    const removed = usePlayer.getState().removeFromPlayNext(removeId);
+    if (removed) {
+      showInlineSheetFeedback("Removed from Playing Next");
+    }
+  };
+
+  const handleClearPlayNext = () => {
+    const cleared = usePlayer.getState().clearPlayNextQueue();
+    if (cleared) {
+      Toast.show("Cleared Playing Next", "info");
+      showInlineSheetFeedback("Cleared Playing Next queue");
+    }
+  };
+
+  const handleJumpToQueueIndex = (queueIndex) => {
+    if (typeof queueIndex !== "number" || queueIndex < 0) return;
+    usePlayer.getState().playByIndex(queueIndex);
+  };
+
   const accent = lightColor || "#22c55e";
-  const highlightedCover = highlightedTrack?.cover || highlightedTrack?.artwork;
-  const highlightedArtist = formatRecommendedArtist(highlightedTrack);
+  const highlightedCover = barTrack?.cover || barTrack?.artwork;
+  const highlightedArtist = formatRecommendedArtist(barTrack);
 
   return (
     <>
-      <AnimatedPressable
-        onPress={() => setSheetVisible(true)}
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        style={[styles.recommendedBar, barAnimatedStyle]}
-      >
-        <Image
-          source={
-            highlightedCover ? { uri: highlightedCover } : DEFAULT_ARTWORK
+      {barTrack ? (
+        <AnimatedPressable
+          onPress={() => setSheetVisible(true)}
+          onPressIn={handlePressIn}
+          onPressOut={handlePressOut}
+          accessibilityRole="button"
+          accessibilityLabel={
+            isQueueFallbackBar
+              ? `Open Up Next queue (${playNextQueue.length} queued)`
+              : `Open Recommended Next (${barTrack.title || "track"})`
           }
-          contentFit="cover"
-          transition={150}
-          style={styles.recThumb}
-        />
+          style={[styles.recommendedBar, barAnimatedStyle]}
+        >
+          <Image
+            source={
+              highlightedCover ? { uri: highlightedCover } : DEFAULT_ARTWORK
+            }
+            contentFit="cover"
+            transition={150}
+            style={styles.recThumb}
+          />
 
-        <View style={styles.recTextCol}>
-          <View style={styles.recEyebrowRow}>
-            <Text style={[styles.recEyebrow, { color: accent }]}>
-              RECOMMENDED NEXT
+          <View style={styles.recTextCol}>
+            <View style={styles.recEyebrowRow}>
+              <Text style={[styles.recEyebrow, { color: accent }]}>
+                {isQueueFallbackBar ? "UP NEXT" : "RECOMMENDED NEXT"}
+              </Text>
+              <Text style={styles.recCountText}>
+                {playNextQueue.length > 0
+                  ? `• ${playNextQueue.length} queued`
+                  : `• ${recommendations.length}`}
+              </Text>
+              <Ionicons
+                name="chevron-down"
+                size={12}
+                color="rgba(255,255,255,0.5)"
+              />
+            </View>
+
+            <Text numberOfLines={1} style={styles.recTrackLine}>
+              <Text style={styles.recTitle}>
+                {barTrack.title || "Unknown Track"}
+              </Text>
+              {highlightedArtist ? (
+                <Text style={styles.recArtist}>{` · ${highlightedArtist}`}</Text>
+              ) : null}
             </Text>
-            <Text style={styles.recCountText}>
-              {playNextQueue.length > 0
-                ? `• ${playNextQueue.length} queued`
-                : `• ${recommendations.length}`}
-            </Text>
-            <Ionicons
-              name="chevron-up"
-              size={12}
-              color="rgba(255,255,255,0.5)"
-            />
           </View>
 
-          <Text numberOfLines={1} style={styles.recTrackLine}>
-            <Text style={styles.recTitle}>
-              {highlightedTrack.title || "Unknown Track"}
-            </Text>
-            {highlightedArtist ? (
-              <Text style={styles.recArtist}>{` · ${highlightedArtist}`}</Text>
-            ) : null}
-          </Text>
-        </View>
-
-        <Animated.View style={badgeAnimatedStyle}>
-          <PlayNextBadgeButton
-            isQueued={isHighlightedQueued}
-            onPress={(e) => handleAddPlayNext(highlightedTrack, e)}
-            accessibilityLabel={`Play ${highlightedTrack.title || "track"} next`}
-          />
-        </Animated.View>
-      </AnimatedPressable>
+          {!isQueueFallbackBar && hasHighlight ? (
+            <Animated.View style={badgeAnimatedStyle}>
+              <PlayNextBadgeButton
+                isQueued={isHighlightedQueued}
+                onPress={(e) => handleAddPlayNext(highlightedTrack, e)}
+                accessibilityLabel={`Play ${highlightedTrack.title || "track"} next`}
+              />
+            </Animated.View>
+          ) : null}
+        </AnimatedPressable>
+      ) : null}
 
       <RecommendationsModal
-        visible={sheetVisible && recommendations.length > 0}
+        visible={sheetVisible}
         onClose={() => setSheetVisible(false)}
         recommendations={recommendations}
         playNextQueue={playNextQueue}
         queuedIdSet={queuedIdSet}
         sheetFeedback={sheetFeedback}
         onPlayNext={handleAddPlayNext}
+        onRemovePlayNext={handleRemovePlayNext}
+        onClearPlayNext={handleClearPlayNext}
+        onJumpToQueueIndex={handleJumpToQueueIndex}
       />
     </>
   );
@@ -619,6 +787,46 @@ const styles = StyleSheet.create({
     color: "#e2e8f0",
     fontSize: 11,
     fontWeight: "700",
+  },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  clearQueueBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: "rgba(255, 107, 107, 0.12)",
+  },
+  clearQueueText: {
+    color: "#ff6b6b",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  playNextActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  removeQueueBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptySheetWrap: {
+    paddingVertical: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  emptySheetText: {
+    color: "#94a3b8",
+    fontSize: 13,
+    fontWeight: "600",
   },
 });
 

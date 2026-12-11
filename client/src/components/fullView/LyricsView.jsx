@@ -4,7 +4,8 @@ import { FlashList } from "@shopify/flash-list";
 
 import SyncedRenderItem from "@components/fullView/LyricRenderItem.jsx";
 import { useStatus } from "@store/appState.store.js";
-import { useProgress } from "@store/player";
+import { usePlayer, useProgress } from "@store/player";
+import { getTrackId } from "../../player/trackNormalizer.js";
 import { findActiveLyricIndex } from "@utils/lyricsUtils.js";
 
 const LyricItemAsText = ({ item }) => {
@@ -15,7 +16,17 @@ const LyricItemAsText = ({ item }) => {
     );
 };
 
-const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
+const LyricsView = ({ track: propTrack = null, lightVibrant, showVideo }) => {
+    const storeTrackId = usePlayer((state) => getTrackId(state.currentTrack));
+    const storeLyrics = usePlayer((state) => state.currentTrack?.lyrics);
+    const storeLyricsAsText = usePlayer(
+        (state) => state.currentTrack?.lyricsAsText,
+    );
+
+    const trackId = propTrack ? getTrackId(propTrack) : storeTrackId;
+    const lyricsData = propTrack?.lyrics ?? storeLyrics;
+    const lyricsTextData = propTrack?.lyricsAsText ?? storeLyricsAsText;
+
     const showLyrics1 = useStatus((state) => state.showLyrics1);
     const showLyrics2 = useStatus((state) => state.showLyrics2);
     const showSyncedLyric = useStatus((state) => state.showSyncedLyric);
@@ -27,13 +38,13 @@ const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
     useEffect(() => {
         if (
             !showSyncedLyric ||
-            !Array.isArray(track?.lyrics) ||
-            track.lyrics.length === 0
+            !Array.isArray(lyricsData) ||
+            lyricsData.length === 0
         ) {
             return;
         }
 
-        const lyrics = track.lyrics;
+        const lyrics = lyricsData;
 
         const unsubscribe = useProgress.subscribe((state, prevState) => {
             if (state.position === prevState?.position) return;
@@ -53,7 +64,7 @@ const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
         return () => {
             unsubscribe();
         };
-    }, [track?.lyrics, showSyncedLyric]);
+    }, [lyricsData, showSyncedLyric]);
 
     useEffect(() => {
         if (!showSyncedLyric) return;
@@ -78,25 +89,25 @@ const LyricsView = ({ track = {}, lightVibrant, showVideo }) => {
 
     useEffect(() => {
         lastIndexRef.current = -1;
-        if (!track?._id && !track?.id) {
+        if (!trackId) {
             useStatus.getState().resetShowLyrics();
         }
-    }, [track?._id, track?.id]);
+    }, [trackId]);
 
     if (!showLyrics1 && !showLyrics2 && !showSyncedLyric) return null;
 
     const data =
         showLyrics1 || showSyncedLyric
-            ? track?.lyrics?.length
+            ? lyricsData?.length
                 ? [
                       { end: -1, start: -1, line: "" },
-                      ...track.lyrics,
+                      ...lyricsData,
                       { end: -1, start: -1, line: "" },
                   ]
                 : []
             : showLyrics2
-              ? track?.lyricsAsText?.length
-                  ? ["", ...track.lyricsAsText, ""]
+              ? lyricsTextData?.length
+                  ? ["", ...lyricsTextData, ""]
                   : []
               : [];
 

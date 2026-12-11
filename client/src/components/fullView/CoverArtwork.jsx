@@ -22,8 +22,9 @@ const CoverArtwork = ({
     heartOpacity,
     transitionDuration = 1000
 }) => {
-    const track = usePlayer(state => state.currentTrack);
-    const coverUrl = track?.cover || track?.artwork;
+    const coverUrl = usePlayer(
+        state => state.currentTrack?.cover || state.currentTrack?.artwork
+    );
 
     const showLyrics = useStatus(
         state => state.showLyrics1 || state.showLyrics2
@@ -61,7 +62,6 @@ const CoverArtwork = ({
             />
             {showLyrics && (
                 <Lyrics
-                    track={track}
                     showVideo={showVideo}
                     lightVibrant={lightColor}
                 />

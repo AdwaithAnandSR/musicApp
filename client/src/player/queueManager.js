@@ -502,6 +502,35 @@ export const addToPlayNext = async ({
   }
 };
 
+export const removeFromPlayNext = ({
+  trackId,
+  getState,
+  setState,
+  syncLoopMode,
+}) => {
+  const id = trackId ? String(trackId) : "";
+  if (!id) return false;
+  const current = getState?.().playNextQueue || [];
+  if (!current.some((t) => String(getTrackId(t)) === id)) {
+    return false;
+  }
+  setState((state) => ({
+    playNextQueue: (state.playNextQueue || []).filter(
+      (t) => String(getTrackId(t)) !== id,
+    ),
+  }));
+  syncLoopMode?.();
+  return true;
+};
+
+export const clearPlayNextQueue = ({ getState, setState, syncLoopMode }) => {
+  const current = getState?.().playNextQueue || [];
+  if (current.length === 0) return false;
+  setState({ playNextQueue: [] });
+  syncLoopMode?.();
+  return true;
+};
+
 export const shouldAutoFetchSuggestedNext = (
   state,
   currentIndex = state?.currentTrackIndex,

@@ -27,6 +27,9 @@ const PlayPauseButton = () => {
     return (
         <TouchableOpacity
             onPress={handlePlayPause}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel={isPlaying ? "Pause" : "Play"}
             style={styles.btnContainer}
         >
             <Ionicons
@@ -102,6 +105,9 @@ const ControllersContainer = () => {
                     onPressIn={() => handlePressIn("prev")}
                     onPressOut={() => handlePressOut("prev")}
                     activeOpacity={0.7}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous track"
                     style={styles.btnContainer}
                 >
                     <AntDesign
@@ -117,6 +123,9 @@ const ControllersContainer = () => {
                     onPressIn={() => handlePressIn("next")}
                     onPressOut={() => handlePressOut("next")}
                     activeOpacity={0.7}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Next track"
                     style={styles.btnContainer}
                 >
                     <AntDesign

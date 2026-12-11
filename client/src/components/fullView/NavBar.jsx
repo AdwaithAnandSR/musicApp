@@ -8,7 +8,9 @@ import {
   Modal,
   Pressable,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Entypo from "@react-native-vector-icons/entypo/static";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { router } from "expo-router";
 
 import { usePlayer } from "@store/player.js";
@@ -22,7 +24,6 @@ import {
   NAVBAR_PADDING_X,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
-  RECOMMENDED_BAR_HEIGHT
 } from "./fullViewLayout.js";
 
 import RecommendedNextSection from "./RecommendedNextSection.jsx";
@@ -39,8 +40,10 @@ const MenuItem = ({ label, icon, onPress }) => (
 );
 
 const NavBar = () => {
+  const insets = useSafeAreaInsets();
   const [showMenu, setShowMenu] = useState(false);
   const [showPlaylist, setShowPlaylist] = useState(false);
+  const [queueOpenRequest, setQueueOpenRequest] = useState(0);
 
   const playlists =
     showMenu && showPlaylist ? filterAddablePlaylists(queryClient) : [];
@@ -50,10 +53,18 @@ const NavBar = () => {
     setShowPlaylist(false);
   };
 
+  const handleOpenQueue = () => {
+    handleClose();
+    setQueueOpenRequest((prev) => prev + 1);
+  };
+
+  const navTopPadding = Math.max(insets.top + 4, 8);
+  const menuTop = Math.max(insets.top + 48, VIEWPORT_HEIGHT * 0.08);
+
   return (
-    <View style={styles.navbar}>
+    <View style={[styles.navbar, { paddingTop: navTopPadding }]}>
       <View style={styles.left}>
-        <RecommendedNextSection />
+        <RecommendedNextSection openRequest={queueOpenRequest} />
       </View>
       <View style={styles.right}>
         <TouchableOpacity
@@ -85,7 +96,10 @@ const NavBar = () => {
         onRequestClose={handleClose}
       >
         <Pressable style={styles.modalOverlay} onPress={handleClose}>
-          <Pressable style={styles.menu} onPress={(e) => e.stopPropagation()}>
+          <Pressable
+            style={[styles.menu, { top: menuTop }]}
+            onPress={(e) => e.stopPropagation()}
+          >
             {showPlaylist ? (
               <View style={styles.playlistListWrapper}>
                 <View style={styles.playlistHeader}>
@@ -93,6 +107,8 @@ const NavBar = () => {
                     onPress={() => setShowPlaylist(false)}
                     style={styles.backBtn}
                     activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to options"
                   >
                     <Entypo name="chevron-left" size={18} color="#94a3b8" />
                     <Text style={styles.headerTitle}>Add to Playlist</Text>
@@ -124,11 +140,18 @@ const NavBar = () => {
                 </ScrollView>
               </View>
             ) : (
-              <MenuItem
-                label="Add to Playlist"
-                icon={<Entypo name="plus" size={18} color="white" />}
-                onPress={() => setShowPlaylist(true)}
-              />
+              <>
+                <MenuItem
+                  label="Up Next & Queue"
+                  icon={<Ionicons name="list-outline" size={18} color="white" />}
+                  onPress={handleOpenQueue}
+                />
+                <MenuItem
+                  label="Add to Playlist"
+                  icon={<Entypo name="plus" size={18} color="white" />}
+                  onPress={() => setShowPlaylist(true)}
+                />
+              </>
             )}
           </Pressable>
         </Pressable>
@@ -140,11 +163,12 @@ const NavBar = () => {
 const styles = StyleSheet.create({
   navbar: {
     width: "100%",
-    height: NAVBAR_HEIGHT,
+    minHeight: NAVBAR_HEIGHT,
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-end",
+    alignItems: "center",
     paddingHorizontal: NAVBAR_PADDING_X,
+    paddingBottom: 4,
   },
   left: {
     flex: 1,
@@ -156,7 +180,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: NAVBAR_GAP,
-    marginBottom: (RECOMMENDED_BAR_HEIGHT/4)
   },
   modalOverlay: {
     flex: 1,

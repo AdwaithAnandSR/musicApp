@@ -45,6 +45,9 @@ const ArtistPill = ({ lightVibrant }) => {
     return (
         <TouchableOpacity
             onPress={handleShowArtist}
+            accessibilityRole="button"
+            accessibilityLabel={`Artist ${displayedArtist}`}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             style={[styles.options, { borderColor: activeLyricColor }]}
         >
             <Feather name="user" size={OPTIONS_USER_ICON_SIZE} color="white" />
@@ -79,6 +82,10 @@ const LyricTogglePills = ({ lightVibrant }) => {
             {isSynced && showLyrics1 && (
                 <TouchableOpacity
                     onPress={() => useStatus.getState().setShowSyncedLyric()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Synced lyrics"
+                    accessibilityState={{ selected: showSyncedLyric }}
+                    hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                     style={[
                         styles.options,
                         {
@@ -106,6 +113,10 @@ const LyricTogglePills = ({ lightVibrant }) => {
             {hasLyrics1 && (
                 <TouchableOpacity
                     onPress={() => useStatus.getState().setShowLyrics1()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Lyric 1"
+                    accessibilityState={{ selected: showLyrics1 }}
+                    hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                     style={[
                         styles.options,
                         {
@@ -133,6 +144,10 @@ const LyricTogglePills = ({ lightVibrant }) => {
             {hasLyrics2 && (
                 <TouchableOpacity
                     onPress={() => useStatus.getState().setShowLyrics2()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Lyric 2"
+                    accessibilityState={{ selected: showLyrics2 }}
+                    hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                     style={[
                         styles.options,
                         {

@@ -585,6 +585,37 @@ test("player store exposes playNextQueue, addToPlayNext, smartQueueEnabled, togg
     playerStoreSource.includes("smartQueueEnabled: getSmartQueueEnabled()"),
   );
   assert.ok(playerStoreSource.includes("addToPlayNext: (track) =>"));
+  assert.ok(playerStoreSource.includes("removeFromPlayNext: (trackId) =>"));
+  assert.ok(playerStoreSource.includes("clearPlayNextQueue: () =>"));
   assert.ok(playerStoreSource.includes("toggleSmartQueue: () =>"));
   assert.ok(playerStoreSource.includes("peekNext: () => peekNextTrack(get())"));
+});
+
+test("removeFromPlayNext and clearPlayNextQueue update playNextQueue and sync loop mode cleanly", async () => {
+  const { mod } = await loadQueueManager();
+  const harness = createHarness({
+    playNextQueue: [
+      { id: "pn1", title: "PN1", url: "https://pn1" },
+      { _id: "pn2", title: "PN2", url: "https://pn2" },
+    ],
+  });
+
+  const removedMissing = mod.removeFromPlayNext({ trackId: "nope", ...harness });
+  assert.equal(removedMissing, false);
+  assert.equal(harness.getLoopSyncCount(), 0);
+
+  const removedOne = mod.removeFromPlayNext({ trackId: "pn1", ...harness });
+  assert.equal(removedOne, true);
+  assert.deepEqual(
+    Array.from(harness.getState().playNextQueue, (t) => t._id || t.id),
+    ["pn2"],
+  );
+  assert.equal(harness.getLoopSyncCount(), 1);
+
+  const cleared = mod.clearPlayNextQueue(harness);
+  assert.equal(cleared, true);
+  assert.deepEqual(Array.from(harness.getState().playNextQueue), []);
+  assert.equal(harness.getLoopSyncCount(), 2);
+
+  assert.equal(mod.clearPlayNextQueue(harness), false);
 });
