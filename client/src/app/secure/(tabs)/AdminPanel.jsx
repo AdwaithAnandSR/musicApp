@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useRef } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -27,6 +27,16 @@ import {
 const PINK = "#f9c1e9";
 const FILTERS = ["All", "Pending", "Verified"];
 
+// Keep the old object reference for users whose data did not change,
+// so a memoized UserRowCard skips re-rendering after a refetch.
+const mergeUsers = (prev, next) => {
+  const prevById = new Map(prev.map((u) => [u._id, u]));
+  return next.map((u) => {
+    const old = prevById.get(u._id);
+    return old && JSON.stringify(old) === JSON.stringify(u) ? old : u;
+  });
+};
+
 const AdminPanel = () => {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -35,10 +45,14 @@ const AdminPanel = () => {
   const [filter, setFilter] = useState("All");
   const [actionInProgress, setActionInProgress] = useState(null);
 
+  // Tracks whether the first load finished, so the full-screen spinner
+  // (which unmounts the list) only shows once.
+  const hasLoadedRef = useRef(false);
+
   const loadUsers = useCallback(async (isRefresh = false) => {
     if (isRefresh) {
       setRefreshing(true);
-    } else {
+    } else if (!hasLoadedRef.current) {
       setLoading(true);
     }
     setLoadError("");
@@ -58,7 +72,9 @@ const AdminPanel = () => {
         Alert.alert("Error", msg);
       }
     } else {
-      setUsers(Array.isArray(data) ? data : []);
+      hasLoadedRef.current = true;
+      const next = Array.isArray(data) ? data : [];
+      setUsers((prev) => mergeUsers(prev, next));
     }
     setLoading(false);
     setRefreshing(false);

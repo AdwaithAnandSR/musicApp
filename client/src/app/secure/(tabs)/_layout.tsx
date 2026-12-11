@@ -1,6 +1,13 @@
-import React, { useCallback, useEffect, useMemo } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
-import { type Href, useRouter } from "expo-router";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Platform,
+  Pressable,
+  PressableProps,
+  StyleSheet,
+  View,
+} from "react-native";
+import { useRouter } from "expo-router";
+import type { Href } from "expo-router";
 import {
   Tabs,
   TabSlot,
@@ -8,22 +15,45 @@ import {
   TabTrigger,
   TabTriggerSlotProps,
 } from "expo-router/ui";
-import { BlurView } from "expo-blur";
-import * as Haptics from "expo-haptics";
+import { BlurView, BlurTargetView } from "expo-blur";
+import {
+  GlassView,
+  isGlassEffectAPIAvailable,
+  isLiquidGlassAvailable,
+} from "expo-glass-effect";
 import MaterialIcons from "@react-native-vector-icons/material-icons/static";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
-  runOnJS,
+  Extrapolation,
   SharedValue,
+  interpolate,
+  interpolateColor,
+  runOnJS,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
-  withTiming,
 } from "react-native-reanimated";
 
 import { useAppStatus } from "@store/appState.store.js";
 import TrackControllerMinView from "../../../components/TrackControllerMinView.jsx";
+
+/*
+ * Glass strategy
+ * - iOS 26+ (build made with Xcode 26): real native Liquid Glass via
+ *   expo-glass-effect, for both the bar and the moving selection pill.
+ * - Everything else: expo-blur. On Android the blur needs a BlurTargetView
+ *   around the content that sits behind the bar (see `blurTargetRef`).
+ *
+ * React Compiler note: shared values are only touched through `.get()` /
+ * `.set()` (never `.value`).
+ */
+
+const NATIVE_GLASS =
+  Platform.OS === "ios" &&
+  isLiquidGlassAvailable() &&
+  isGlassEffectAPIAvailable();
 
 type MaterialIconName = React.ComponentProps<typeof MaterialIcons>["name"];
 
@@ -34,373 +64,441 @@ interface TabConfig {
   icon: MaterialIconName;
 }
 
-interface GlassTabItemProps extends TabTriggerSlotProps {
+interface GlassTabButtonProps extends TabTriggerSlotProps {
   icon: MaterialIconName;
   label: string;
   index: number;
-  hoveredIndex: SharedValue<number>;
   onFocused: (index: number) => void;
+  // Shared motion state (owned by Layout)
+  pillX: SharedValue<number>;
+  tabWidth: SharedValue<number>;
+  activeIndex: SharedValue<number>;
+  didDrag: SharedValue<boolean>;
 }
 
-const BAR_HEIGHT = 64;
+export const BAR_HEIGHT = 64;
 const BAR_PADDING = 5;
+const PILL_RADIUS = (BAR_HEIGHT - BAR_PADDING * 2) / 2;
+const PILL_PRESSED_SCALE = 0.45; // pill grows by 50% while touched / dragged
+const DRAG_ACTIVATION_PX = 8;
 
-const SNAP_SPRING = {
+// Icon animation. The glyph is always RENDERED at the active size and scaled
+// down when idle, so it stays crisp and the size animates on the UI thread
+// (animating the `size` prop would re-render React on every frame).
+const ICON_SIZE_IDLE = 22;
+const ICON_SIZE_ACTIVE = 30;
+const ICON_IDLE_SCALE = ICON_SIZE_IDLE / ICON_SIZE_ACTIVE;
+const ICON_COLOR_IDLE = "#FFFFFF";
+const ICON_COLOR_ACTIVE = "#ffcc88";
+const PILL_BLUR_INTENSITY = 100;
+
+// Settling spring (pill glides to a tab)
+const SPRING_CONFIG = {
   damping: 20,
+  stiffness: 240,
+  mass: 0.75,
+};
+
+// Tighter spring used while the finger is dragging (liquid lag, no overshoot)
+const FOLLOW_SPRING = {
+  damping: 28,
+  stiffness: 420,
+  mass: 0.6,
+};
+
+// Spring for the "lift" (press / drag) of the pill
+const LIFT_SPRING = {
+  damping: 16,
   stiffness: 260,
-  mass: 0.72,
+  mass: 0.8,
 };
 
-const LENS_SPRING = {
+const PRESS_SPRING = {
   damping: 18,
-  stiffness: 300,
-  mass: 0.65,
+  stiffness: 320,
 };
 
-const GlassTabItem = React.forwardRef<View, GlassTabItemProps>(
-  ({ icon, label, isFocused, index, hoveredIndex, onFocused }, ref) => {
+/**
+ * 1 when the glass pill is exactly under tab `index`, fading to 0 one tab
+ * away. Follows the pill live, so it works while sliding too.
+ */
+function tabProgress(
+  pillX: number,
+  tabWidth: number,
+  activeIndex: number,
+  index: number,
+) {
+  "worklet";
+  if (tabWidth > 0) {
+    return interpolate(
+      Math.abs(pillX - index * tabWidth),
+      [0, tabWidth],
+      [1, 0],
+      Extrapolation.CLAMP,
+    );
+  }
+  // before the first layout
+  return activeIndex === index ? 1 : 0;
+}
+
+const GlassTabButton = React.forwardRef<View, GlassTabButtonProps>(
+  (
+    {
+      icon,
+      // label is intentionally unused (icon-only bar) but destructured so it
+      // doesn't get spread onto the Pressable
+      label: _label,
+      isFocused,
+      index,
+      onFocused,
+      pillX,
+      tabWidth,
+      activeIndex,
+      didDrag,
+      onPress,
+      onPressIn,
+      onPressOut,
+      ...props
+    },
+    ref,
+  ) => {
+    const pressed = useSharedValue(0);
+    const pressScale = useSharedValue(1);
+
     useEffect(() => {
       if (isFocused) {
         onFocused(index);
       }
     }, [isFocused, index, onFocused]);
 
-    // Drives highlight directly on UI thread while sliding across tabs
-    const activeLayerStyle = useAnimatedStyle(() => {
-      const isActive = hoveredIndex.value === index;
+    // Spring runs only when `pressed` changes (not on every pillX frame).
+    // A reaction (instead of useDerivedValue) never evaluates on the JS
+    // thread during render, so it can't trigger Reanimated's strict warning.
+    useAnimatedReaction(
+      () => pressed.get(),
+      (isPressed) => {
+        pressScale.set(withSpring(isPressed ? 0.92 : 1, PRESS_SPRING));
+      },
+    );
+
+    // Size + dimming: icon grows from idle → active size as the pill arrives.
+    const contentAnimStyle = useAnimatedStyle(() => {
+      const p = tabProgress(
+        pillX.get(),
+        tabWidth.get(),
+        activeIndex.get(),
+        index,
+      );
+      const sizeScale = ICON_IDLE_SCALE + (1 - ICON_IDLE_SCALE) * p;
+
       return {
-        opacity: withTiming(isActive ? 1 : 0, { duration: 110 }),
-        transform: [
-          {
-            scale: withSpring(isActive ? 1.05 : 0.96, LENS_SPRING),
-          },
-        ],
+        opacity: 0.56 + 0.44 * p,
+        transform: [{ scale: pressScale.get() * sizeScale }],
       };
     });
 
-    const inactiveLayerStyle = useAnimatedStyle(() => {
-      const isActive = hoveredIndex.value === index;
-      return {
-        opacity: withTiming(isActive ? 0 : 1, { duration: 110 }),
-      };
-    });
+    // Color: an accent-colored copy of the icon is cross-faded in on top of
+    // the white one. The white icon stays opaque underneath, so mid-slide the
+    // color blends white → accent with no dip in brightness.
+    const activeIconStyle = useAnimatedStyle(() => ({
+      opacity: tabProgress(
+        pillX.get(),
+        tabWidth.get(),
+        activeIndex.get(),
+        index,
+      ),
+    }));
+
+    const handlePressIn: PressableProps["onPressIn"] = (e) => {
+      pressed.set(1);
+      onPressIn?.(e);
+    };
+
+    const handlePressOut: PressableProps["onPressOut"] = (e) => {
+      pressed.set(0);
+      onPressOut?.(e);
+    };
+
+    const handlePress: PressableProps["onPress"] = (e) => {
+      // A slide gesture already selected a tab on release; don't let the
+      // Pressable also fire for the tab the finger originally touched.
+      if (didDrag.get()) return;
+      onPress?.(e);
+    };
 
     return (
-      <View ref={ref} style={styles.tabButton} pointerEvents="none">
-        {/* Inactive muted state */}
-        <Animated.View style={[styles.tabContent, inactiveLayerStyle]}>
+      <Pressable
+        ref={ref}
+        {...props}
+        onPress={handlePress}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        style={styles.tabButton}
+      >
+        <Animated.View style={[styles.tabContent, contentAnimStyle]}>
           <MaterialIcons
             name={icon}
-            size={22}
-            color="rgba(255, 255, 255, 0.52)"
+            size={ICON_SIZE_ACTIVE}
+            color={ICON_COLOR_IDLE}
           />
-          <Text numberOfLines={1} style={styles.tabLabelInactive}>
-            {label}
-          </Text>
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.iconOverlay, activeIconStyle]}
+          >
+            <MaterialIcons
+              name={icon}
+              size={ICON_SIZE_ACTIVE}
+              color={ICON_COLOR_ACTIVE}
+            />
+          </Animated.View>
         </Animated.View>
-
-        {/* Active illuminated state */}
-        <Animated.View
-          style={[styles.tabContent, styles.activeOverlay, activeLayerStyle]}
-        >
-          <MaterialIcons name={icon} size={22} color="#FFFFFF" />
-          <Text numberOfLines={1} style={styles.tabLabelActive}>
-            {label}
-          </Text>
-        </Animated.View>
-      </View>
+      </Pressable>
     );
-  }
+  },
 );
 
-GlassTabItem.displayName = "GlassTabItem";
+GlassTabButton.displayName = "GlassTabButton";
 
 const Layout = () => {
-  const router = useRouter();
   const isAdmin = useAppStatus((state) => state.user?.role === "admin");
   const insets = useSafeAreaInsets();
-  const bottomOffset = Math.max(insets.bottom, 12) + 8;
+  const router = useRouter();
+  const bottomOffset = Math.max(insets.bottom, 8);
 
-  const tabs = useMemo<TabConfig[]>(() => {
-    const base: TabConfig[] = [
-      { name: "Home", href: "/secure/Home", label: "Home", icon: "music-note" },
-      { name: "Search", href: "/secure/Search", label: "Search", icon: "search" },
-      {
-        name: "playlists",
-        href: "/secure/playlists",
-        label: "Library",
-        icon: "queue-music",
-      },
-    ];
+  const [rowWidth, setRowWidth] = useState(0);
 
-    if (isAdmin) {
-      base.push({
-        name: "AdminPanel",
-        href: "/secure/AdminPanel",
-        label: "Admin",
-        icon: "admin-panel-settings",
-      });
-    }
+  // Android blur samples whatever is inside this view (the screens).
+  const blurTargetRef = useRef<View | null>(null);
 
-    return base;
-  }, [isAdmin]);
+  // --- Motion state (shared between UI-thread gesture + animated styles) ---
+  const activeIndex = useSharedValue(0); // tab that is actually focused
+  const pillX = useSharedValue(0); // current x of the glass pill
+  const tabWidth = useSharedValue(0);
+  const tabCount = useSharedValue(0);
+  const pressed = useSharedValue(0); // finger is on the pill / dragging
+  const lift = useSharedValue(0); // springy 0 → 1 version of `pressed`
+  const isDragging = useSharedValue(false);
+  const didDrag = useSharedValue(false); // true after a slide, until next touch-down
 
-  const tabWidthSV = useSharedValue(0);
-  const tabCountSV = useSharedValue(tabs.length);
-  const activeIndex = useSharedValue(0);
-  const hoveredIndex = useSharedValue(0);
-  const pillX = useSharedValue(0);
-  const isScrubbing = useSharedValue(0);
-  const velocityStretch = useSharedValue(0);
+  // Verify exact filename casing inside client/src/app/secure/(tabs)/
+  const tabs: TabConfig[] = [
+    { name: "Home", href: "/secure/Home", label: "Home", icon: "music-note" },
+    { name: "Search", href: "/secure/search", label: "Search", icon: "search" },
+    {
+      name: "playlists",
+      href: "/secure/playlists",
+      label: "Library",
+      icon: "queue-music",
+    },
+  ];
 
+  if (isAdmin) {
+    tabs.push({
+      name: "AdminPanel",
+      href: "/secure/AdminPanel",
+      label: "Admin",
+      icon: "admin-panel-settings",
+    });
+  }
+
+  const handleFocused = (index: number) => {
+    activeIndex.set(index);
+  };
+
+  // Keep tab geometry in shared values (re-runs when admin tab appears/disappears)
   useEffect(() => {
-    tabCountSV.value = tabs.length;
-  }, [tabs.length, tabCountSV]);
+    tabCount.set(tabs.length);
+    tabWidth.set(tabs.length > 0 && rowWidth > 0 ? rowWidth / tabs.length : 0);
+  }, [rowWidth, tabs.length, tabCount, tabWidth]);
 
-  const triggerSelectionHaptic = useCallback(() => {
-    Haptics.selectionAsync().catch(() => {});
-  }, []);
-
-  const triggerPressHaptic = useCallback(() => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-  }, []);
-
-  const navigateToIndex = useCallback(
-    (index: number) => {
-      const target = tabs[index];
-      if (target) {
-        router.navigate(target.href);
+  // Settle the pill on the focused tab whenever focus / geometry changes
+  // (but never fight the finger while dragging).
+  useAnimatedReaction(
+    () => ({ index: activeIndex.get(), width: tabWidth.get() }),
+    (cur, prev) => {
+      if (isDragging.get()) return;
+      const target = cur.index * cur.width;
+      if (!prev || prev.width !== cur.width) {
+        // first layout or resize: snap, don't animate from 0
+        pillX.set(target);
+      } else {
+        pillX.set(withSpring(target, SPRING_CONFIG));
       }
     },
-    [router, tabs]
   );
 
-  // Syncs pill if navigation happens externally (deep link, Android back, etc.)
-  const handleFocused = useCallback(
-    (index: number) => {
-      if (isScrubbing.value === 1) return;
-      activeIndex.value = index;
-      hoveredIndex.value = index;
-      if (tabWidthSV.value > 0) {
-        pillX.value = withSpring(index * tabWidthSV.value, SNAP_SPRING);
-      }
+  // 0 → 1 while the pill is touched / dragged (springy, so it feels "liquid")
+  useAnimatedReaction(
+    () => pressed.get(),
+    (isPressed) => {
+      lift.set(withSpring(isPressed, LIFT_SPRING));
     },
-    [activeIndex, hoveredIndex, isScrubbing, pillX, tabWidthSV]
   );
 
-  const scrubGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .manualActivation(true)
-        .shouldCancelWhenOutside(false)
-        .onTouchesDown((e, manager) => {
-          const w = tabWidthSV.value;
-          const count = tabCountSV.value;
-          if (w <= 0 || count <= 0) return;
+  // Called (via runOnJS) when the finger lifts after a slide.
+  // The focused index comes from the shared value, so no ref is needed.
+  const selectTab = (index: number) => {
+    if (index === activeIndex.get()) return;
+    const tab = tabs[index];
+    if (!tab) return;
+    router.navigate(tab.href);
+  };
 
-          const touchX = e.allTouches[0]?.x ?? 0;
-          const idx = Math.max(
-            0,
-            Math.min(count - 1, Math.floor((touchX - BAR_PADDING) / w))
-          );
+  const panGesture = Gesture.Pan()
+    // Only claim the touch once the finger moves sideways, so plain taps
+    // still go to the Pressables untouched.
+    .activeOffsetX([-DRAG_ACTIVATION_PX, DRAG_ACTIVATION_PX])
+    .onBegin((e) => {
+      didDrag.set(false);
+      const w = tabWidth.get();
+      const x0 = pillX.get();
+      // Touching the glass pill itself makes it "lift", like iOS.
+      if (w > 0 && e.x >= x0 && e.x <= x0 + w) {
+        pressed.set(1);
+      }
+    })
+    .onStart(() => {
+      isDragging.set(true);
+      didDrag.set(true);
+      pressed.set(1);
+    })
+    .onUpdate((e) => {
+      const w = tabWidth.get();
+      if (w <= 0) return;
+      const maxX = (tabCount.get() - 1) * w;
+      const target = Math.min(Math.max(e.x - w / 2, 0), maxX);
+      pillX.set(withSpring(target, FOLLOW_SPRING));
+    })
+    .onEnd((e, success) => {
+      const w = tabWidth.get();
+      const count = tabCount.get();
+      if (w <= 0 || count <= 0) return;
 
-          isScrubbing.value = 1;
-          hoveredIndex.value = idx;
-          pillX.value = withSpring(idx * w, LENS_SPRING);
-          runOnJS(triggerPressHaptic)();
+      if (!success) {
+        // gesture was cancelled: glide back to the focused tab
+        pillX.set(withSpring(activeIndex.get() * w, SPRING_CONFIG));
+        return;
+      }
 
-          manager.activate();
-        })
-        .onUpdate((e) => {
-          const w = tabWidthSV.value;
-          const count = tabCountSV.value;
-          if (w <= 0 || count <= 0) return;
+      const idx = Math.min(Math.max(Math.floor(e.x / w), 0), count - 1);
+      pillX.set(withSpring(idx * w, SPRING_CONFIG));
+      runOnJS(selectTab)(idx);
+    })
+    .onFinalize(() => {
+      isDragging.set(false);
+      pressed.set(0);
+    });
 
-          const maxPillX = (count - 1) * w;
-          const rawX = e.x - BAR_PADDING - w / 2;
-
-          // Rubber-band resistance when dragging past left or right edge
-          let clampedX = rawX;
-          if (rawX < 0) {
-            clampedX = rawX * 0.22;
-          } else if (rawX > maxPillX) {
-            clampedX = maxPillX + (rawX - maxPillX) * 0.22;
-          }
-
-          pillX.value = clampedX;
-
-          // Subtle liquid stretch proportional to horizontal swipe speed
-          const speedStretch = Math.min(Math.abs(e.velocityX) / 2600, 0.14);
-          velocityStretch.value = withSpring(speedStretch, {
-            damping: 16,
-            stiffness: 260,
-          });
-
-          const nextIdx = Math.max(
-            0,
-            Math.min(count - 1, Math.floor((e.x - BAR_PADDING) / w))
-          );
-
-          if (nextIdx !== hoveredIndex.value) {
-            hoveredIndex.value = nextIdx;
-            runOnJS(triggerSelectionHaptic)();
-          }
-        })
-        .onEnd((_, success) => {
-          if (success) {
-            const finalIdx = hoveredIndex.value;
-            activeIndex.value = finalIdx;
-            runOnJS(navigateToIndex)(finalIdx);
-          } else {
-            hoveredIndex.value = activeIndex.value;
-          }
-        })
-        .onFinalize(() => {
-          isScrubbing.value = 0;
-          velocityStretch.value = withSpring(0, SNAP_SPRING);
-          pillX.value = withSpring(
-            activeIndex.value * tabWidthSV.value,
-            SNAP_SPRING
-          );
-        }),
-    [
-      activeIndex,
-      hoveredIndex,
-      isScrubbing,
-      navigateToIndex,
-      pillX,
-      tabCountSV,
-      tabWidthSV,
-      triggerPressHaptic,
-      triggerSelectionHaptic,
-      velocityStretch,
-    ]
-  );
-
-  // Subtle whole-dock lift on press
-  const dockScaleStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        scale: withSpring(isScrubbing.value ? 1.02 : 1, LENS_SPRING),
-      },
-    ],
-  }));
-
-  // Sliding Liquid Glass bubble lens
-  const slidingLensStyle = useAnimatedStyle(() => {
-    const scrubbing = isScrubbing.value === 1;
-    const stretch = velocityStretch.value;
-
-    const scaleX = withSpring(
-      scrubbing ? 1.08 + stretch : 1,
-      LENS_SPRING
-    );
-    const scaleY = withSpring(
-      scrubbing ? 1.18 - stretch * 0.35 : 1,
-      LENS_SPRING
-    );
-
+  // Note: no `opacity` here. A GlassView (or any parent) at opacity 0 never
+  // renders its glass, so the pill is simply not mounted until measured.
+  const slidingPillStyle = useAnimatedStyle(() => {
+    const l = lift.get();
     return {
-      width: tabWidthSV.value,
-      opacity: tabWidthSV.value > 0 ? 1 : 0,
-      backgroundColor: withTiming(
-        scrubbing
-          ? "rgba(255, 255, 255, 0.24)"
-          : "rgba(255, 255, 255, 0.15)",
-        { duration: 120 }
+      width: tabWidth.get(),
+      transform: [
+        { translateX: pillX.get() },
+        { scale: 1 + PILL_PRESSED_SCALE * l },
+      ],
+      backgroundColor: interpolateColor(
+        l,
+        [0, 1],
+        ["rgba(255, 255, 255, 0.10)", "rgba(255, 255, 255, 0.20)"],
       ),
-      borderColor: withTiming(
-        scrubbing
-          ? "rgba(255, 255, 255, 0.42)"
-          : "rgba(255, 255, 255, 0.22)",
-        { duration: 120 }
-      ),
-      transform: [{ translateX: pillX.value }, { scaleX }, { scaleY }],
     };
   });
+  const barContent = (
+    <>
+      {/* Moving glass capsule behind the active tab */}
+      {rowWidth > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.slidingPill, slidingPillStyle]}
+        >
+          <BlurView
+            intensity={PILL_BLUR_INTENSITY}
+            tint="light"
+            blurMethod="dimezisBlurView"
+            blurTarget={blurTargetRef}
+            style={styles.slidingPillBlur}
+          />
+        </Animated.View>
+      )}
 
-  const handleBarLayout = useCallback(
-    (width: number) => {
-      const innerWidth = Math.max(width - BAR_PADDING * 2, 0);
-      const nextTabWidth = tabs.length > 0 ? innerWidth / tabs.length : 0;
-      tabWidthSV.value = nextTabWidth;
-
-      if (isScrubbing.value === 0) {
-        pillX.value = activeIndex.value * nextTabWidth;
-      }
-    },
-    [activeIndex, isScrubbing, pillX, tabWidthSV, tabs.length]
+      {/* Tap = Pressable per tab. Slide = pan across the whole row. */}
+      <GestureDetector gesture={panGesture}>
+        <View
+          style={styles.tabRow}
+          onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
+        >
+          {/* Secondary triggers reference primary routes by `name` */}
+          {tabs.map((tab, index) => (
+            <TabTrigger key={tab.name} name={tab.name} asChild>
+              <GlassTabButton
+                icon={tab.icon}
+                label={tab.label}
+                index={index}
+                onFocused={handleFocused}
+                pillX={pillX}
+                tabWidth={tabWidth}
+                activeIndex={activeIndex}
+                didDrag={didDrag}
+              />
+            </TabTrigger>
+          ))}
+        </View>
+      </GestureDetector>
+    </>
   );
 
   return (
     <View style={styles.root}>
       <Tabs style={styles.tabsContainer}>
-        {/* 1. Active screen */}
-        <TabSlot />
+        {/* 1. Active screen content (also the Android blur source) */}
+        <BlurTargetView ref={blurTargetRef} style={styles.blurTarget}>
+          <TabSlot />
+        </BlurTargetView>
 
-        {/* 2. Hidden direct-child TabList registers routes */}
+        {/* 2. Primary TabList MUST be a direct child of Tabs to register routes */}
         <TabList style={styles.hiddenTabList}>
           {tabs.map((tab) => (
             <TabTrigger key={tab.name} name={tab.name} href={tab.href} />
           ))}
         </TabList>
 
-        {/* 3. Mini player above the floating pill */}
-        <View
-          style={[
-            styles.miniPlayerWrapper,
-            { bottom: bottomOffset + BAR_HEIGHT + 12 },
-          ]}
-          pointerEvents="box-none"
-        >
-          <TrackControllerMinView />
-        </View>
+        {/* 3. Mini player right above the floating glass pill */}
+        
+          <TrackControllerMinView BAR_HEIGHT={BAR_HEIGHT + bottomOffset} />
+      
 
-        {/* 4. Floating press-and-slide Liquid Glass pill */}
+        {/* 4. Floating glass pill tab bar */}
         <View
           style={[styles.floatingBarWrapper, { bottom: bottomOffset }]}
           pointerEvents="box-none"
         >
-          <GestureDetector gesture={scrubGesture}>
-            <Animated.View
-              style={[styles.pillShell, dockScaleStyle]}
-              onLayout={(e) => handleBarLayout(e.nativeEvent.layout.width)}
-            >
-              {/* Layer A: Clipped frosted glass backdrop */}
-              <View style={styles.blurClipContainer} pointerEvents="none">
-                <BlurView
-                  intensity={Platform.OS === "ios" ? 85 : 70}
-                  tint={
-                    Platform.OS === "ios" ? "systemChromeMaterialDark" : "dark"
-                  }
-                  experimentalBlurMethod="dimezisBlurView"
-                  style={StyleSheet.absoluteFill}
-                />
-                <View style={styles.glassTintOverlay} />
-              </View>
-
-              {/* Layer B: Unclipped sliding glass lens (bulges smoothly on press) */}
-              <Animated.View
-                pointerEvents="none"
-                style={[styles.slidingLens, slidingLensStyle]}
-              />
-
-              {/* Layer C: Icons & labels synced via TabTrigger */}
-              <View style={styles.tabRow} pointerEvents="none">
-                {tabs.map((tab, index) => (
-                  <TabTrigger key={tab.name} name={tab.name} asChild>
-                    <GlassTabItem
-                      icon={tab.icon}
-                      label={tab.label}
-                      index={index}
-                      hoveredIndex={hoveredIndex}
-                      onFocused={handleFocused}
-                    />
-                  </TabTrigger>
-                ))}
-              </View>
-            </Animated.View>
-          </GestureDetector>
+          <View style={styles.pillShadowWrapper}>
+            {NATIVE_GLASS ? (
+              <GlassView
+                glassEffectStyle="regular"
+                colorScheme="dark"
+                tintColor="rgba(20, 20, 24, 0.25)"
+                style={styles.pillContainer}
+              >
+                {barContent}
+              </GlassView>
+            ) : (
+              <BlurView
+                intensity={Platform.OS === "ios" ? 85 : 20}
+                tint={
+                  Platform.OS === "ios" ? "systemChromeMaterialDark" : "dark"
+                }
+                blurMethod="dimezisBlurView"
+                blurTarget={blurTargetRef}
+                style={[styles.pillContainer, styles.pillContainerFallback]}
+              >
+                {barContent}
+              </BlurView>
+            )}
+          </View>
         </View>
       </Tabs>
     </View>
@@ -413,6 +511,9 @@ const styles = StyleSheet.create({
     backgroundColor: "#000000",
   },
   tabsContainer: {
+    flex: 1,
+  },
+  blurTarget: {
     flex: 1,
   },
   hiddenTabList: {
@@ -429,46 +530,46 @@ const styles = StyleSheet.create({
     right: 18,
     alignItems: "center",
   },
-  pillShell: {
+  pillShadowWrapper: {
     width: "100%",
-    maxWidth: 380,
+  },
+  // Shared by native glass and blur
+  pillContainer: {
+    width: "100%",
     height: BAR_HEIGHT,
     borderRadius: BAR_HEIGHT / 2,
     padding: BAR_PADDING,
-    justifyContent: "center",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.45,
-    shadowRadius: 20,
-    elevation: 14,
   },
-  blurClipContainer: {
-    ...StyleSheet.absoluteFillObject,
-    borderRadius: BAR_HEIGHT / 2,
-    overflow: "hidden",
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
-    borderColor: "rgba(255, 255, 255, 0.16)",
-    borderTopColor: "rgba(255, 255, 255, 0.32)",
-  },
-  glassTintOverlay: {
-    ...StyleSheet.absoluteFillObject,
+  // Only for the blur fallback (native glass draws its own edge + fill)
+  pillContainerFallback: {
     backgroundColor:
       Platform.OS === "ios"
-        ? "rgba(24, 24, 28, 0.40)"
+        ? "rgba(24, 24, 28, 0.42)"
         : "rgba(22, 22, 26, 0.65)",
+    borderWidth: StyleSheet.hairlineWidth * 1.5,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    borderTopColor: "rgba(255, 255, 255, 0.30)",
   },
-  slidingLens: {
+
+  slidingPill: {
     position: "absolute",
     top: BAR_PADDING,
     bottom: BAR_PADDING,
     left: BAR_PADDING,
-    borderRadius: (BAR_HEIGHT - BAR_PADDING * 2) / 2,
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
-    borderTopColor: "rgba(255, 255, 255, 0.55)",
-    shadowColor: "#FFFFFF",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.16,
-    shadowRadius: 10,
+    borderRadius: PILL_RADIUS,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    borderTopColor: "rgba(255, 255, 255, 0.38)",
+  },
+  slidingPillBlur: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: PILL_RADIUS,
+    overflow: "hidden", // needed for BlurView to respect borderRadius
+  },
+
+  slidingPillGlass: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: PILL_RADIUS,
   },
   tabRow: {
     flex: 1,
@@ -482,24 +583,23 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   tabContent: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    width: "100%",
+    height: "100%",
     alignItems: "center",
     justifyContent: "center",
-    gap: 2,
   },
-  activeOverlay: {
+  iconOverlay: {
     position: "absolute",
-  },
-  tabLabelActive: {
-    fontSize: 10,
-    letterSpacing: 0.1,
-    color: "#FFFFFF",
-    fontWeight: "600",
-  },
-  tabLabelInactive: {
-    fontSize: 10,
-    letterSpacing: 0.1,
-    color: "rgba(255, 255, 255, 0.52)",
-    fontWeight: "500",
+    top: 0,
+    left: 0,
+    width: "100%",
+    height: "100%",
+
+    alignItems: "center",
+    justifyContent: "center",
   },
 });
 

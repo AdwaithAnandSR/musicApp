@@ -94,7 +94,7 @@ const MiniPlayOverlay = ({ eqColor }) => {
   );
 };
 
-const TrackControllerMinView = () => {
+const TrackControllerMinView = ({ BAR_HEIGHT }) => {
   const isFullViewOpen = useStatus((state) => state.isFullViewOpen);
   const [dragY] = useState(() => new Animated.Value(0));
   const [panResponder] = useState(() =>
@@ -136,8 +136,7 @@ const TrackControllerMinView = () => {
       },
     }),
   );
-  const insets = useSafeAreaInsets();
-
+  
   const trackId = usePlayer((state) => getTrackId(state.currentTrack));
   const coverUrl = usePlayer(
     (state) => state.currentTrack?.cover || state.currentTrack?.artwork,
@@ -159,7 +158,6 @@ const TrackControllerMinView = () => {
   const eqColor =  colors?.lightVibrant;
   const bgColor =
     colors?.darkVibrant || colors?.dominant || colors?.average || "#51847c";
-  const bottomOffset = BASE_TAB_BAR_OFFSET + Math.max(insets.bottom, 14);
 
   return (
     <Animated.View
@@ -168,7 +166,7 @@ const TrackControllerMinView = () => {
       style={[
         styles.container,
         {
-          bottom: bottomOffset,
+          bottom: BAR_HEIGHT + 3,
           backgroundColor: bgColor,
           transform: [{ translateY: dragY }],
         },
@@ -218,13 +216,13 @@ const TrackControllerMinView = () => {
 
 const styles = StyleSheet.create({
   container: {
-    left: 8,
-    right: 8,
-    height: Math.max(64, vh * 0.082),
+    left: 18,
+    right: 18,
+    height: Math.max(64, vh * 0.075),
     alignItems: "center",
     flexDirection: "row",
     gap: 10,
-    borderRadius: 20,
+    borderRadius: 32,
     borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.14)",
     overflow: "hidden",
