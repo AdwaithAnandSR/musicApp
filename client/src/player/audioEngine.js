@@ -2,7 +2,44 @@ import { createAudioPlaylist, setAudioModeAsync } from "expo-audio";
 
 let isAudioModeConfigured = false;
 let lastMetadataTrackKey = null;
+let activeAudioSessionId = 0;
 const activatedPlaylists = new WeakSet();
+const activeNativeInstances = new Set();
+
+const cleanupNativeInstance = (instance) => {
+  if (!instance) return;
+  activeNativeInstances.delete(instance);
+  try {
+    instance.statusListener?.remove?.();
+  } catch (_) {}
+  try {
+    instance.trackListener?.remove?.();
+  } catch (_) {}
+  const nativePlayer = instance.playlist;
+  if (nativePlayer) {
+    try {
+      nativePlayer.pause?.();
+    } catch (_) {}
+    try {
+      nativePlayer.clearLockScreenControls?.();
+    } catch (_) {}
+    try {
+      nativePlayer.destroy?.();
+    } catch (_) {}
+  }
+};
+
+export const getActiveNativePlayerCount = () => activeNativeInstances.size;
+
+export const destroyAllPlaylistPlayers = ({ cancelPending = true } = {}) => {
+  if (cancelPending) {
+    activeAudioSessionId += 1;
+  }
+  lastMetadataTrackKey = null;
+  for (const instance of Array.from(activeNativeInstances)) {
+    cleanupNativeInstance(instance);
+  }
+};
 
 export const LOCK_SCREEN_OPTIONS = {
   showSeekForward: true,
@@ -123,8 +160,16 @@ export const createPlaylistPlayer = async ({
   updateInterval = 500,
   onStatusUpdate,
   onTrackChanged,
+  sessionId = null,
 }) => {
+  const effectiveSessionId =
+    sessionId !== null ? sessionId : ++activeAudioSessionId;
+
   await ensureBackgroundAudioMode(true);
+  if (effectiveSessionId !== activeAudioSessionId) {
+    return null;
+  }
+
   lastMetadataTrackKey = null;
 
   const playlist = createAudioPlaylist({
@@ -133,30 +178,63 @@ export const createPlaylistPlayer = async ({
     updateInterval,
   });
 
-  const statusListener = playlist.addListener(
-    "playlistStatusUpdate",
-    onStatusUpdate,
-  );
-  const trackListener = playlist.addListener("trackChanged", onTrackChanged);
+  const instance = {
+    playlist,
+    statusListener: null,
+    trackListener: null,
+  };
+  activeNativeInstances.add(instance);
 
-  return { playlist, statusListener, trackListener };
+  instance.statusListener = playlist.addListener(
+    "playlistStatusUpdate",
+    (status) => onStatusUpdate?.(status, instance),
+  );
+  instance.trackListener = playlist.addListener("trackChanged", (event) =>
+    onTrackChanged?.(event, instance),
+  );
+
+  if (effectiveSessionId !== activeAudioSessionId) {
+    cleanupNativeInstance(instance);
+    return null;
+  }
+
+  return {
+    playlist,
+    statusListener: instance.statusListener,
+    trackListener: instance.trackListener,
+    instance,
+  };
 };
 
 /**
- * Removes listeners, clears lock screen controls, and destroys the AudioPlaylist.
+ * Removes listeners, clears lock screen controls, and destroys the AudioPlaylist
+ * along with any tracked native instances so no background players leak.
  */
 export const destroyPlaylistPlayer = ({
   player,
   playbackListener,
   trackChangedListener,
-}) => {
+} = {}) => {
   lastMetadataTrackKey = null;
-  playbackListener?.remove();
-  trackChangedListener?.remove();
+  try {
+    playbackListener?.remove?.();
+  } catch (_) {}
+  try {
+    trackChangedListener?.remove?.();
+  } catch (_) {}
   if (player) {
-    player.pause();
-    player.clearLockScreenControls();
-    player.destroy();
+    try {
+      player.pause?.();
+    } catch (_) {}
+    try {
+      player.clearLockScreenControls?.();
+    } catch (_) {}
+    try {
+      player.destroy?.();
+    } catch (_) {}
+  }
+  for (const instance of Array.from(activeNativeInstances)) {
+    cleanupNativeInstance(instance);
   }
 };
 
@@ -286,7 +364,7 @@ export const computeStatusDeltas = (status, current, currentProg) => {
  */
 export const startPlaylistPlayback = async ({
   tracks,
-  initialIndex,
+  initialIndex = 0,
   track,
   loopMode,
   onStatusUpdate,
@@ -294,21 +372,93 @@ export const startPlaylistPlayback = async ({
   onCreated,
   onActivated,
   onPostStart,
+  shouldAbort,
 }) => {
-  const { playlist, statusListener, trackListener } =
-    await createPlaylistPlayer({
-      tracks,
-      loopMode,
-      onStatusUpdate,
-      onTrackChanged,
-    });
+  const sessionId = ++activeAudioSessionId;
+  destroyAllPlaylistPlayers({ cancelPending: false });
 
-  onCreated({ playlist, statusListener, trackListener });
-  skipTo(playlist, initialIndex);
+  if (shouldAbort?.()) {
+    return { started: false, cancelled: true };
+  }
+
+  let hasSettledInitialIndex = !Number.isFinite(initialIndex) || initialIndex <= 0;
+  let createdInstance = null;
+
+  const guardedStatusUpdate = (status, instance) => {
+    if (sessionId !== activeAudioSessionId || shouldAbort?.()) return;
+    if (createdInstance && instance !== createdInstance) return;
+    if (!activeNativeInstances.has(instance)) return;
+
+    if (!hasSettledInitialIndex && typeof status?.currentIndex === "number") {
+      if (status.currentIndex === initialIndex) {
+        hasSettledInitialIndex = true;
+      } else if (status.currentIndex !== initialIndex + 1) {
+        onStatusUpdate?.({
+          ...status,
+          currentIndex: initialIndex,
+          didJustFinish: false,
+        });
+        return;
+      } else {
+        hasSettledInitialIndex = true;
+      }
+    }
+
+    onStatusUpdate?.(status);
+  };
+
+  const guardedTrackChanged = (event, instance) => {
+    if (sessionId !== activeAudioSessionId || shouldAbort?.()) return;
+    if (createdInstance && instance !== createdInstance) return;
+    if (!activeNativeInstances.has(instance)) return;
+
+    const eventIdx = event?.currentIndex;
+    if (!hasSettledInitialIndex) {
+      if (eventIdx === initialIndex) {
+        hasSettledInitialIndex = true;
+        return;
+      }
+      if (eventIdx !== initialIndex + 1) {
+        return;
+      }
+      hasSettledInitialIndex = true;
+    }
+
+    onTrackChanged?.(event);
+  };
+
+  const created = await createPlaylistPlayer({
+    tracks,
+    loopMode,
+    onStatusUpdate: guardedStatusUpdate,
+    onTrackChanged: guardedTrackChanged,
+    sessionId,
+  });
+
+  if (!created || sessionId !== activeAudioSessionId || shouldAbort?.()) {
+    if (created?.instance) {
+      cleanupNativeInstance(created.instance);
+    }
+    return { started: false, cancelled: true };
+  }
+
+  const { playlist, statusListener, trackListener, instance } = created;
+  createdInstance = instance;
+
+  onCreated?.({ playlist, statusListener, trackListener });
+  if (initialIndex > 0) {
+    skipTo(playlist, initialIndex);
+  }
   play(playlist);
 
-  if (activateLockScreenOnce(playlist, initialIndex, track, false)) {
-    onActivated();
+  if (sessionId !== activeAudioSessionId || shouldAbort?.()) {
+    cleanupNativeInstance(instance);
+    return { started: false, cancelled: true };
   }
-  onPostStart(track);
+
+  if (activateLockScreenOnce(playlist, initialIndex, track, false)) {
+    onActivated?.();
+  }
+  onPostStart?.(track);
+  return { started: true, cancelled: false };
 };

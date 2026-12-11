@@ -1,9 +1,11 @@
-import React, { useRef } from "react";
+import React, { useState } from "react";
 import {
-  Text,
-  StyleSheet,
-  TouchableOpacity,
+  Animated,
   Dimensions,
+  PanResponder,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -94,7 +96,46 @@ const MiniPlayOverlay = ({ eqColor }) => {
 
 const TrackControllerMinView = () => {
   const isFullViewOpen = useStatus((state) => state.isFullViewOpen);
-  const swipeStartPosRef = useRef({});
+  const [dragY] = useState(() => new Animated.Value(0));
+  const [panResponder] = useState(() =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => !useStatus.getState().isFullViewOpen,
+      onMoveShouldSetPanResponderCapture: (_evt, gs) =>
+        !useStatus.getState().isFullViewOpen &&
+        (Math.abs(gs.dx) > 8 || Math.abs(gs.dy) > 8),
+      onMoveShouldSetPanResponder: (_evt, gs) =>
+        !useStatus.getState().isFullViewOpen &&
+        (Math.abs(gs.dx) > 8 || Math.abs(gs.dy) > 8),
+      onPanResponderMove: (_evt, gs) => {
+        if (gs.dy > 0) {
+          dragY.setValue(Math.min(gs.dy, 72));
+        } else {
+          dragY.setValue(0);
+        }
+      },
+      onPanResponderRelease: (_evt, gs) => {
+        if (gs.dy > 45) {
+          dragY.setValue(0);
+          handleSwipe({ dx: gs.dx, dy: gs.dy });
+          return;
+        }
+        Animated.spring(dragY, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start();
+        handleSwipe({ dx: gs.dx, dy: gs.dy });
+      },
+      onPanResponderTerminate: (_evt, gs) => {
+        Animated.spring(dragY, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start();
+        if (gs.dy > 45 || Math.abs(gs.dx) > 90) {
+          handleSwipe({ dx: gs.dx, dy: gs.dy });
+        }
+      },
+    }),
+  );
   const insets = useSafeAreaInsets();
 
   const trackId = usePlayer((state) => getTrackId(state.currentTrack));
@@ -121,19 +162,16 @@ const TrackControllerMinView = () => {
   const bottomOffset = BASE_TAB_BAR_OFFSET + Math.max(insets.bottom, 14);
 
   return (
-    <TouchableOpacity
+    <Animated.View
       pointerEvents={isFullViewOpen ? "none" : "auto"}
-      activeOpacity={0.92}
-      onPressIn={(e) => {
-        swipeStartPosRef.current = {
-          x: e.nativeEvent.pageX,
-          y: e.nativeEvent.pageY,
-        };
-      }}
-      onPressOut={(e) => handleSwipe(e, swipeStartPosRef.current)}
+      {...panResponder.panHandlers}
       style={[
         styles.container,
-        { bottom: bottomOffset, backgroundColor: bgColor },
+        {
+          bottom: bottomOffset,
+          backgroundColor: bgColor,
+          transform: [{ translateY: dragY }],
+        },
       ]}
     >
       <TouchableOpacity
@@ -174,7 +212,7 @@ const TrackControllerMinView = () => {
 
       <MiniTransportControls />
       <MiniProgressBar barColor={eqColor} />
-    </TouchableOpacity>
+    </Animated.View>
   );
 };
 

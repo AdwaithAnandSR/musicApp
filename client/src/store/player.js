@@ -5,6 +5,7 @@ import { useStatus } from "@store/appState.store.js";
 import {
   activateLockScreenOnce,
   computeStatusDeltas,
+  destroyAllPlaylistPlayers,
   destroyPlaylistPlayer,
   ensureBackgroundAudioMode,
   pause as nativePause,
@@ -65,13 +66,15 @@ export const usePlayer = create((set, get) => {
     tracks,
     initialIndex,
     track,
-    { isPlayNextPlayer = false } = {},
+    { isPlayNextPlayer = false, expectedSeqId = null } = {},
   ) =>
     startPlaylistPlayback({
       tracks,
       initialIndex,
       track,
       loopMode: get().getEffectiveLoopMode(),
+      shouldAbort: () =>
+        expectedSeqId !== null && get()._playSeqId !== expectedSeqId,
       onStatusUpdate: (status) => {
         let current = get();
         if (
@@ -264,10 +267,16 @@ export const usePlayer = create((set, get) => {
       });
 
       try {
-        await startPlaylistInstance([track], 0, track, { isPlayNextPlayer: true });
+        const res = await startPlaylistInstance([track], 0, track, {
+          isPlayNextPlayer: true,
+          expectedSeqId: seqId,
+        });
+        if (res?.cancelled) return;
       } catch (err) {
         console.error("playPlayNextTrack: failed to create player", err);
-        get().resetValues();
+        if (get()._playSeqId === seqId) {
+          get().resetValues();
+        }
       }
     },
 
@@ -418,12 +427,16 @@ export const usePlayer = create((set, get) => {
         isActiveForLockScreen: false,
       });
       try {
-        await startPlaylistInstance(queue, index, track, {
+        const res = await startPlaylistInstance(queue, index, track, {
           isPlayNextPlayer: false,
+          expectedSeqId: seqId,
         });
+        if (res?.cancelled) return;
       } catch (err) {
         console.error("playByIndex: failed to create player", err);
-        get().resetValues();
+        if (get()._playSeqId === seqId) {
+          get().resetValues();
+        }
       }
     },
 
@@ -497,11 +510,13 @@ export const usePlayer = create((set, get) => {
     clearPlayer: () => {
       const { player, playbackListener, trackChangedListener } = get();
       clearSleepTimerHandle();
+      set((state) => ({ _playSeqId: state._playSeqId + 1 }));
       destroyPlaylistPlayer({
         player,
         playbackListener,
         trackChangedListener,
       });
+      destroyAllPlaylistPlayers({ cancelPending: true });
       get().updateWidget(null, false, { clearPersisted: true });
       get().resetValues();
     },

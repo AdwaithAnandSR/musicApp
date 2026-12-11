@@ -72,3 +72,35 @@ test("track swipes change content without opening a route", async () => {
   assert.deepEqual(playerCalls, ["next", "prev"]);
   assert.deepEqual(pushedRoutes, []);
 });
+
+test("swipe down invokes clearPlayer for legacy touch events and PanResponder gestures without opening full view", async () => {
+  const { handleSwipe, pushedRoutes, playerCalls, isFullViewOpen } =
+    await loadController();
+
+  // Legacy (e, swipeStartPos) signature: pageY delta > 45
+  await handleSwipe({ nativeEvent: { pageX: 20, pageY: 80 } }, start);
+  // PanResponder { dx, dy } signature: dy > 45
+  await handleSwipe({ dx: 0, dy: 55 });
+  // Horizontal track swipes with PanResponder { dx, dy }
+  await handleSwipe({ dx: 120, dy: 5 });
+  await handleSwipe({ dx: -120, dy: 5 });
+
+  assert.deepEqual(playerCalls, ["clear", "clear", "next", "prev"]);
+  assert.deepEqual(pushedRoutes, []);
+  assert.equal(isFullViewOpen(), false);
+});
+
+test("TrackControllerMinView uses PanResponder for reliable miniplayer swipe-down stop", async () => {
+  const fs = await import("node:fs");
+  const minViewPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../src/components/TrackControllerMinView.jsx",
+  );
+  const src = fs.readFileSync(minViewPath, "utf8");
+
+  assert.match(src, /\bPanResponder\b/);
+  assert.match(src, /PanResponder\.create/);
+  assert.match(src, /onPanResponderRelease/);
+  assert.match(src, /onPanResponderTerminate/);
+  assert.match(src, /panResponder\.panHandlers/);
+});

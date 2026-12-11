@@ -836,6 +836,7 @@ export const advanceNextTrack = async ({
     isLocalPlaylist,
     smartQueueEnabled = false,
     currentTrack,
+    _playSeqId,
   } = getState();
   if (!player) return;
 
@@ -903,6 +904,7 @@ export const advanceNextTrack = async ({
 
       const fresh = getState();
       if (
+        fresh._playSeqId !== _playSeqId ||
         fresh.player !== player ||
         getTrackId(fresh.currentTrack) !== activeTrackId
       ) {
@@ -1166,9 +1168,22 @@ export const executeTrackTransition = ({
   getEffectiveLoopModeFn,
 }) => {
   const state = getState();
-  const isExplicitJump = state._explicitSkipToIndex === currentIndex;
+  const pendingSkipIndex = state._explicitSkipToIndex;
+  if (pendingSkipIndex != null && currentIndex !== pendingSkipIndex) {
+    // Ignore intermediate native indices while an explicit nativeSkipTo is settling
+    return;
+  }
+
+  const isExplicitJump = pendingSkipIndex === currentIndex;
+  const isNaturalNextStep =
+    currentIndex === state.currentTrackIndex + 1 ||
+    (state.currentTrackIndex >= 0 &&
+      state.currentTrackIndex === state.queue.length - 1 &&
+      currentIndex === 0);
+
   if (
     !isExplicitJump &&
+    isNaturalNextStep &&
     !state.isPlayingFromPlayNext &&
     state.repeatMode !== "one" &&
     currentIndex !== state.currentTrackIndex &&
@@ -1349,6 +1364,7 @@ export const executeChangePlaylistAndPlay = async ({
     smartNextTrack: null,
     smartSuggestions: [],
     smartSuggestionsSeedId: null,
+    _explicitSkipToIndex: null,
     currentPlaylistId: playlistId,
     isRandomPlaylist,
     randomSeed,
@@ -1359,6 +1375,7 @@ export const executeChangePlaylistAndPlay = async ({
     currentTrack,
     isPlaying: true,
     isStopped: false,
+    hasEnded: false,
     isWaitingForDownload: false,
   });
   persistPlaybackSession({
@@ -1371,10 +1388,20 @@ export const executeChangePlaylistAndPlay = async ({
   });
 
   try {
-    await startPlaylistInstance(resolvedTracks, initialIndex, currentTrack);
+    const startRes = await startPlaylistInstance(
+      resolvedTracks,
+      initialIndex,
+      currentTrack,
+      { expectedSeqId: seqId },
+    );
+    if (startRes?.cancelled || getState()._playSeqId !== seqId) {
+      return false;
+    }
   } catch (err) {
     console.error("changePlaylistAndPlay: failed to create player", err);
-    resetValues();
+    if (getState()._playSeqId === seqId) {
+      resetValues();
+    }
     return false;
   }
   return true;

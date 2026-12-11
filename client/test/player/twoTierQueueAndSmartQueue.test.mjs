@@ -678,3 +678,381 @@ test("removeFromPlayNext and clearPlayNextQueue update playNextQueue and sync lo
 
   assert.equal(mod.clearPlayNextQueue(harness), false);
 });
+
+const createMockExpoAudio = ({ setAudioModeAsyncImpl } = {}) => {
+  const createdPlaylists = [];
+  const createAudioPlaylist = ({ sources, loop, updateInterval }) => {
+    const listeners = { playlistStatusUpdate: [], trackChanged: [] };
+    const calls = {
+      play: 0,
+      pause: 0,
+      skipTo: [],
+      destroy: 0,
+      clearLockScreenControls: 0,
+      setActiveForLockScreen: [],
+      removedListeners: [],
+    };
+    const instance = {
+      sources,
+      loop,
+      updateInterval,
+      calls,
+      addListener: (event, cb) => {
+        if (!listeners[event]) listeners[event] = [];
+        listeners[event].push(cb);
+        return {
+          remove: () => {
+            calls.removedListeners.push(event);
+          },
+        };
+      },
+      emit: (event, payload) => {
+        for (const cb of listeners[event] || []) {
+          cb(payload);
+        }
+      },
+      play: () => {
+        calls.play += 1;
+      },
+      pause: () => {
+        calls.pause += 1;
+      },
+      skipTo: (idx) => {
+        calls.skipTo.push(idx);
+      },
+      destroy: () => {
+        calls.destroy += 1;
+      },
+      clearLockScreenControls: () => {
+        calls.clearLockScreenControls += 1;
+      },
+      setActiveForLockScreen: (...args) => {
+        calls.setActiveForLockScreen.push(args);
+      },
+      updateLockScreenMetadata: noop,
+    };
+    createdPlaylists.push(instance);
+    return instance;
+  };
+
+  return {
+    createdPlaylists,
+    expoAudio: {
+      createAudioPlaylist,
+      setAudioModeAsync: setAudioModeAsyncImpl || (async () => {}),
+    },
+  };
+};
+
+test("startPlaylistPlayback normalizes pre-seek index 0 status and ignores premature trackChanged until initialIndex settles", async () => {
+  const { createdPlaylists, expoAudio } = createMockExpoAudio();
+  const audioEngine = await loadPlayerModule(audioEnginePath, {
+    "expo-audio": expoAudio,
+  });
+
+  const statusUpdates = [];
+  const trackChanges = [];
+  const tracks = [
+    { id: "a", title: "A", url: "https://a" },
+    { id: "b", title: "B", url: "https://b" },
+    { id: "c", title: "C", url: "https://c" },
+    { id: "d", title: "D", url: "https://d" },
+  ];
+
+  const result = await audioEngine.startPlaylistPlayback({
+    tracks,
+    initialIndex: 2,
+    track: tracks[2],
+    loopMode: "none",
+    onStatusUpdate: (status) => statusUpdates.push(status),
+    onTrackChanged: (event) => trackChanges.push(event),
+  });
+
+  assert.equal(result.started, true);
+  assert.equal(result.cancelled, false);
+  assert.equal(createdPlaylists.length, 1);
+  const native = createdPlaylists[0];
+  assert.deepEqual(Array.from(native.calls.skipTo), [2]);
+  assert.equal(native.calls.play, 1);
+
+  // Native emits initial index 0 before skipTo(2) settles -> must NOT fire transition to 0
+  native.emit("trackChanged", { currentIndex: 0 });
+  assert.equal(trackChanges.length, 0);
+
+  // Pre-seek statusUpdate with index 0 & didJustFinish: true is normalized to initialIndex 2
+  native.emit("playlistStatusUpdate", {
+    currentIndex: 0,
+    playing: true,
+    didJustFinish: true,
+  });
+  assert.equal(statusUpdates.length, 1);
+  assert.equal(statusUpdates[0].currentIndex, 2);
+  assert.equal(statusUpdates[0].didJustFinish, false);
+
+  // Once native emits trackChanged(2), initialIndex is settled without spuriously notifying store
+  native.emit("trackChanged", { currentIndex: 2 });
+  assert.equal(trackChanges.length, 0);
+
+  // Subsequent natural advance to index 3 flows through normally
+  native.emit("trackChanged", { currentIndex: 3 });
+  assert.equal(trackChanges.length, 1);
+  assert.equal(trackChanges[0].currentIndex, 3);
+
+  audioEngine.destroyAllPlaylistPlayers({ cancelPending: true });
+});
+
+test("executeTrackTransition ignores pre-seek index 0 when _explicitSkipToIndex is pending and does not divert to Smart Queue on non-next index", async () => {
+  let suggestedCalls = 0;
+  const { mod } = await loadQueueManager();
+
+  // Case 1: 3-track queue with _explicitSkipToIndex = 2 (tapped last track) receiving stale index 0
+  const pendingHarness = createHarness({
+    currentTrackIndex: 2,
+    currentTrackId: "c",
+    currentTrack: { id: "c", title: "Track C", url: "https://c" },
+    _explicitSkipToIndex: 2,
+    smartQueueEnabled: true,
+    queue: [
+      { id: "a", title: "Track A", url: "https://a" },
+      { id: "b", title: "Track B", url: "https://b" },
+      { id: "c", title: "Track C", url: "https://c" },
+    ],
+  });
+
+  mod.executeTrackTransition({
+    currentIndex: 0,
+    ...pendingHarness,
+    setProgress: noop,
+    resetShowLyrics: noop,
+    updateWidget: noop,
+    loadTrackLyrics: noop,
+    fetchSuggestedNext: async () => {
+      suggestedCalls += 1;
+      return { songs: [{ id: "smart1", title: "Smart", url: "https://s1" }] };
+    },
+  });
+
+  assert.equal(pendingHarness.getState().currentTrackIndex, 2);
+  assert.equal(pendingHarness.getState().currentTrackId, "c");
+  assert.equal(suggestedCalls, 0);
+
+  // Case 2: 5-track queue at index 2 (not last track) with smartQueueEnabled: true receiving index 0
+  // does NOT divert to Smart Queue playback (advanceNextTrack is not triggered)
+  const midHarness = createHarness({
+    currentTrackIndex: 2,
+    currentTrackId: "c",
+    currentTrack: { id: "c", title: "Track C", url: "https://c" },
+    _explicitSkipToIndex: null,
+    smartQueueEnabled: true,
+    queue: [
+      { id: "a", title: "Track A", url: "https://a" },
+      { id: "b", title: "Track B", url: "https://b" },
+      { id: "c", title: "Track C", url: "https://c" },
+      { id: "d", title: "Track D", url: "https://d" },
+      { id: "e", title: "Track E", url: "https://e" },
+    ],
+  });
+
+  mod.executeTrackTransition({
+    currentIndex: 0,
+    ...midHarness,
+    setProgress: noop,
+    resetShowLyrics: noop,
+    updateWidget: noop,
+    loadTrackLyrics: noop,
+    fetchSuggestedNext: async () => {
+      suggestedCalls += 1;
+      return { songs: [{ id: "smart2", title: "Smart2", url: "https://s2" }] };
+    },
+  });
+
+  assert.equal(midHarness.playedPlayNextTracks.length, 0);
+  assert.equal(midHarness.getState().currentTrackId, "a");
+});
+
+test("rapid startPlaylistPlayback, aborted startups, and destroyAllPlaylistPlayers never leak native instances", async () => {
+  let resolveMode;
+  const firstModeGate = new Promise((resolve) => {
+    resolveMode = resolve;
+  });
+  let modeCallCount = 0;
+  const { createdPlaylists, expoAudio } = createMockExpoAudio({
+    setAudioModeAsyncImpl: () => {
+      modeCallCount += 1;
+      if (modeCallCount === 1) return firstModeGate;
+      return Promise.resolve();
+    },
+  });
+  const audioEngine = await loadPlayerModule(audioEnginePath, {
+    "expo-audio": expoAudio,
+  });
+
+  const trackA = { id: "a", title: "A", url: "https://a" };
+  const trackB = { id: "b", title: "B", url: "https://b" };
+  const trackC = { id: "c", title: "C", url: "https://c" };
+
+  // Start playback 1 while ensureBackgroundAudioMode is still pending
+  const staleStart = audioEngine.startPlaylistPlayback({
+    tracks: [trackA],
+    initialIndex: 0,
+    track: trackA,
+    loopMode: "none",
+  });
+
+  // Immediately supersede with playback 2
+  const activeStart = await audioEngine.startPlaylistPlayback({
+    tracks: [trackB],
+    initialIndex: 0,
+    track: trackB,
+    loopMode: "none",
+  });
+
+  resolveMode();
+  const staleResult = await staleStart;
+
+  assert.equal(staleResult.started, false);
+  assert.equal(staleResult.cancelled, true);
+  assert.equal(activeStart.started, true);
+  assert.equal(activeStart.cancelled, false);
+  assert.equal(createdPlaylists.length, 1);
+  assert.equal(audioEngine.getActiveNativePlayerCount(), 1);
+
+  // Start playback 3 that aborts right after native playlist creation (inside onCreated)
+  let abortThird = false;
+  const abortedAfterCreate = await audioEngine.startPlaylistPlayback({
+    tracks: [trackC],
+    initialIndex: 0,
+    track: trackC,
+    loopMode: "none",
+    shouldAbort: () => abortThird,
+    onCreated: () => {
+      abortThird = true;
+    },
+  });
+
+  assert.equal(abortedAfterCreate.started, false);
+  assert.equal(abortedAfterCreate.cancelled, true);
+  assert.equal(audioEngine.getActiveNativePlayerCount(), 0);
+
+  // Destroy all remaining tracked players cleanly and verify stale events are ignored
+  let postDestroyStatusCount = 0;
+  await audioEngine.startPlaylistPlayback({
+    tracks: [trackA],
+    initialIndex: 0,
+    track: trackA,
+    loopMode: "none",
+    onStatusUpdate: () => {
+      postDestroyStatusCount += 1;
+    },
+  });
+  assert.equal(audioEngine.getActiveNativePlayerCount(), 1);
+
+  audioEngine.destroyAllPlaylistPlayers({ cancelPending: true });
+  assert.equal(audioEngine.getActiveNativePlayerCount(), 0);
+
+  for (const native of createdPlaylists) {
+    assert.ok(native.calls.pause >= 1);
+    assert.ok(native.calls.clearLockScreenControls >= 1);
+    assert.ok(native.calls.destroy >= 1);
+    assert.deepEqual(Array.from(native.calls.removedListeners).sort(), [
+      "playlistStatusUpdate",
+      "trackChanged",
+    ]);
+  }
+
+  createdPlaylists.at(-1).emit("playlistStatusUpdate", { currentIndex: 0, playing: true });
+  assert.equal(postDestroyStatusCount, 0);
+});
+
+test("store clearPlayer cancels pending audio sessions, destroys all native players, and bumps _playSeqId", async () => {
+  const destroyAllCalls = [];
+  const destroySingleCalls = [];
+
+  const audioEngineStub = {
+    activateLockScreenOnce: () => false,
+    computeStatusDeltas: () => ({ updates: {}, progUpdates: {}, playingChanged: false, ended: false }),
+    destroyAllPlaylistPlayers: (opts) => destroyAllCalls.push(opts),
+    destroyPlaylistPlayer: (opts) => destroySingleCalls.push(opts),
+    ensureBackgroundAudioMode: async () => {},
+    pause: noop,
+    play: noop,
+    resetLockScreenTracking: noop,
+    seekTo: noop,
+    setLoopMode: noop,
+    setPlaybackRate: noop,
+    skipTo: noop,
+    startPlaylistPlayback: async () => ({ started: false, cancelled: true }),
+    // Imports also used by sibling ./queueManager.js & ./trackNormalizer.js
+    appendSources: noop,
+    isSameMetadataTrackKey: () => false,
+    next: noop,
+    previous: noop,
+    reconcileNativeTail: noop,
+    removeSourcesAtIndices: noop,
+    swapSourceAt: noop,
+    updateLockScreenMetadataIfChanged: () => ({ activated: false }),
+  };
+
+  const { usePlayer } = await loadPlayerModule(playerStorePath, {
+    zustand: {
+      create: (initializer) => {
+        let state;
+        const set = (update) => {
+          const patch = typeof update === "function" ? update(state) : update;
+          if (!patch || patch === state) return;
+          state = { ...state, ...patch };
+        };
+        const get = () => state;
+        state = initializer(set, get);
+        return { getState: get, setState: set };
+      },
+    },
+    "@services/storage.js": {
+      getSmartQueueEnabled: () => false,
+      saveLastPlaybackSession: noop,
+      setSmartQueueEnabled: noop,
+      storage: { set: noop, delete: noop },
+    },
+    "@store/appState.store.js": {
+      useStatus: { getState: () => ({}) },
+      useDownloadStatus: { getState: () => ({ downloadingPlaylists: {} }) },
+    },
+    "@services/downloads/downloadService": {
+      getDownloadedSongs: async () => [],
+      getLocalSongInfo: async () => null,
+    },
+    "@services/queryClient": { default: {} },
+    "@services/lyricsService.js": { getLyricsForTrack: async () => null },
+    "../player/audioEngine.js": audioEngineStub,
+    "./audioEngine.js": audioEngineStub,
+  });
+
+  const mockPlayer = { id: "native" };
+  const mockPlaybackListener = { remove: noop };
+  const mockTrackListener = { remove: noop };
+
+  usePlayer.setState({
+    _playSeqId: 4,
+    player: mockPlayer,
+    playbackListener: mockPlaybackListener,
+    trackChangedListener: mockTrackListener,
+    isPlaying: true,
+    isStopped: false,
+    currentTrackIndex: 2,
+    currentTrackId: "track-2",
+    currentTrack: { id: "track-2", title: "Track 2" },
+  });
+
+  usePlayer.getState().clearPlayer();
+
+  const after = usePlayer.getState();
+  assert.equal(after._playSeqId, 5);
+  assert.equal(after.player, null);
+  assert.equal(after.isPlaying, false);
+  assert.equal(after.isStopped, true);
+  assert.equal(after.currentTrack, null);
+  assert.equal(destroySingleCalls.length, 1);
+  assert.equal(destroySingleCalls[0].player, mockPlayer);
+  assert.equal(destroyAllCalls.length, 1);
+  assert.equal(destroyAllCalls[0].cancelPending, true);
+});
