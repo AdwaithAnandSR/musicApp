@@ -4,6 +4,7 @@ import {
     Alert,
     View,
     Modal,
+    Pressable,
     Text,
     TextInput,
     TouchableOpacity,
@@ -13,6 +14,7 @@ import {
     Platform,
     ScrollView
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import axios from "@services/axios.js";
@@ -22,6 +24,7 @@ import CookieManager from "@preeternal/react-native-cookie-manager";
 import { getToken } from "@services/storage.js";
 
 const Youtube = () => {
+    const insets = useSafeAreaInsets();
     const webviewRef = useRef(null);
     const [canGoBack, setCanGoBack] = useState(false);
     const [currentUrl, setCurrentUrl] = useState("https://m.youtube.com/");
@@ -159,7 +162,13 @@ const Youtube = () => {
             />
 
             {/* Floating Action Button */}
-            <TouchableOpacity style={styles.fab} onPress={handleOpenModal}>
+            <TouchableOpacity
+                style={[styles.fab, { bottom: Math.max(insets.bottom + 24, 32) }]}
+                onPress={handleOpenModal}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="Download current YouTube URL"
+            >
                 <Ionicons name="download-outline" size={24} color="white" />
             </TouchableOpacity>
 
@@ -174,12 +183,39 @@ const Youtube = () => {
                     behavior={Platform.OS === "ios" ? "padding" : "height"}
                     style={styles.modalContainer}
                 >
-                    <View style={styles.modalContent}>
-                        <Text style={styles.modalTitle}>
-                            Download from YouTube
-                        </Text>
+                    <Pressable
+                        style={styles.modalBackdrop}
+                        onPress={() => !isLoading && setModalVisible(false)}
+                    >
+                        <Pressable
+                            style={styles.modalContent}
+                            onPress={(e) => e.stopPropagation()}
+                        >
+                            <View style={styles.modalHeader}>
+                                <Text style={styles.modalTitle}>
+                                    Download from YouTube
+                                </Text>
+                                <TouchableOpacity
+                                    onPress={() => setModalVisible(false)}
+                                    disabled={isLoading}
+                                    hitSlop={{
+                                        top: 8,
+                                        bottom: 8,
+                                        left: 8,
+                                        right: 8
+                                    }}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Close YouTube download modal"
+                                    style={styles.closeModalBtn}
+                                >
+                                    <Ionicons name="close" size={18} color="#cbd5e1" />
+                                </TouchableOpacity>
+                            </View>
 
-                        <ScrollView showsVerticalScrollIndicator={false}>
+                            <ScrollView
+                                showsVerticalScrollIndicator={false}
+                                keyboardShouldPersistTaps="handled"
+                            >
                             <Text style={styles.label}>URL</Text>
                             <TextInput
                                 style={styles.input}
@@ -234,6 +270,8 @@ const Youtube = () => {
                                 style={[styles.button, styles.cancelButton]}
                                 onPress={() => setModalVisible(false)}
                                 disabled={isLoading}
+                                accessibilityRole="button"
+                                accessibilityLabel="Cancel download"
                             >
                                 <Text style={styles.buttonText}>Cancel</Text>
                             </TouchableOpacity>
@@ -241,6 +279,8 @@ const Youtube = () => {
                                 style={[styles.button, styles.submitButton]}
                                 onPress={handleDownload}
                                 disabled={isLoading}
+                                accessibilityRole="button"
+                                accessibilityLabel="Start YouTube download"
                             >
                                 {isLoading ? (
                                     <ActivityIndicator color="white" />
@@ -251,7 +291,8 @@ const Youtube = () => {
                                 )}
                             </TouchableOpacity>
                         </View>
-                    </View>
+                        </Pressable>
+                    </Pressable>
                 </KeyboardAvoidingView>
             </Modal>
         </View>
@@ -276,24 +317,43 @@ const styles = StyleSheet.create({
         shadowRadius: 3
     },
     modalContainer: {
+        flex: 1
+    },
+    modalBackdrop: {
         flex: 1,
         justifyContent: "center",
         alignItems: "center",
-        backgroundColor: "rgba(0, 0, 0, 0.7)"
+        backgroundColor: "rgba(0, 0, 0, 0.72)",
+        paddingHorizontal: 16
     },
     modalContent: {
-        width: "90%",
-        backgroundColor: "#1e1e1e",
-        borderRadius: 15,
+        width: "100%",
+        maxWidth: 400,
+        backgroundColor: "#141418",
+        borderRadius: 18,
         padding: 20,
-        maxHeight: "80%"
+        maxHeight: "82%",
+        borderWidth: 1,
+        borderColor: "rgba(255,255,255,0.12)"
+    },
+    modalHeader: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        marginBottom: 16
+    },
+    closeModalBtn: {
+        width: 30,
+        height: 30,
+        borderRadius: 15,
+        backgroundColor: "rgba(255,255,255,0.08)",
+        alignItems: "center",
+        justifyContent: "center"
     },
     modalTitle: {
-        fontSize: 20,
+        fontSize: 19,
         fontWeight: "bold",
-        color: "white",
-        marginBottom: 20,
-        textAlign: "center"
+        color: "white"
     },
     label: {
         color: "#ccc",

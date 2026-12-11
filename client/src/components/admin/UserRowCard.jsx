@@ -5,6 +5,7 @@ import {
     TouchableOpacity,
     View,
 } from "react-native";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 
 const PINK = "#f9c1e9";
 
@@ -46,8 +47,24 @@ const UserRowCard = ({ item, isBusy, onVerify, onDelete }) => {
                                     : styles.badgePending,
                             ]}
                         >
-                            <Text style={styles.badgeText}>
-                                {item.isVerified ? "✓ verified" : "⏳ pending"}
+                            <Ionicons
+                                name={
+                                    item.isVerified
+                                        ? "checkmark-circle-outline"
+                                        : "time-outline"
+                                }
+                                size={11}
+                                color={item.isVerified ? "#4ade80" : "#fbbf24"}
+                            />
+                            <Text
+                                style={[
+                                    styles.badgeText,
+                                    item.isVerified
+                                        ? styles.badgeTextVerified
+                                        : styles.badgeTextPending,
+                                ]}
+                            >
+                                {item.isVerified ? "verified" : "pending"}
                             </Text>
                         </View>
                     </View>
@@ -68,6 +85,12 @@ const UserRowCard = ({ item, isBusy, onVerify, onDelete }) => {
                                         ? styles.btnUnverify
                                         : styles.btnVerify,
                                 ]}
+                                accessibilityRole="button"
+                                accessibilityLabel={
+                                    item.isVerified
+                                        ? `Unverify ${item.username}`
+                                        : `Verify ${item.username}`
+                                }
                                 onPress={() =>
                                     onVerify(item._id, item.isVerified)
                                 }
@@ -78,6 +101,8 @@ const UserRowCard = ({ item, isBusy, onVerify, onDelete }) => {
                             </TouchableOpacity>
                             <TouchableOpacity
                                 style={[styles.actionBtn, styles.btnDelete]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Remove ${item.username}`}
                                 onPress={() =>
                                     onDelete(item._id, item.username)
                                 }
@@ -145,6 +170,9 @@ const styles = StyleSheet.create({
         flexWrap: "wrap",
     },
     badge: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
         paddingHorizontal: 8,
         paddingVertical: 2,
         borderRadius: 8,
@@ -160,6 +188,8 @@ const styles = StyleSheet.create({
         textTransform: "uppercase",
         letterSpacing: 0.5,
     },
+    badgeTextVerified: { color: "#86efac" },
+    badgeTextPending: { color: "#fcd34d" },
     busyLoader: {
         marginLeft: 12,
     },

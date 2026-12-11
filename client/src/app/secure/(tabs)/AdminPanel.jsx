@@ -1,19 +1,23 @@
 import React, { useState, useCallback } from "react";
 import {
-    View,
-    Text,
-    TouchableOpacity,
     ActivityIndicator,
-    StyleSheet,
     Alert,
     RefreshControl,
     StatusBar,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { FlashList } from "@shopify/flash-list";
 import { useFocusEffect, router } from "expo-router";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
 
 import AdminFilterBar from "@components/admin/AdminFilterBar.jsx";
 import UserRowCard from "@components/admin/UserRowCard.jsx";
+import ListFeedbackState from "@components/ListFeedbackState.jsx";
+import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 import { fetchAllUsers } from "@controllers/admin.js";
 import {
     confirmAndRemoveUser,
@@ -27,15 +31,18 @@ const AdminPanel = () => {
     const [users, setUsers] = useState([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    const [loadError, setLoadError] = useState("");
     const [filter, setFilter] = useState("All");
     const [actionInProgress, setActionInProgress] = useState(null);
 
-    const loadUsers = async (isRefresh = false) => {
+    const loadUsers = useCallback(async (isRefresh = false) => {
         if (isRefresh) {
             setRefreshing(true);
         } else {
             setLoading(true);
         }
+        setLoadError("");
+
         let data = null;
         let loadErr = null;
         try {
@@ -45,18 +52,18 @@ const AdminPanel = () => {
         }
 
         if (loadErr) {
-            Alert.alert(
-                "Error",
-                loadErr?.response?.data?.message || "Failed to load users.",
-            );
+            const msg = loadErr?.response?.data?.message || "Failed to load users.";
+            setLoadError(msg);
+            if (isRefresh) {
+                Alert.alert("Error", msg);
+            }
         } else {
             setUsers(Array.isArray(data) ? data : []);
         }
         setLoading(false);
         setRefreshing(false);
-    };
+    }, []);
 
-    // Reload every time the screen comes into focus
     useFocusEffect(
         useCallback(() => {
             loadUsers();
@@ -94,26 +101,41 @@ const AdminPanel = () => {
     const pendingCount = users.filter((u) => !u.isVerified).length;
 
     return (
-        <View style={styles.container}>
+        <SafeAreaView style={styles.container}>
             <StatusBar barStyle="light-content" />
 
-            {/* Header */}
             <View style={styles.header}>
                 <View style={styles.headerTopRow}>
                     <Text style={styles.headerTitle}>Admin Panel</Text>
                     <View style={styles.headerActions}>
                         <TouchableOpacity
-                            style={styles.youtubeBtn}
+                            style={styles.colorsBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open Color Extractor"
                             onPress={() =>
                                 router.push("/secure/others/ColorExtractor")
                             }
                         >
-                            <Text style={styles.youtubeBtnText}>Colors</Text>
+                            <Ionicons
+                                name="color-palette-outline"
+                                size={14}
+                                color={PINK}
+                            />
+                            <Text style={styles.colorsBtnText}>Colors</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                             style={styles.youtubeBtn}
-                            onPress={() => router.push("/secure/others/Youtube")}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open YouTube Downloader"
+                            onPress={() =>
+                                router.push("/secure/others/Youtube")
+                            }
                         >
+                            <Ionicons
+                                name="logo-youtube"
+                                size={14}
+                                color="#ffffff"
+                            />
                             <Text style={styles.youtubeBtnText}>YouTube</Text>
                         </TouchableOpacity>
                     </View>
@@ -129,7 +151,6 @@ const AdminPanel = () => {
                 </Text>
             </View>
 
-            {/* Filter tabs */}
             <AdminFilterBar
                 filters={FILTERS}
                 activeFilter={filter}
@@ -137,15 +158,30 @@ const AdminPanel = () => {
                 onSelectFilter={setFilter}
             />
 
-            {/* List */}
             {loading ? (
                 <View style={styles.centered}>
                     <ActivityIndicator color={PINK} size="large" />
                 </View>
+            ) : loadError && users.length === 0 ? (
+                <View style={styles.centered}>
+                    <ListFeedbackState
+                        isError={true}
+                        title="Couldn't load users"
+                        subtitle={loadError}
+                        onRetry={() => loadUsers()}
+                    />
+                </View>
             ) : filtered.length === 0 ? (
                 <View style={styles.centered}>
-                    <Text style={styles.emptyIcon}>👤</Text>
-                    <Text style={styles.emptyText}>No users found</Text>
+                    <ListFeedbackState
+                        icon="people-outline"
+                        title="No users found"
+                        subtitle={
+                            filter === "All"
+                                ? undefined
+                                : `No ${filter.toLowerCase()} users.`
+                        }
+                    />
                 </View>
             ) : (
                 <FlashList
@@ -160,6 +196,7 @@ const AdminPanel = () => {
                             onDelete={handleDelete}
                         />
                     )}
+                    ListFooterComponent={<MiniPlayerSpacer />}
                     contentContainerStyle={styles.list}
                     refreshControl={
                         <RefreshControl
@@ -170,7 +207,7 @@ const AdminPanel = () => {
                     }
                 />
             )}
-        </View>
+        </SafeAreaView>
     );
 };
 
@@ -180,9 +217,9 @@ const styles = StyleSheet.create({
         backgroundColor: "#000",
     },
     header: {
-        paddingTop: 56,
+        paddingTop: 12,
         paddingHorizontal: 20,
-        paddingBottom: 16,
+        paddingBottom: 14,
         borderBottomWidth: 1,
         borderBottomColor: "#111",
     },
@@ -198,15 +235,34 @@ const styles = StyleSheet.create({
     },
     headerTitle: {
         color: PINK,
-        fontSize: 26,
+        fontSize: 24,
         fontWeight: "800",
-        letterSpacing: 0.5,
+        letterSpacing: 0.4,
+    },
+    colorsBtn: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        backgroundColor: "#1e1620",
+        borderWidth: 1,
+        borderColor: "rgba(249, 193, 233, 0.32)",
+        paddingHorizontal: 11,
+        paddingVertical: 7,
+        borderRadius: 10,
+    },
+    colorsBtnText: {
+        color: PINK,
+        fontWeight: "bold",
+        fontSize: 12,
     },
     youtubeBtn: {
-        backgroundColor: "#FF0000",
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 8,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        backgroundColor: "#cc0000",
+        paddingHorizontal: 11,
+        paddingVertical: 7,
+        borderRadius: 10,
     },
     youtubeBtnText: {
         color: "#fff",
@@ -214,7 +270,7 @@ const styles = StyleSheet.create({
         fontSize: 12,
     },
     headerSub: {
-        color: "#555",
+        color: "#8e8e93",
         fontSize: 13,
         marginTop: 4,
     },
@@ -228,10 +284,7 @@ const styles = StyleSheet.create({
         flex: 1,
         justifyContent: "center",
         alignItems: "center",
-        gap: 12,
     },
-    emptyIcon: { fontSize: 42 },
-    emptyText: { color: "#444", fontSize: 15 },
 });
 
 export default AdminPanel;

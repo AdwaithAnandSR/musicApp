@@ -272,3 +272,44 @@ test("Subscreens expose HeaderBackButton and scrollable screens render ListFeedb
     );
     assert.ok(tabLayoutSrc.includes('labelVisibilityMode="unlabeled"'));
 });
+
+test("Download modals wrap inputs safely, AdminPanel uses MiniPlayerSpacer + Ionicons, and Youtube uses safe insets", () => {
+    for (const rel of [
+        "components/playlists/DownloadOptionsModal.jsx",
+        "components/playlists/DestinationPickerModal.jsx",
+    ]) {
+        const src = fs.readFileSync(path.join(srcDir, rel), "utf8");
+        assert.ok(src.includes("KeyboardAvoidingView"), `${rel} missing KAV`);
+        assert.ok(src.includes('keyboardShouldPersistTaps="handled"'), `${rel} missing persist taps`);
+    }
+
+    const destSrc = fs.readFileSync(
+        path.join(srcDir, "components/playlists/DestinationPickerModal.jsx"),
+        "utf8",
+    );
+    assert.ok(destSrc.includes("setPlaylistName(defaultName)"));
+
+    const adminSrc = fs.readFileSync(
+        path.join(srcDir, "app/secure/(tabs)/AdminPanel.jsx"),
+        "utf8",
+    );
+    assert.ok(adminSrc.includes("MiniPlayerSpacer"));
+    assert.ok(adminSrc.includes("ListFeedbackState"));
+    assert.ok(adminSrc.includes("SafeAreaView"));
+    assert.equal(adminSrc.includes("👤"), false);
+
+    const userRowSrc = fs.readFileSync(
+        path.join(srcDir, "components/admin/UserRowCard.jsx"),
+        "utf8",
+    );
+    assert.ok(userRowSrc.includes("Ionicons"));
+    assert.equal(userRowSrc.includes("✓ verified"), false);
+    assert.equal(userRowSrc.includes("⏳ pending"), false);
+
+    const youtubeSrc = fs.readFileSync(
+        path.join(srcDir, "app/secure/others/Youtube.jsx"),
+        "utf8",
+    );
+    assert.ok(youtubeSrc.includes("useSafeAreaInsets"));
+    assert.ok(youtubeSrc.includes('keyboardShouldPersistTaps="handled"'));
+});
