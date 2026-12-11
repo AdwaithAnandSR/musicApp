@@ -22,26 +22,26 @@ import Animated, {
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 import ExpoBottomSheet from "@components/ExpoBottomSheet.jsx";
-import { fetchSuggestedNext } from "@controllers/song.controller.js";
 import Toast from "@services/Toast.js";
 import { usePlayer } from "@store/player";
-import { getTrackId, normalizeTracks } from "../../player/trackNormalizer.js";
+import { getTrackId } from "../../player/trackNormalizer.js";
 import {
   RECOMMENDED_BAR_HEIGHT,
-  buildTrackExcludeIds,
+  buildRecommendedSheetRows,
   formatRecommendedArtist,
   pickHighlightedRecommendation,
 } from "./fullViewLayout.js";
 
+const EMPTY_ARRAY = [];
 const DEFAULT_ARTWORK = require("@assets/images/images.jpeg");
 const { height: vh } = Dimensions.get("window");
 
-const RecommendationTrackRow = ({ item, rightElement }) => {
+const RecommendationTrackRow = ({ item, rightElement, featured = false }) => {
   const cover = item?.cover || item?.artwork;
   const artist = formatRecommendedArtist(item);
 
   return (
-    <View style={styles.sheetRow}>
+    <View style={[styles.sheetRow, featured && styles.smartPickRow]}>
       <Image
         source={cover ? { uri: cover } : DEFAULT_ARTWORK}
         contentFit="cover"
@@ -79,75 +79,6 @@ const PlayNextBadgeButton = ({ isQueued, onPress, accessibilityLabel }) => (
   </TouchableOpacity>
 );
 
-const buildSheetRows = (
-  playNextQueue,
-  recommendations,
-  queuedIdSet,
-  queue = [],
-  currentTrackIndex = -1,
-) => {
-  const rows = [];
-  if (playNextQueue.length > 0) {
-    rows.push({
-      type: "playNextHeader",
-      key: "header-play-next",
-      title: `Playing Next (${playNextQueue.length})`,
-    });
-    playNextQueue.forEach((item, idx) => {
-      const id = getTrackId(item) || idx;
-      rows.push({
-        type: "playNext",
-        key: `pn-${id}-${idx}`,
-        item,
-        trackId: id,
-        order: idx + 1,
-      });
-    });
-  }
-
-  if (recommendations.length > 0) {
-    rows.push({
-      type: "header",
-      key: "header-suggestions",
-      title:
-        playNextQueue.length > 0 ? "More Suggestions" : "Up Next Suggestions",
-    });
-
-    recommendations.forEach((item, idx) => {
-      const id = getTrackId(item) || idx;
-      rows.push({
-        type: "suggestion",
-        key: `rec-${id}-${idx}`,
-        item,
-        isQueued: Boolean(id && queuedIdSet.has(id)),
-      });
-    });
-  }
-
-  const upcomingStart = currentTrackIndex >= 0 ? currentTrackIndex + 1 : 0;
-  const upcomingSlice = Array.isArray(queue)
-    ? queue.slice(upcomingStart, upcomingStart + 15)
-    : [];
-  if (upcomingSlice.length > 0) {
-    rows.push({
-      type: "header",
-      key: "header-queue",
-      title: `In Queue (${queue.length - upcomingStart})`,
-    });
-    upcomingSlice.forEach((item, offset) => {
-      const id = getTrackId(item) || offset;
-      rows.push({
-        type: "queue",
-        key: `q-${id}-${upcomingStart + offset}`,
-        item,
-        queueIndex: upcomingStart + offset,
-      });
-    });
-  }
-
-  return rows;
-};
-
 const SmartQueueSheetSubtitle = () => {
   const smartQueueEnabled = usePlayer((state) =>
     Boolean(state.smartQueueEnabled),
@@ -155,7 +86,7 @@ const SmartQueueSheetSubtitle = () => {
   return (
     <Text style={styles.sheetSubtitle}>
       {smartQueueEnabled
-        ? "Smart Queue active · Tap + Next to prioritize"
+        ? "Smart Queue active · Best match plays automatically next"
         : "Tap + Next to play right after current track"}
     </Text>
   );
@@ -165,28 +96,54 @@ const QueueModalListBody = ({
   recommendations,
   playNextQueue,
   queuedIdSet,
+  smartQueueEnabled,
+  smartNextTrack,
   onPlayNext,
   onRemovePlayNext,
   onClearPlayNext,
+  onPlaySmartPick,
   onJumpToQueueIndex,
 }) => {
   const queue = usePlayer((state) => state.queue);
   const currentTrackIndex = usePlayer((state) => state.currentTrackIndex);
 
-  const sheetRows = buildSheetRows(
+  const sheetRows = buildRecommendedSheetRows({
     playNextQueue,
     recommendations,
     queuedIdSet,
     queue,
     currentTrackIndex,
-  );
+    smartQueueEnabled,
+    smartNextTrack,
+  });
   const listHeight = Math.min(
     Math.round(vh * 0.56),
     Math.max(160, sheetRows.length * 64 + 12),
   );
 
   const renderSheetRow = ({ item: row }) => {
-    
+    if (row.type === "smartPick") {
+      return (
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => onPlaySmartPick?.(row.item)}
+          accessibilityRole="button"
+          accessibilityLabel={`Play best pick ${row.item?.title || "track"} now`}
+        >
+          <RecommendationTrackRow
+            featured={true}
+            item={row.item}
+            rightElement={
+              <View style={styles.autoNextPill}>
+                <Ionicons name="sparkles" size={12} color="#22c55e" />
+                <Text style={styles.autoNextText}>Auto Next</Text>
+              </View>
+            }
+          />
+        </TouchableOpacity>
+      );
+    }
+
     if (row.type === "playNextHeader") {
       return (
         <View style={styles.sectionHeaderRow}>
@@ -260,8 +217,6 @@ const QueueModalListBody = ({
     );
   };
 
-  
-
   return (
     <View style={[styles.sheetListFrame, { height: listHeight }]}>
       <FlashList
@@ -296,10 +251,13 @@ const RecommendationsModal = ({
   recommendations,
   playNextQueue,
   queuedIdSet,
+  smartQueueEnabled,
+  smartNextTrack,
   sheetFeedback,
   onPlayNext,
   onRemovePlayNext,
   onClearPlayNext,
+  onPlaySmartPick,
   onJumpToQueueIndex,
 }) => {
   const sheetRef = useRef(null);
@@ -341,9 +299,14 @@ const RecommendationsModal = ({
             recommendations={recommendations}
             playNextQueue={playNextQueue}
             queuedIdSet={queuedIdSet}
+            smartQueueEnabled={smartQueueEnabled}
+            smartNextTrack={smartNextTrack}
             onPlayNext={onPlayNext}
             onRemovePlayNext={onRemovePlayNext}
             onClearPlayNext={onClearPlayNext}
+            onPlaySmartPick={() => {
+              sheetRef.current?.close(() => onPlaySmartPick?.());
+            }}
             onJumpToQueueIndex={(idx) => {
               sheetRef.current?.close(() => onJumpToQueueIndex(idx));
             }}
@@ -355,16 +318,31 @@ const RecommendationsModal = ({
 };
 
 const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
-  const [recommendations, setRecommendations] = useState([]);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [sheetFeedback, setSheetFeedback] = useState("");
 
-  const recommendationsCacheRef = useRef(new Map());
   const feedbackTimerRef = useRef(null);
   const lastOpenReqRef = useRef(openRequest);
 
   const trackId = usePlayer((state) => getTrackId(state.currentTrack));
-  const playNextQueue = usePlayer((state) => state.playNextQueue || []);
+  const smartQueueEnabled = usePlayer((state) =>
+    Boolean(state.smartQueueEnabled),
+  );
+  const rawSmartNextTrack = usePlayer((state) => state.smartNextTrack);
+  const rawSuggestions = usePlayer((state) => state.smartSuggestions);
+  const suggestionsSeedId = usePlayer((state) => state.smartSuggestionsSeedId);
+  const playNextQueue = usePlayer(
+    (state) => state.playNextQueue || EMPTY_ARRAY,
+  );
+
+  const recommendations =
+    trackId && suggestionsSeedId === trackId && Array.isArray(rawSuggestions)
+      ? rawSuggestions
+      : EMPTY_ARRAY;
+  const activeSmartNextTrack =
+    smartQueueEnabled && trackId && suggestionsSeedId === trackId
+      ? rawSmartNextTrack
+      : null;
 
   useEffect(() => {
     if (openRequest !== lastOpenReqRef.current) {
@@ -385,57 +363,12 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
 
   useEffect(() => {
     if (!trackId) {
-      setRecommendations([]);
       setSheetVisible(false);
       return;
     }
 
-    const cached = recommendationsCacheRef.current.get(trackId);
-    if (cached !== undefined) {
-      setRecommendations(cached);
-      return;
-    }
-
-    let active = true;
-    setRecommendations([]);
-
-    const loadRecommendations = async () => {
-      try {
-        const { playNextQueue: currentPlayNext = [] } = usePlayer.getState();
-        const excludeIds = buildTrackExcludeIds(trackId, currentPlayNext);
-
-        const rawSongs = await fetchSuggestedNext(trackId, excludeIds);
-        const normalized = await normalizeTracks(
-          Array.isArray(rawSongs) ? rawSongs : [],
-        );
-        const validTracks = normalized.filter(
-          (song) => song && getTrackId(song) && song.url,
-        );
-
-        if (recommendationsCacheRef.current.size >= 40) {
-          const oldestKey = recommendationsCacheRef.current.keys().next().value;
-          if (oldestKey !== undefined) {
-            recommendationsCacheRef.current.delete(oldestKey);
-          }
-        }
-        recommendationsCacheRef.current.set(trackId, validTracks);
-
-        if (active) {
-          setRecommendations(validTracks);
-        }
-      } catch (_) {
-        if (active) {
-          setRecommendations([]);
-        }
-      }
-    };
-
-    void loadRecommendations();
-
-    return () => {
-      active = false;
-    };
-  }, [trackId]);
+    void usePlayer.getState().refreshSmartSuggestions();
+  }, [trackId, smartQueueEnabled]);
 
   const { queuedIdSet, highlightedTrack, isHighlightedQueued } =
     pickHighlightedRecommendation(recommendations, playNextQueue);
@@ -461,9 +394,14 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
   };
 
   const hasHighlight = Boolean(highlightedTrack);
-  const barTrack =
-    highlightedTrack || (playNextQueue.length > 0 ? playNextQueue[0] : null);
-  const isQueueFallbackBar = !highlightedTrack && Boolean(barTrack);
+  const barTrack = smartQueueEnabled
+    ? activeSmartNextTrack ||
+      highlightedTrack ||
+      (playNextQueue.length > 0 ? playNextQueue[0] : null)
+    : highlightedTrack || (playNextQueue.length > 0 ? playNextQueue[0] : null);
+  const isQueueFallbackBar =
+    !activeSmartNextTrack && !highlightedTrack && Boolean(barTrack);
+  const isSmartAutoBar = Boolean(smartQueueEnabled && activeSmartNextTrack);
 
   useEffect(() => {
     if (barTrack)
@@ -519,6 +457,10 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
     }
   };
 
+  const handlePlaySmartPick = () => {
+    usePlayer.getState().next();
+  };
+
   const handleJumpToQueueIndex = (queueIndex) => {
     if (typeof queueIndex !== "number" || queueIndex < 0) return;
     usePlayer.getState().playByIndex(queueIndex);
@@ -537,9 +479,11 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
           onPressOut={handlePressOut}
           accessibilityRole="button"
           accessibilityLabel={
-            isQueueFallbackBar
-              ? `Open Up Next queue (${playNextQueue.length} queued)`
-              : `Open Recommended Next (${barTrack.title || "track"})`
+            isSmartAutoBar
+              ? `Open Smart Queue sheet (Best pick: ${barTrack.title || "track"})`
+              : isQueueFallbackBar
+                ? `Open Up Next queue (${playNextQueue.length} queued)`
+                : `Open Recommended Next (${barTrack.title || "track"})`
           }
           style={[styles.recommendedBar, barAnimatedStyle]}
         >
@@ -555,7 +499,11 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
           <View style={styles.recTextCol}>
             <View style={styles.recEyebrowRow}>
               <Text style={[styles.recEyebrow, { color: accent }]}>
-                {isQueueFallbackBar ? "UP NEXT" : "RECOMMENDED NEXT"}
+                {isSmartAutoBar
+                  ? "SMART NEXT"
+                  : isQueueFallbackBar
+                    ? "UP NEXT"
+                    : "RECOMMENDED NEXT"}
               </Text>
               <Text style={styles.recCountText}>
                 {playNextQueue.length > 0
@@ -579,7 +527,12 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
             </Text>
           </View>
 
-          {!isQueueFallbackBar && hasHighlight ? (
+          {isSmartAutoBar ? (
+            <View style={styles.autoNextPill}>
+              <Ionicons name="sparkles" size={12} color="#22c55e" />
+              <Text style={styles.autoNextText}>Auto</Text>
+            </View>
+          ) : !isQueueFallbackBar && hasHighlight ? (
             <Animated.View style={badgeAnimatedStyle}>
               <PlayNextBadgeButton
                 isQueued={isHighlightedQueued}
@@ -597,10 +550,13 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
         recommendations={recommendations}
         playNextQueue={playNextQueue}
         queuedIdSet={queuedIdSet}
+        smartQueueEnabled={smartQueueEnabled}
+        smartNextTrack={activeSmartNextTrack}
         sheetFeedback={sheetFeedback}
         onPlayNext={handleAddPlayNext}
         onRemovePlayNext={handleRemovePlayNext}
         onClearPlayNext={handleClearPlayNext}
+        onPlaySmartPick={handlePlaySmartPick}
         onJumpToQueueIndex={handleJumpToQueueIndex}
       />
     </>
@@ -830,6 +786,27 @@ const styles = StyleSheet.create({
     color: "#94a3b8",
     fontSize: 13,
     fontWeight: "600",
+  },
+  smartPickRow: {
+    backgroundColor: "rgba(34, 197, 94, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(34, 197, 94, 0.35)",
+  },
+  autoNextPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: "rgba(34, 197, 94, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(34, 197, 94, 0.45)",
+  },
+  autoNextText: {
+    color: "#22c55e",
+    fontSize: 11,
+    fontWeight: "700",
   },
 });
 

@@ -22,14 +22,15 @@ import {
 } from "./trackNormalizer.js";
 
 const LOCAL_PAGE_SIZE = 20;
-const SMART_QUEUE_LOOKAHEAD = 3;
+const SMART_SUGGESTIONS_CACHE_LIMIT = 40;
 const RECENTLY_PLAYED_LIMIT = 150;
 const pendingPageFetches = new WeakMap();
 const pendingPlayNextAdds = new Set();
 const recentlyPlayedIds = [];
 const recentlyPlayedSet = new Set();
 const exhaustedSuggestedSeeds = new Set();
-let pendingSuggestedNext = null;
+const smartSuggestionsCache = new Map();
+const pendingSuggestionFetches = new Map();
 
 export const recordRecentlyPlayedId = (trackOrId) => {
   const id = typeof trackOrId === "string" ? trackOrId : getTrackId(trackOrId);
@@ -56,12 +57,12 @@ export const clearSmartQueueTracking = () => {
   recentlyPlayedIds.length = 0;
   recentlyPlayedSet.clear();
   exhaustedSuggestedSeeds.clear();
-  pendingSuggestedNext = null;
+  smartSuggestionsCache.clear();
+  pendingSuggestionFetches.clear();
 };
 
 export const resetTransientSmartQueueState = () => {
   exhaustedSuggestedSeeds.clear();
-  pendingSuggestedNext = null;
 };
 
 const hasActivePlaybackSession = (state) => {
@@ -106,6 +107,7 @@ export const isSameTrackOrder = (a, b) =>
 
 export const getEffectiveLoopMode = ({
   repeatMode,
+  smartQueueEnabled = false,
   currentPlaylistId,
   playlistControllers,
   isLocalPlaylist,
@@ -113,6 +115,7 @@ export const getEffectiveLoopMode = ({
   isPlayingFromPlayNext = false,
 }) => {
   if (repeatMode === "one") return "single";
+  if (smartQueueEnabled) return "none";
   if (isPlayingFromPlayNext || playNextQueue.length > 0) return "none";
   if (repeatMode === "queue") {
     const controller = playlistControllers[currentPlaylistId];
@@ -134,6 +137,8 @@ export const peekNext = (state) => {
   const {
     repeatMode,
     playNextQueue = [],
+    smartQueueEnabled = false,
+    smartNextTrack = null,
     currentTrackIndex = -1,
     queue = [],
     isPlayingFromPlayNext = false,
@@ -142,6 +147,9 @@ export const peekNext = (state) => {
   if (repeatMode === "one") return null;
   if (Array.isArray(playNextQueue) && playNextQueue.length > 0) {
     return playNextQueue[0] ?? null;
+  }
+  if (smartQueueEnabled && smartNextTrack) {
+    return smartNextTrack;
   }
   if (currentTrackIndex >= 0 && currentTrackIndex + 1 < queue.length) {
     return queue[currentTrackIndex + 1] ?? null;
@@ -490,8 +498,18 @@ export const addToPlayNext = async ({
       if (queueNow.some((t) => getTrackId(t) === normalizedId)) {
         return state;
       }
+      const nextPlayNextQueue = [...queueNow, normalizedTrack];
+      const activeId = getTrackId(state.currentTrack);
+      const nextSmartTrack =
+        state.smartSuggestionsSeedId === activeId
+          ? pickBestSmartNextTrack(state.smartSuggestions, {
+              currentTrackId: activeId,
+              playNextQueue: nextPlayNextQueue,
+            })
+          : state.smartNextTrack;
       return {
-        playNextQueue: [...queueNow, normalizedTrack],
+        playNextQueue: nextPlayNextQueue,
+        smartNextTrack: nextSmartTrack,
       };
     });
 
@@ -514,11 +532,23 @@ export const removeFromPlayNext = ({
   if (!current.some((t) => String(getTrackId(t)) === id)) {
     return false;
   }
-  setState((state) => ({
-    playNextQueue: (state.playNextQueue || []).filter(
+  setState((state) => {
+    const nextPlayNextQueue = (state.playNextQueue || []).filter(
       (t) => String(getTrackId(t)) !== id,
-    ),
-  }));
+    );
+    const activeId = getTrackId(state.currentTrack);
+    return {
+      playNextQueue: nextPlayNextQueue,
+      ...(state.smartSuggestionsSeedId === activeId
+        ? {
+            smartNextTrack: pickBestSmartNextTrack(state.smartSuggestions, {
+              currentTrackId: activeId,
+              playNextQueue: nextPlayNextQueue,
+            }),
+          }
+        : {}),
+    };
+  });
   syncLoopMode?.();
   return true;
 };
@@ -526,183 +556,181 @@ export const removeFromPlayNext = ({
 export const clearPlayNextQueue = ({ getState, setState, syncLoopMode }) => {
   const current = getState?.().playNextQueue || [];
   if (current.length === 0) return false;
-  setState({ playNextQueue: [] });
+  setState((state) => {
+    const activeId = getTrackId(state.currentTrack);
+    return {
+      playNextQueue: [],
+      ...(state.smartSuggestionsSeedId === activeId
+        ? {
+            smartNextTrack: pickBestSmartNextTrack(state.smartSuggestions, {
+              currentTrackId: activeId,
+              playNextQueue: [],
+            }),
+          }
+        : {}),
+    };
+  });
   syncLoopMode?.();
   return true;
 };
 
-export const shouldAutoFetchSuggestedNext = (
-  state,
-  currentIndex = state?.currentTrackIndex,
-  { allowAtBoundary = false } = {},
+export const pickBestSmartNextTrack = (
+  candidates = [],
+  { currentTrackId = null, playNextQueue = [], extraExcludeIds = null } = {},
 ) => {
-  if (!state || state.smartQueueEnabled !== true) return false;
-  if (state.repeatMode === "queue" || state.repeatMode === "one") {
-    return false;
-  }
-  if (Array.isArray(state.playNextQueue) && state.playNextQueue.length > 0) {
-    return false;
-  }
-  if (!Array.isArray(state.queue) || state.queue.length === 0) {
-    return false;
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  const playNextSet = new Set(
+    Array.isArray(playNextQueue)
+      ? playNextQueue.map((item) => getTrackId(item)).filter(Boolean)
+      : [],
+  );
+
+  for (const item of candidates) {
+    const id = getTrackId(item);
+    if (!id || !item?.url) continue;
+    if (currentTrackId && id === String(currentTrackId)) continue;
+    if (playNextSet.has(id)) continue;
+    if (recentlyPlayedSet.has(id)) continue;
+    if (extraExcludeIds && extraExcludeIds.has(id)) continue;
+    return item;
   }
 
-  const controller =
-    state.currentPlaylistId &&
-    state.playlistControllers?.[state.currentPlaylistId];
-  if (controller && controller.getHasNextPage?.()) {
-    return false;
-  }
-
-  if (state.isLocalPlaylist && state.currentPlaylistId) {
-    const actualId = String(state.currentPlaylistId).replace(/^local-/, "");
-    const downloading =
-      useDownloadStatus.getState().downloadingPlaylists[actualId];
-    if (downloading && downloading.length > 0) return false;
-  }
-
-  if (!allowAtBoundary) {
-    if (state.isPlayingFromPlayNext) return false;
-    if (typeof currentIndex !== "number" || currentIndex < 0) return false;
-    if (state.queue.length - currentIndex > SMART_QUEUE_LOOKAHEAD) {
-      return false;
-    }
-  }
-
-  return true;
+  return null;
 };
 
-export const fetchSuggestedNextIfNeeded = async ({
+const buildSmartExcludeIds = (trackId, state) => {
+  const exclude = new Set([
+    ...recentlyPlayedIds,
+    ...((state?.playNextQueue || []).map(getTrackId).filter(Boolean)),
+    ...((state?.smartHistory || []).map(getTrackId).filter(Boolean)),
+  ]);
+  if (trackId) exclude.delete(String(trackId));
+  return Array.from(exclude).slice(-150);
+};
+
+/**
+ * Fetches & caches smart-suggest candidates for trackId (shared by continuous
+ * Smart Queue playback and the Full View Recommended Next sheet).
+ * Excludes only currentTrack, recently played tracks, and manual playNextQueue
+ * (irrespective of the underlying playlist/queue).
+ */
+export const resolveSmartSuggestionsForTrack = async ({
+  trackId,
   getState,
   setState,
   fetchSuggestedNext,
-  getEffectiveLoopModeFn,
-  currentIndex,
-  allowAtBoundary = false,
+  forceRefresh = false,
 }) => {
-  if (typeof fetchSuggestedNext !== "function") return false;
-
-  const state = getState();
-  const effectiveIndex =
-    typeof currentIndex === "number" ? currentIndex : state.currentTrackIndex;
-  if (
-    !shouldAutoFetchSuggestedNext(state, effectiveIndex, {
-      allowAtBoundary,
-    })
-  ) {
-    return false;
+  const normalizedSeedId = trackId ? String(trackId) : "";
+  if (!normalizedSeedId) {
+    setState?.({
+      smartSuggestionsSeedId: null,
+      smartSuggestions: [],
+      smartNextTrack: null,
+    });
+    return { suggestions: [], nextTrack: null };
   }
 
-  const seedTrack = state.queue[state.queue.length - 1] || state.currentTrack;
-  const seedId = getTrackId(seedTrack);
-  if (!seedId) return false;
+  const initialState = getState?.() || {};
+  const cached = !forceRefresh
+    ? smartSuggestionsCache.get(normalizedSeedId)
+    : undefined;
+  if (cached !== undefined) {
+    const bestFromCache = pickBestSmartNextTrack(cached, {
+      currentTrackId: normalizedSeedId,
+      playNextQueue: initialState.playNextQueue,
+    });
+    const canServeFromCache =
+      Boolean(bestFromCache) ||
+      !initialState.smartQueueEnabled ||
+      cached.length === 0 ||
+      exhaustedSuggestedSeeds.has(normalizedSeedId);
 
-  const contextKey = `${state.currentPlaylistId || ""}::${seedId}`;
-  if (
-    pendingSuggestedNext &&
-    pendingSuggestedNext.key === contextKey &&
-    pendingSuggestedNext.player === state.player
-  ) {
-    return pendingSuggestedNext.promise;
+    if (canServeFromCache) {
+      if (getTrackId(initialState.currentTrack) === normalizedSeedId) {
+        setState?.({
+          smartSuggestionsSeedId: normalizedSeedId,
+          smartSuggestions: cached,
+          smartNextTrack: bestFromCache,
+        });
+      }
+      return { suggestions: cached, nextTrack: bestFromCache };
+    }
   }
 
-  if (exhaustedSuggestedSeeds.has(contextKey)) {
-    return false;
+  if (typeof fetchSuggestedNext !== "function") {
+    return { suggestions: [], nextTrack: null };
   }
 
-  const capturedPlayer = state.player;
-  const capturedPlaylistId = state.currentPlaylistId;
-
-  const excludeSet = new Set([
-    ...state.queue.map(getTrackId).filter(Boolean),
-    ...(state.playNextQueue || []).map(getTrackId).filter(Boolean),
-    ...recentlyPlayedIds,
-    ...(state.currentTrackId ? [state.currentTrackId] : []),
-  ]);
-  excludeSet.delete(seedId);
-  const excludeIds = Array.from(excludeSet).slice(-150);
+  if (!forceRefresh && pendingSuggestionFetches.has(normalizedSeedId)) {
+    return pendingSuggestionFetches.get(normalizedSeedId);
+  }
 
   const requestPromise = (async () => {
     try {
-      const rawSuggestions = await fetchSuggestedNext(seedId, excludeIds);
-      const fresh = getState();
-      if (
-        fresh.player !== capturedPlayer ||
-        fresh.currentPlaylistId !== capturedPlaylistId ||
-        fresh.smartQueueEnabled !== true ||
-        fresh.repeatMode === "queue" ||
-        fresh.repeatMode === "one" ||
-        (fresh.playNextQueue?.length || 0) > 0
-      ) {
-        return false;
-      }
-
+      const excludeIds = buildSmartExcludeIds(normalizedSeedId, getState?.());
+      const rawSongs = await fetchSuggestedNext(normalizedSeedId, excludeIds);
       const normalized = await normalizeTracks(
-        Array.isArray(rawSuggestions) ? rawSuggestions : [],
+        Array.isArray(rawSongs) ? rawSongs : [],
       );
-      const latest = getState();
-      if (
-        latest.player !== capturedPlayer ||
-        latest.currentPlaylistId !== capturedPlaylistId ||
-        latest.smartQueueEnabled !== true ||
-        latest.repeatMode === "queue" ||
-        latest.repeatMode === "one" ||
-        (latest.playNextQueue?.length || 0) > 0
-      ) {
-        return false;
+      const seenIds = new Set([normalizedSeedId]);
+      const validTracks = [];
+      for (const song of normalized) {
+        const id = getTrackId(song);
+        if (!id || !song?.url || seenIds.has(id)) continue;
+        seenIds.add(id);
+        validTracks.push(song);
       }
 
-      const dedupSet = new Set([
-        ...latest.queue.map(getTrackId).filter(Boolean),
-        ...(latest.playNextQueue || []).map(getTrackId).filter(Boolean),
-        ...recentlyPlayedIds,
-        ...(latest.currentTrackId ? [latest.currentTrackId] : []),
-      ]);
-
-      const uniqueNewTracks = [];
-      for (const item of normalized) {
-        const id = getTrackId(item);
-        if (!id || !item.url || dedupSet.has(id)) continue;
-        dedupSet.add(id);
-        uniqueNewTracks.push(item);
-      }
-
-      if (uniqueNewTracks.length === 0) {
-        exhaustedSuggestedSeeds.add(contextKey);
-        return false;
-      }
-
-      exhaustedSuggestedSeeds.clear();
-
-      if (latest.player && !latest._isPlayNextNativePlayer) {
-        appendSources(latest.player, uniqueNewTracks);
-        if (getEffectiveLoopModeFn) {
-          setLoopMode(latest.player, getEffectiveLoopModeFn());
+      if (smartSuggestionsCache.size >= SMART_SUGGESTIONS_CACHE_LIMIT) {
+        const oldestKey = smartSuggestionsCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          smartSuggestionsCache.delete(oldestKey);
         }
       }
+      smartSuggestionsCache.set(normalizedSeedId, validTracks);
 
-      setState((s) => ({
-        queue: [...s.queue, ...uniqueNewTracks],
-      }));
-      return true;
+      const fresh = getState?.() || {};
+      const bestNext = pickBestSmartNextTrack(validTracks, {
+        currentTrackId: normalizedSeedId,
+        playNextQueue: fresh.playNextQueue,
+      });
+
+      if (!bestNext) {
+        exhaustedSuggestedSeeds.add(normalizedSeedId);
+      } else {
+        exhaustedSuggestedSeeds.delete(normalizedSeedId);
+      }
+
+      if (getTrackId(fresh.currentTrack) === normalizedSeedId) {
+        setState?.({
+          smartSuggestionsSeedId: normalizedSeedId,
+          smartSuggestions: validTracks,
+          smartNextTrack: bestNext,
+        });
+      }
+
+      return { suggestions: validTracks, nextTrack: bestNext };
     } catch (err) {
-      console.error("Smart Queue fetch error:", err);
-      return false;
+      console.error("Smart Queue suggest fetch error:", err);
+      const fresh = getState?.() || {};
+      if (getTrackId(fresh.currentTrack) === normalizedSeedId) {
+        setState?.({
+          smartSuggestionsSeedId: normalizedSeedId,
+          smartSuggestions: [],
+          smartNextTrack: null,
+        });
+      }
+      return { suggestions: [], nextTrack: null };
     }
   })();
 
-  const entry = {
-    key: contextKey,
-    player: capturedPlayer,
-    promise: requestPromise,
-  };
-  pendingSuggestedNext = entry;
-
+  pendingSuggestionFetches.set(normalizedSeedId, requestPromise);
   try {
     return await requestPromise;
   } finally {
-    if (pendingSuggestedNext === entry) {
-      pendingSuggestedNext = null;
+    if (pendingSuggestionFetches.get(normalizedSeedId) === requestPromise) {
+      pendingSuggestionFetches.delete(normalizedSeedId);
     }
   }
 };
@@ -712,6 +740,24 @@ export const prefetchNextPageIfNeeded = (
   currentIndex,
   smartQueueHelpers = null,
 ) => {
+  if (state.smartQueueEnabled === true) {
+    const activeId = getTrackId(state.currentTrack);
+    if (
+      activeId &&
+      smartQueueHelpers?.getState &&
+      smartQueueHelpers?.setState &&
+      smartQueueHelpers?.fetchSuggestedNext
+    ) {
+      void resolveSmartSuggestionsForTrack({
+        trackId: activeId,
+        getState: smartQueueHelpers.getState,
+        setState: smartQueueHelpers.setState,
+        fetchSuggestedNext: smartQueueHelpers.fetchSuggestedNext,
+      });
+    }
+    return;
+  }
+
   const controller = state.playlistControllers?.[state.currentPlaylistId];
   if (
     controller &&
@@ -721,18 +767,6 @@ export const prefetchNextPageIfNeeded = (
   ) {
     fetchNextPageOnce(controller).catch((e) => {
       console.error("Pagination prefetch error:", e);
-    });
-    return;
-  }
-
-  if (
-    smartQueueHelpers?.getState &&
-    smartQueueHelpers?.setState &&
-    smartQueueHelpers?.fetchSuggestedNext
-  ) {
-    void fetchSuggestedNextIfNeeded({
-      ...smartQueueHelpers,
-      currentIndex,
     });
   }
 };
@@ -801,6 +835,7 @@ export const advanceNextTrack = async ({
     player,
     isLocalPlaylist,
     smartQueueEnabled = false,
+    currentTrack,
   } = getState();
   if (!player) return;
 
@@ -820,6 +855,9 @@ export const advanceNextTrack = async ({
       isPlayingFromPlayNext: true,
       currentTrack: nextPlayNextTrack,
       currentTrackId: nextId,
+      smartNextTrack: null,
+      smartSuggestions: [],
+      smartSuggestionsSeedId: null,
       hasEnded: false,
       isWaitingForDownload: false,
     });
@@ -828,6 +866,79 @@ export const advanceNextTrack = async ({
       await playPlayNextTrack(nextPlayNextTrack);
     }
     return;
+  }
+
+  // When Smart Queue is enabled, ALWAYS pick & play the best Smart Suggest track next,
+  // regardless of remaining playlist/queue tracks, pagination, or queue repeat mode.
+  if (smartQueueEnabled) {
+    const activeTrackId = getTrackId(currentTrack);
+    if (activeTrackId) {
+      recordRecentlyPlayedId(activeTrackId);
+
+      const stateNow = getState();
+      let nextSmartTrack = null;
+      if (
+        stateNow.smartSuggestionsSeedId === activeTrackId &&
+        stateNow.smartNextTrack
+      ) {
+        const candidateId = getTrackId(stateNow.smartNextTrack);
+        if (
+          candidateId &&
+          candidateId !== activeTrackId &&
+          !recentlyPlayedSet.has(candidateId)
+        ) {
+          nextSmartTrack = stateNow.smartNextTrack;
+        }
+      }
+
+      if (!nextSmartTrack && typeof fetchSuggestedNext === "function") {
+        const resolved = await resolveSmartSuggestionsForTrack({
+          trackId: activeTrackId,
+          getState,
+          setState,
+          fetchSuggestedNext,
+        });
+        nextSmartTrack = resolved?.nextTrack || null;
+      }
+
+      const fresh = getState();
+      if (
+        fresh.player !== player ||
+        getTrackId(fresh.currentTrack) !== activeTrackId
+      ) {
+        return;
+      }
+      if (
+        fresh.smartQueueEnabled &&
+        fresh.repeatMode !== "one" &&
+        !fresh.playNextQueue?.length &&
+        nextSmartTrack
+      ) {
+        const nextId = getTrackId(nextSmartTrack);
+        const nextSmartHistory =
+          fresh.isPlayingFromPlayNext && fresh.currentTrack
+            ? [...(fresh.smartHistory || []), fresh.currentTrack].slice(-50)
+            : [];
+
+        recordRecentlyPlayedId(nextId);
+        setState({
+          smartHistory: nextSmartHistory,
+          isPlayingFromPlayNext: true,
+          currentTrack: nextSmartTrack,
+          currentTrackId: nextId,
+          smartNextTrack: null,
+          smartSuggestions: [],
+          smartSuggestionsSeedId: null,
+          hasEnded: false,
+          isWaitingForDownload: false,
+        });
+
+        if (playPlayNextTrack) {
+          await playPlayNextTrack(nextSmartTrack);
+        }
+        return;
+      }
+    }
   }
 
   const nextIndex = currentTrackIndex + 1;
@@ -850,7 +961,7 @@ export const advanceNextTrack = async ({
       }
       if (nextIndex < fresh.queue.length) {
         if (fresh.isPlayingFromPlayNext) {
-          setState({ isPlayingFromPlayNext: false });
+          setState({ isPlayingFromPlayNext: false, smartHistory: [] });
         }
         await playByIndex(nextIndex);
       }
@@ -886,7 +997,7 @@ export const advanceNextTrack = async ({
             queue: [...fresh.queue, ...tracksToAppend],
             isWaitingForDownload: false,
             ...(fresh.isPlayingFromPlayNext
-              ? { isPlayingFromPlayNext: false }
+              ? { isPlayingFromPlayNext: false, smartHistory: [] }
               : {}),
           });
           await playByIndex(nextIndex);
@@ -902,35 +1013,9 @@ export const advanceNextTrack = async ({
       }
     }
 
-    if (smartQueueEnabled && repeatMode !== "queue" && repeatMode !== "one") {
-      await fetchSuggestedNextIfNeeded({
-        getState,
-        setState,
-        fetchSuggestedNext,
-        getEffectiveLoopModeFn,
-        currentIndex: currentTrackIndex,
-        allowAtBoundary: true,
-      });
-      const fresh = getState();
-      if (
-        fresh.currentPlaylistId !== currentPlaylistId ||
-        fresh.currentTrackIndex !== currentTrackIndex ||
-        fresh.player !== player
-      ) {
-        return;
-      }
-      if (nextIndex < fresh.queue.length) {
-        if (fresh.isPlayingFromPlayNext) {
-          setState({ isPlayingFromPlayNext: false });
-        }
-        await playByIndex(nextIndex);
-        return;
-      }
-    }
-
     if (repeatMode === "queue" && queue.length > 0) {
       if (isPlayingFromPlayNext) {
-        setState({ isPlayingFromPlayNext: false });
+        setState({ isPlayingFromPlayNext: false, smartHistory: [] });
       }
       await playByIndex(0);
       return;
@@ -939,6 +1024,7 @@ export const advanceNextTrack = async ({
     if (isPlayingFromPlayNext) {
       setState({
         isPlayingFromPlayNext: false,
+        smartHistory: [],
         hasEnded: true,
         isPlaying: false,
       });
@@ -947,7 +1033,7 @@ export const advanceNextTrack = async ({
   }
 
   if (isPlayingFromPlayNext) {
-    setState({ isPlayingFromPlayNext: false });
+    setState({ isPlayingFromPlayNext: false, smartHistory: [] });
     await playByIndex(nextIndex);
     prefetchNextPageIfNeeded(getState(), nextIndex, {
       getState,
@@ -967,10 +1053,16 @@ export const advanceNextTrack = async ({
   });
 };
 
-export const advancePrevTrack = async ({ getState, setState, playByIndex }) => {
+export const advancePrevTrack = async ({
+  getState,
+  setState,
+  playByIndex,
+  playPlayNextTrack,
+}) => {
   const {
     currentTrackIndex,
     queue,
+    smartHistory = [],
     repeatMode,
     player,
     isPlayingFromPlayNext = false,
@@ -984,8 +1076,24 @@ export const advancePrevTrack = async ({ getState, setState, playByIndex }) => {
   }
 
   if (isPlayingFromPlayNext) {
+    if (
+      Array.isArray(smartHistory) &&
+      smartHistory.length > 0 &&
+      playPlayNextTrack
+    ) {
+      const prevSmartTrack = smartHistory[smartHistory.length - 1];
+      setState?.({
+        smartHistory: smartHistory.slice(0, -1),
+        smartNextTrack: null,
+        smartSuggestions: [],
+        smartSuggestionsSeedId: null,
+      });
+      await playPlayNextTrack(prevSmartTrack);
+      return;
+    }
+
     if (currentTrackIndex >= 0 && currentTrackIndex < queue.length) {
-      setState?.({ isPlayingFromPlayNext: false });
+      setState?.({ isPlayingFromPlayNext: false, smartHistory: [] });
       await playByIndex(currentTrackIndex);
     } else {
       nativeSeekTo(player, 0);
@@ -1058,12 +1166,14 @@ export const executeTrackTransition = ({
   getEffectiveLoopModeFn,
 }) => {
   const state = getState();
+  const isExplicitJump = state._explicitSkipToIndex === currentIndex;
   if (
+    !isExplicitJump &&
     !state.isPlayingFromPlayNext &&
     state.repeatMode !== "one" &&
-    Array.isArray(state.playNextQueue) &&
-    state.playNextQueue.length > 0 &&
-    currentIndex !== state.currentTrackIndex
+    currentIndex !== state.currentTrackIndex &&
+    ((Array.isArray(state.playNextQueue) && state.playNextQueue.length > 0) ||
+      state.smartQueueEnabled === true)
   ) {
     void advanceNextTrack({
       getState,
@@ -1097,6 +1207,10 @@ export const executeTrackTransition = ({
     currentTrackIndex: currentIndex,
     currentTrackId: nextTrackId,
     currentTrack: nextTrack,
+    smartNextTrack: null,
+    smartSuggestions: [],
+    smartSuggestionsSeedId: null,
+    _explicitSkipToIndex: null,
     hasEnded: false,
   });
   setProgress({
@@ -1231,6 +1345,10 @@ export const executeChangePlaylistAndPlay = async ({
     isActiveForLockScreen: false,
     isPlayingFromPlayNext: false,
     _isPlayNextNativePlayer: false,
+    smartHistory: [],
+    smartNextTrack: null,
+    smartSuggestions: [],
+    smartSuggestionsSeedId: null,
     currentPlaylistId: playlistId,
     isRandomPlaylist,
     randomSeed,

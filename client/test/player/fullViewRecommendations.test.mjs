@@ -223,13 +223,15 @@ test("All edited Full View & Toast JSX files parse cleanly, isolate recommendati
   assert.equal(footerSrc.includes("fetchSuggestedNext"), false);
   assert.ok(navBarSrc.includes("<RecommendedNextSection"));
 
-  assert.ok(recommendedSrc.includes("fetchSuggestedNext(trackId, excludeIds)"));
-  assert.ok(recommendedSrc.includes("recommendationsCacheRef"));
-  assert.ok(recommendedSrc.includes("normalizeTracks"));
+  assert.ok(recommendedSrc.includes("refreshSmartSuggestions()"));
+  assert.ok(recommendedSrc.includes("smartNextTrack"));
+  assert.ok(recommendedSrc.includes("buildRecommendedSheetRows"));
   assert.ok(recommendedSrc.includes("<FlashList"));
   assert.equal(recommendedSrc.includes("ScrollView"), false);
   assert.ok(recommendedSrc.includes("RECOMMENDED NEXT"));
+  assert.ok(recommendedSrc.includes("SMART NEXT"));
   assert.ok(recommendedSrc.includes("Recommended Next"));
+  assert.ok(recommendedSrc.includes("Auto Next"));
   assert.ok(recommendedSrc.includes("addToPlayNext(track)"));
   assert.ok(recommendedSrc.includes("Playing next: ${title}"));
 
@@ -256,4 +258,42 @@ test("All edited Full View & Toast JSX files parse cleanly, isolate recommendati
   assert.ok(controllersSrc.includes('accessibilityLabel="Next track"'));
   assert.ok(footerSrc.includes('accessibilityLabel="Sleep timer"'));
   assert.ok(optionsSrc.includes("accessibilityState={{ selected:"));
+});
+
+test("buildRecommendedSheetRows puts Best Pick Next at top of sheet when Smart Queue is active without duplicating it", async () => {
+  const layout = await loadPlayerModule(layoutPath, {
+    "react-native": {
+      Dimensions: { get: () => ({ width: 390, height: 844 }) },
+    },
+  });
+
+  const s1 = { _id: "s1", title: "Best Pick Song" };
+  const s2 = { _id: "s2", title: "Suggestion Two" };
+  const pn1 = { _id: "pn1", title: "Manual Queued" };
+  const q1 = { _id: "q1", title: "Playlist Song" };
+
+  const rows = layout.buildRecommendedSheetRows({
+    smartQueueEnabled: true,
+    smartNextTrack: s1,
+    playNextQueue: [pn1],
+    recommendations: [s1, s2],
+    queuedIdSet: new Set(["pn1"]),
+    queue: [{ _id: "curr" }, q1],
+    currentTrackIndex: 0,
+  });
+
+  assert.equal(rows[0].type, "header");
+  assert.ok(rows[0].title.includes("Best Pick Next"));
+  assert.equal(rows[1].type, "smartPick");
+  assert.equal(rows[1].item._id, "s1");
+
+  // s1 is not repeated in More Suggestions
+  const suggestionIds = rows
+    .filter((r) => r.type === "suggestion")
+    .map((r) => r.item._id);
+  assert.deepEqual(Array.from(suggestionIds), ["s2"]);
+  assert.equal(
+    rows.some((r) => r.type === "queue" && r.item._id === "q1"),
+    true,
+  );
 });

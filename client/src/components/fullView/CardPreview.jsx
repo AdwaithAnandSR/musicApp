@@ -297,9 +297,14 @@ const styles = StyleSheet.create({
     backgroundColor: "black",
   },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    position: "absolute",
+    top:0,
+    left:0,
     zIndex: 1,
+    width: vw,
+    height: vh,
     backgroundColor: "black",
+    opacity: 1
   },
   container: {
     flex: 1,

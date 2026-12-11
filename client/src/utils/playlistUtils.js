@@ -125,6 +125,8 @@ export const peekNext = (state) => {
     const {
         repeatMode,
         playNextQueue = [],
+        smartQueueEnabled = false,
+        smartNextTrack = null,
         currentTrackIndex = -1,
         queue = [],
         isPlayingFromPlayNext = false,
@@ -133,6 +135,9 @@ export const peekNext = (state) => {
     if (repeatMode === "one") return null;
     if (Array.isArray(playNextQueue) && playNextQueue.length > 0) {
         return playNextQueue[0] ?? null;
+    }
+    if (smartQueueEnabled && smartNextTrack) {
+        return smartNextTrack;
     }
     if (currentTrackIndex >= 0 && currentTrackIndex + 1 < queue.length) {
         return queue[currentTrackIndex + 1] ?? null;
@@ -160,6 +165,7 @@ export const getAdjacentTracks = (state) => {
         repeatMode,
         currentTrackIndex,
         queue = [],
+        smartHistory = [],
         currentPlaylistId,
         playlistControllers = {},
         isPlayingFromPlayNext = false,
@@ -169,12 +175,15 @@ export const getAdjacentTracks = (state) => {
 
     let prevTrack = null;
     if (repeatMode !== "one") {
-        if (
-            isPlayingFromPlayNext &&
-            currentTrackIndex >= 0 &&
-            currentTrackIndex < queue.length
-        ) {
-            prevTrack = queue[currentTrackIndex] ?? null;
+        if (isPlayingFromPlayNext) {
+            if (Array.isArray(smartHistory) && smartHistory.length > 0) {
+                prevTrack = smartHistory[smartHistory.length - 1] ?? null;
+            } else if (
+                currentTrackIndex >= 0 &&
+                currentTrackIndex < queue.length
+            ) {
+                prevTrack = queue[currentTrackIndex] ?? null;
+            }
         } else if (currentTrackIndex - 1 >= 0) {
             prevTrack = queue[currentTrackIndex - 1] ?? null;
         } else if (repeatMode === "queue" && queue.length > 1) {

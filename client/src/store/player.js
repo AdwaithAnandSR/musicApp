@@ -25,7 +25,6 @@ import {
   executeChangePlaylistAndPlay,
   executeRemoveFromQueue,
   executeTrackTransition,
-  fetchSuggestedNextIfNeeded,
   getEffectiveLoopMode,
   handleNaturalQueueEnd,
   peekNext as peekNextTrack,
@@ -33,6 +32,7 @@ import {
   recordRecentlyPlayedId,
   removeFromPlayNext,
   resetTransientSmartQueueState,
+  resolveSmartSuggestionsForTrack,
 } from "../player/queueManager.js";
 import {
   clearSleepTimerHandle,
@@ -133,6 +133,8 @@ export const usePlayer = create((set, get) => {
             fetchSuggestedNext: fetchSuggestedNextLazy,
             getEffectiveLoopModeFn: get().getEffectiveLoopMode,
           });
+        } else if (get().smartQueueEnabled) {
+          void get().refreshSmartSuggestions();
         }
       },
     });
@@ -147,6 +149,11 @@ export const usePlayer = create((set, get) => {
     isPlayingFromPlayNext: false,
     _isPlayNextNativePlayer: false,
     smartQueueEnabled: getSmartQueueEnabled(),
+    smartNextTrack: null,
+    smartSuggestions: [],
+    smartSuggestionsSeedId: null,
+    smartHistory: [],
+    _explicitSkipToIndex: null,
     currentPlaylistId: null,
     isRandomPlaylist: false,
     randomSeed: null,
@@ -247,6 +254,9 @@ export const usePlayer = create((set, get) => {
         _isPlayNextNativePlayer: true,
         currentTrack: track,
         currentTrackId: trackId,
+        smartNextTrack: null,
+        smartSuggestions: [],
+        smartSuggestionsSeedId: null,
         isPlaying: true,
         isStopped: false,
         hasEnded: false,
@@ -260,6 +270,15 @@ export const usePlayer = create((set, get) => {
         get().resetValues();
       }
     },
+
+    refreshSmartSuggestions: ({ force = false } = {}) =>
+      resolveSmartSuggestionsForTrack({
+        trackId: getTrackId(get().currentTrack),
+        getState: get,
+        setState: set,
+        fetchSuggestedNext: fetchSuggestedNextLazy,
+        forceRefresh: force,
+      }),
 
     addToPlayNext: (track) =>
       addToPlayNext({
@@ -288,19 +307,17 @@ export const usePlayer = create((set, get) => {
     toggleSmartQueue: () => {
       const nextValue = !get().smartQueueEnabled;
       setSmartQueueEnabled(nextValue);
-      set({ smartQueueEnabled: nextValue });
+      set({
+        smartQueueEnabled: nextValue,
+        ...(!nextValue ? { smartHistory: [] } : {}),
+      });
 
-      const { player } = get();
+      const { player, currentTrackId } = get();
       if (player) {
         setLoopMode(player, get().getEffectiveLoopMode());
       }
-      if (nextValue) {
-        void fetchSuggestedNextIfNeeded({
-          getState: get,
-          setState: set,
-          fetchSuggestedNext: fetchSuggestedNextLazy,
-          getEffectiveLoopModeFn: get().getEffectiveLoopMode,
-        });
+      if (nextValue && currentTrackId) {
+        void get().refreshSmartSuggestions();
       }
       return nextValue;
     },
@@ -356,6 +373,7 @@ export const usePlayer = create((set, get) => {
           nativePlay(player);
           return;
         }
+        set({ _explicitSkipToIndex: index });
         nativeSkipTo(player, index);
         nativePlay(player);
         return;
@@ -386,6 +404,11 @@ export const usePlayer = create((set, get) => {
         trackChangedListener: null,
         isPlayingFromPlayNext: false,
         _isPlayNextNativePlayer: false,
+        smartHistory: [],
+        smartNextTrack: null,
+        smartSuggestions: [],
+        smartSuggestionsSeedId: null,
+        _explicitSkipToIndex: null,
         currentTrackIndex: index,
         currentTrackId: trackId,
         currentTrack: track,
@@ -419,6 +442,7 @@ export const usePlayer = create((set, get) => {
         getState: get,
         setState: set,
         playByIndex: get().playByIndex,
+        playPlayNextTrack: get().playPlayNextTrack,
       }),
 
     changePlaylistAndPlay: (params) =>
@@ -465,13 +489,8 @@ export const usePlayer = create((set, get) => {
     updateRepeatMode: (mode) => {
       set({ repeatMode: mode });
       setLoopMode(get().player, get().getEffectiveLoopMode());
-      if (mode !== "queue" && mode !== "one" && get().smartQueueEnabled) {
-        void fetchSuggestedNextIfNeeded({
-          getState: get,
-          setState: set,
-          fetchSuggestedNext: fetchSuggestedNextLazy,
-          getEffectiveLoopModeFn: get().getEffectiveLoopMode,
-        });
+      if (mode !== "one" && get().smartQueueEnabled && get().currentTrackId) {
+        void get().refreshSmartSuggestions();
       }
     },
 
@@ -497,6 +516,11 @@ export const usePlayer = create((set, get) => {
         trackChangedListener: null,
         isActiveForLockScreen: false,
         playNextQueue: [],
+        smartHistory: [],
+        smartNextTrack: null,
+        smartSuggestions: [],
+        smartSuggestionsSeedId: null,
+        _explicitSkipToIndex: null,
         isPlayingFromPlayNext: false,
         _isPlayNextNativePlayer: false,
         isPlaying: false,

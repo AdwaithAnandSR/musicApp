@@ -453,133 +453,191 @@ test("storage persists smartQueueEnabled defaulting to false and controller call
   assert.equal(requests[0].config.params.exclude, "ex1,ex2");
 });
 
-test("smartQueueEnabled gate controls automatic fetchSuggestedNext, in-flight sharing, and deduplication", async () => {
-  const { mod, appendedNative } = await loadQueueManager();
-  let fetchCalls = 0;
-  let capturedExclude = null;
+test("smartQueueEnabled plays best smart suggest next irrespective of queue, continues chaining, and supports prev history", async () => {
+  const { mod, nextCalls } = await loadQueueManager();
+  const { getAdjacentTracks } = await loadPlayerModule(playlistUtilsPath, {});
+  mod.clearSmartQueueTracking();
 
-  // 1. Disabled by default -> does not fetch
+  // 1. Disabled by default -> advanceNextTrack plays queue[1], does not call fetchSuggestedNext
+  let fetchCalls = 0;
   const disabledHarness = createHarness({
     smartQueueEnabled: false,
     repeatMode: "off",
-    currentTrackIndex: 2,
+    currentTrackIndex: 0,
   });
-  const didRunDisabled = await mod.fetchSuggestedNextIfNeeded({
+  await mod.advanceNextTrack({
     ...disabledHarness,
     fetchSuggestedNext: async () => {
       fetchCalls += 1;
-      return [];
+      return [{ _id: "sug-0", title: "Should Ignore", url: "https://s0" }];
     },
   });
-  assert.equal(didRunDisabled, false);
   assert.equal(fetchCalls, 0);
+  assert.equal(nextCalls.length, 1);
 
-  // 2. Blocked when repeatMode === "queue" or playNextQueue is non-empty or pagination remains
-  for (const overrides of [
-    { smartQueueEnabled: true, repeatMode: "queue", currentTrackIndex: 2 },
-    {
-      smartQueueEnabled: true,
-      repeatMode: "off",
-      currentTrackIndex: 2,
-      playNextQueue: [{ id: "x", url: "https://x" }],
-    },
-    {
-      smartQueueEnabled: true,
-      repeatMode: "off",
-      currentTrackIndex: 2,
-      playlistControllers: { HOME: { getHasNextPage: () => true } },
-    },
-  ]) {
-    const h = createHarness(overrides);
-    const ran = await mod.fetchSuggestedNextIfNeeded({
-      ...h,
-      fetchSuggestedNext: async () => {
-        fetchCalls += 1;
-        return [];
-      },
-    });
-    assert.equal(ran, false);
-    assert.equal(fetchCalls, 0);
-  }
-
-  // 3. Enabled near queue end -> shares single in-flight request, excludes recently played + queue IDs, deduplicates
+  // 2. Smart Queue ON with remaining playlist tracks AND repeatMode="queue" -> ignores playlist/loop, picks best suggest!
   mod.clearSmartQueueTracking();
   mod.recordRecentlyPlayedId("recent-9");
 
-  let resolveSuggestions;
+  const capturedCalls = [];
+  let resolveShared;
   const enabledHarness = createHarness({
     smartQueueEnabled: true,
-    repeatMode: "off",
-    currentTrackIndex: 1, // len 3, 3 - 1 <= 3
+    repeatMode: "queue", // Even though repeatMode is "queue" (app default) & B/C remain in queue
+    currentTrackIndex: 0,
+    playlistControllers: { HOME: { getHasNextPage: () => true } },
   });
 
+  // Loop mode stays "none" when Smart Queue is active (unless repeat one)
+  assert.equal(mod.getEffectiveLoopMode(enabledHarness.getState()), "none");
+  assert.equal(
+    mod.getEffectiveLoopMode({ ...enabledHarness.getState(), repeatMode: "one" }),
+    "single",
+  );
+
+  // Concurrent resolveSmartSuggestionsForTrack shares one fetch and skips only recent/playNext, NOT main queue "b"
   const sharedFetch = (seedId, excludeIds) => {
-    fetchCalls += 1;
-    capturedExclude = { seedId, excludeIds };
+    capturedCalls.push({ seedId, excludeIds });
     return new Promise((resolve) => {
-      resolveSuggestions = resolve;
+      resolveShared = resolve;
     });
   };
-
-  const p1 = mod.fetchSuggestedNextIfNeeded({
+  const p1 = mod.resolveSmartSuggestionsForTrack({
+    trackId: "a",
     ...enabledHarness,
     fetchSuggestedNext: sharedFetch,
   });
-  const p2 = mod.fetchSuggestedNextIfNeeded({
+  const p2 = mod.resolveSmartSuggestionsForTrack({
+    trackId: "a",
     ...enabledHarness,
     fetchSuggestedNext: sharedFetch,
   });
-  assert.equal(fetchCalls, 1);
+  assert.equal(capturedCalls.length, 1);
+  assert.ok(capturedCalls[0].excludeIds.includes("recent-9"));
+  // Main queue "b" is NOT excluded because Smart Queue is independent of playlist/queue
+  assert.equal(capturedCalls[0].excludeIds.includes("b"), false);
 
-  resolveSuggestions([
-    { _id: "recent-9", title: "Recently Played Dup", url: "https://r9" },
-    { _id: "b", title: "In Queue Dup", url: "https://b" },
-    {
-      _id: "sug-1",
-      title: "Suggested 1",
-      artist: "A.R. Rahman",
-      url: "https://s1",
-    },
-    {
-      _id: "sug-1",
-      title: "Suggested 1 Batch Dup",
-      url: "https://s1",
-    },
+  resolveShared([
+    { _id: "recent-9", title: "Already Heard", url: "https://r9" },
+    { _id: "s1", title: "Best Match S1", artist: "A.R. Rahman", url: "https://s1" },
+    { _id: "s1-alt", title: "Second Best S1 Alt", url: "https://s1alt" },
   ]);
 
-  assert.equal(await p1, true);
-  assert.equal(await p2, true);
-  assert.equal(capturedExclude.seedId, "c");
-  assert.ok(capturedExclude.excludeIds.includes("recent-9"));
-  assert.ok(capturedExclude.excludeIds.includes("a"));
-  assert.ok(capturedExclude.excludeIds.includes("b"));
-  assert.equal(capturedExclude.excludeIds.includes("c"), false);
-  assert.deepEqual(
-    Array.from(enabledHarness.getState().queue, (t) => t._id || t.id),
-    ["a", "b", "c", "sug-1"],
-  );
-  assert.equal(appendedNative.length, 1);
-  assert.deepEqual(Array.from(appendedNative[0].metadata.artists), ["A.R. Rahman"]);
+  const res1 = await p1;
+  await p2;
+  assert.equal(res1.nextTrack._id, "s1");
+  assert.equal(enabledHarness.getState().smartNextTrack._id, "s1");
+  assert.equal(enabledHarness.getState().smartSuggestionsSeedId, "a");
+  assert.equal(mod.peekNext(enabledHarness.getState())._id, "s1");
+  assert.equal(getAdjacentTracks(enabledHarness.getState()).nextTrack._id, "s1");
 
-  // 4. Boundary advanceNextTrack with smartQueueEnabled triggers fetch and plays appended track
-  const boundaryHarness = createHarness({
-    currentTrackIndex: 2,
-    smartQueueEnabled: true,
-    repeatMode: "off",
-  });
+  // 3. Advancing next from A plays S1 immediately via playPlayNextTrack without touching queue/currentTrackIndex
   await mod.advanceNextTrack({
-    ...boundaryHarness,
+    ...enabledHarness,
+    fetchSuggestedNext: sharedFetch,
+  });
+  assert.equal(enabledHarness.getState().currentTrackId, "s1");
+  assert.equal(enabledHarness.getState().isPlayingFromPlayNext, true);
+  assert.equal(enabledHarness.getState().currentTrackIndex, 0);
+  assert.deepEqual(
+    Array.from(enabledHarness.getState().queue, (t) => t.id),
+    ["a", "b", "c"],
+  );
+
+  // 4. Chain continues: from S1, natural finish picks best match S2 seeded by S1
+  const handledEnd = await mod.handleNaturalQueueEnd({
+    status: { didJustFinish: true, loop: "none" },
+    state: enabledHarness.getState(),
+    ...enabledHarness,
+    fetchSuggestedNext: async (seedId, excludeIds) => {
+      assert.equal(seedId, "s1");
+      assert.ok(excludeIds.includes("a"));
+      return [{ _id: "s2", title: "Chained Best S2", url: "https://s2" }];
+    },
+  });
+  assert.equal(handledEnd, true);
+  assert.equal(enabledHarness.getState().currentTrackId, "s2");
+  assert.equal(enabledHarness.getState().smartHistory.length, 1);
+  assert.equal(enabledHarness.getState().smartHistory[0]._id, "s1");
+  assert.equal(getAdjacentTracks(enabledHarness.getState()).prevTrack._id, "s1");
+
+  // 5. Prev walks backward S2 -> S1 -> queue[0] (A)
+  await mod.advancePrevTrack(enabledHarness);
+  assert.equal(enabledHarness.getState().currentTrackId, "s1");
+  assert.equal(enabledHarness.getState().smartHistory.length, 0);
+  await mod.advancePrevTrack(enabledHarness);
+  assert.equal(enabledHarness.getState().currentTrackId, "a");
+  assert.equal(enabledHarness.getState().isPlayingFromPlayNext, false);
+
+  // 6. Revisiting "a" auto-picks next unplayed cached match ("s1-alt") without re-fetching,
+  // and fresh seed ("b") diverts native transition to Smart Queue while explicit jump honors _explicitSkipToIndex
+  enabledHarness.setState({ smartQueueEnabled: true, currentTrackIndex: 0 });
+  mod.executeTrackTransition({
+    currentIndex: 1, // natural native advance from A
+    ...enabledHarness,
+    setProgress: noop,
+    resetShowLyrics: noop,
+    updateWidget: noop,
+    loadTrackLyrics: noop,
     fetchSuggestedNext: async () => [
-      { _id: "sug-2", title: "Boundary Suggested", url: "https://s2" },
+      { _id: "s3", title: "Intercepted Smart S3", url: "https://s3" },
     ],
   });
-  assert.deepEqual(boundaryHarness.playedIndices, [3]);
-  assert.equal(boundaryHarness.getState().currentTrackId, "sug-2");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(enabledHarness.getState().currentTrackId, "s1-alt");
+  assert.equal(enabledHarness.getState().isPlayingFromPlayNext, true);
+
+  enabledHarness.setState({
+    isPlayingFromPlayNext: false,
+    smartHistory: [],
+    currentTrackIndex: 1,
+    currentTrack: { id: "b", url: "https://b" },
+    currentTrackId: "b",
+  });
+  mod.executeTrackTransition({
+    currentIndex: 2, // natural native advance from B -> intercepts for B's smart pick s3
+    ...enabledHarness,
+    setProgress: noop,
+    resetShowLyrics: noop,
+    updateWidget: noop,
+    loadTrackLyrics: noop,
+    fetchSuggestedNext: async () => [
+      { _id: "s3", title: "Intercepted Smart S3", url: "https://s3" },
+    ],
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(enabledHarness.getState().currentTrackId, "s3");
+  assert.equal(enabledHarness.getState().isPlayingFromPlayNext, true);
+
+  // Explicit user tap on track index 2 plays queue[2] directly instead of diverting
+  enabledHarness.setState({
+    isPlayingFromPlayNext: false,
+    currentTrackIndex: 0,
+    currentTrack: { id: "a", url: "https://a" },
+    currentTrackId: "a",
+    _explicitSkipToIndex: 2,
+  });
+  mod.executeTrackTransition({
+    currentIndex: 2,
+    ...enabledHarness,
+    setProgress: noop,
+    resetShowLyrics: noop,
+    updateWidget: noop,
+    loadTrackLyrics: noop,
+    fetchSuggestedNext: async () => [],
+  });
+  assert.equal(enabledHarness.getState().currentTrackIndex, 2);
+  assert.equal(enabledHarness.getState().currentTrackId, "c");
+  assert.equal(enabledHarness.getState()._explicitSkipToIndex, null);
 });
 
-test("player store exposes playNextQueue, addToPlayNext, smartQueueEnabled, toggleSmartQueue, and peekNext", () => {
+test("player store exposes playNextQueue, addToPlayNext, smartQueueEnabled, toggleSmartQueue, refreshSmartSuggestions, and peekNext", () => {
   const playerStoreSource = fs.readFileSync(playerStorePath, "utf8");
   assert.ok(playerStoreSource.includes("playNextQueue: []"));
+  assert.ok(playerStoreSource.includes("smartNextTrack: null"));
+  assert.ok(playerStoreSource.includes("smartSuggestions: []"));
+  assert.ok(playerStoreSource.includes("smartSuggestionsSeedId: null"));
+  assert.ok(playerStoreSource.includes("smartHistory: []"));
   assert.ok(playerStoreSource.includes("isPlayingFromPlayNext: false"));
   assert.ok(
     playerStoreSource.includes("smartQueueEnabled: getSmartQueueEnabled()"),
@@ -587,6 +645,7 @@ test("player store exposes playNextQueue, addToPlayNext, smartQueueEnabled, togg
   assert.ok(playerStoreSource.includes("addToPlayNext: (track) =>"));
   assert.ok(playerStoreSource.includes("removeFromPlayNext: (trackId) =>"));
   assert.ok(playerStoreSource.includes("clearPlayNextQueue: () =>"));
+  assert.ok(playerStoreSource.includes("refreshSmartSuggestions: ("));
   assert.ok(playerStoreSource.includes("toggleSmartQueue: () =>"));
   assert.ok(playerStoreSource.includes("peekNext: () => peekNextTrack(get())"));
 });

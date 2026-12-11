@@ -143,3 +143,100 @@ export const formatRecommendedArtist = (track) => {
   }
   return track?.artist || track?.metadata?.album_or_movie || "";
 };
+
+export const buildRecommendedSheetRows = ({
+  playNextQueue = [],
+  recommendations = [],
+  queuedIdSet = new Set(),
+  queue = [],
+  currentTrackIndex = -1,
+  smartQueueEnabled = false,
+  smartNextTrack = null,
+} = {}) => {
+  const rows = [];
+  const smartNextId = smartNextTrack ? getItemId(smartNextTrack) : null;
+
+  if (smartQueueEnabled && smartNextTrack) {
+    rows.push({
+      type: "header",
+      key: "header-best-pick",
+      title: "Best Pick Next · Smart Queue",
+    });
+    rows.push({
+      type: "smartPick",
+      key: `smart-pick-${smartNextId || "next"}`,
+      item: smartNextTrack,
+    });
+  }
+
+  if (playNextQueue.length > 0) {
+    rows.push({
+      type: "playNextHeader",
+      key: "header-play-next",
+      title: smartQueueEnabled
+        ? `Manual Queue First (${playNextQueue.length})`
+        : `Playing Next (${playNextQueue.length})`,
+    });
+    playNextQueue.forEach((item, idx) => {
+      const id = getItemId(item) || idx;
+      rows.push({
+        type: "playNext",
+        key: `pn-${id}-${idx}`,
+        item,
+        trackId: id,
+        order: idx + 1,
+      });
+    });
+  }
+
+  const remainingSuggestions =
+    smartQueueEnabled && smartNextId
+      ? recommendations.filter((item) => getItemId(item) !== smartNextId)
+      : recommendations;
+
+  if (remainingSuggestions.length > 0) {
+    rows.push({
+      type: "header",
+      key: "header-suggestions",
+      title:
+        smartQueueEnabled || playNextQueue.length > 0
+          ? "More Suggestions"
+          : "Up Next Suggestions",
+    });
+
+    remainingSuggestions.forEach((item, idx) => {
+      const id = getItemId(item) || idx;
+      rows.push({
+        type: "suggestion",
+        key: `rec-${id}-${idx}`,
+        item,
+        isQueued: Boolean(id && queuedIdSet.has(id)),
+      });
+    });
+  }
+
+  const upcomingStart = currentTrackIndex >= 0 ? currentTrackIndex + 1 : 0;
+  const upcomingSlice = Array.isArray(queue)
+    ? queue.slice(upcomingStart, upcomingStart + 15)
+    : [];
+  if (upcomingSlice.length > 0) {
+    rows.push({
+      type: "header",
+      key: "header-queue",
+      title: smartQueueEnabled
+        ? `Playlist Queue (${queue.length - upcomingStart} · Paused)`
+        : `In Queue (${queue.length - upcomingStart})`,
+    });
+    upcomingSlice.forEach((item, offset) => {
+      const id = getItemId(item) || offset;
+      rows.push({
+        type: "queue",
+        key: `q-${id}-${upcomingStart + offset}`,
+        item,
+        queueIndex: upcomingStart + offset,
+      });
+    });
+  }
+
+  return rows;
+};
