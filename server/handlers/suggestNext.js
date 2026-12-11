@@ -15,6 +15,316 @@ import {
 
 const DEFAULT_SUGGESTION_LIMIT = 10;
 
+const VERSION_TOKEN_PATTERNS = [
+  { tag: "remix", re: /\b(?:remix|mix)\b/i },
+  { tag: "unplugged", re: /\bunplugged\b/i },
+  { tag: "reprise", re: /\breprise\b/i },
+  { tag: "lofi", re: /\b(?:lo-?fi|slowed(?:\s*(?:\+|&|and)?\s*reverb)?)\b/i },
+  { tag: "acoustic", re: /\bacoustic\b/i },
+  { tag: "instrumental", re: /\binstrumental\b/i },
+  { tag: "karaoke", re: /\bkaraoke\b/i },
+  { tag: "mashup", re: /\bmashup\b/i },
+  { tag: "cover", re: /\bcover\b/i },
+  { tag: "live", re: /\blive\b/i },
+  { tag: "male", re: /\bmale\s+version\b/i },
+  { tag: "female", re: /\bfemale\s+version\b/i },
+  { tag: "sad", re: /\bsad\s+version\b/i },
+];
+
+const UPLOAD_NOISE_REGEX =
+  /\b(?:official|video|audio|song|songs|full|lyrical|lyric|lyrics|jukebox|status|whatsapp|motion|poster|promo|teaser|trailer|hd|4k|8d|3d|2k|1080p|720p|320kbps|mp3|feat|ft|starring|music|bass|boosted|channel)\b/gi;
+
+const SPAM_TITLE_PENALTY_REGEX =
+  /\b(?:8d|bass|boosted|status|whatsapp|jukebox|promo|teaser|trailer)\b/i;
+
+function extractVersionTag(...rawTexts) {
+  const combined = rawTexts.filter((t) => typeof t === "string" && t.trim()).join(" ");
+  if (!combined) return "";
+  const tags = [];
+  for (const { tag, re } of VERSION_TOKEN_PATTERNS) {
+    if (re.test(combined)) tags.push(tag);
+  }
+  return tags.join("|");
+}
+
+function normalizeAlbumKey(album) {
+  if (typeof album !== "string") return "";
+  const cleaned = cleanText(album)
+    .toLowerCase()
+    .replace(/\b(?:from|soundtrack|ost|movie|film)\b/g, " ")
+    .replace(/\b(?:19|20)\d{2}\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || cleaned === "unknown") return "";
+  return cleaned;
+}
+
+function extractArtistTokens(doc) {
+  const set = new Set();
+  const rawList = [
+    ...(Array.isArray(doc?.metadata?.artists) ? doc.metadata.artists : []),
+    ...(typeof doc?.artist === "string" ? doc.artist.split(/[,&/|]/) : []),
+  ];
+  for (const entry of rawList) {
+    const cleaned = cleanText(String(entry || ""))
+      .toLowerCase()
+      .replace(/\./g, "")
+      .trim();
+    if (cleaned && cleaned !== "unknown") {
+      set.add(cleaned);
+    }
+  }
+  return set;
+}
+
+function normalizeCanonicalPhrase(raw, albumKey = "") {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  const stripped = cleanText(raw)
+    .toLowerCase()
+    .replace(UPLOAD_NOISE_REGEX, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!stripped) return "";
+
+  if (albumKey && albumKey.length >= 3 && stripped !== albumKey) {
+    const albumWordsRe = new RegExp(`(?:^|\\s)${escapeRegex(albumKey)}(?:$|\\s)`, "g");
+    const withoutAlbum = stripped.replace(albumWordsRe, " ").replace(/\s+/g, " ").trim();
+    if (withoutAlbum.length >= 3) {
+      return withoutAlbum;
+    }
+  }
+
+  return stripped;
+}
+
+function addCandidateTitleVariants(outSet, rawTitle, albumKey, artistsSet) {
+  if (typeof rawTitle !== "string" || !rawTitle.trim()) return;
+  const trimmed = rawTitle.trim();
+
+  // Strip bracketed upload clutter like "(Official Video)", "[From Premam]"
+  const noParens = trimmed.replace(/\s*[\(\[][^\)\]]*[\)\]]\s*/g, " ").trim();
+  for (const variant of [trimmed, noParens]) {
+    const norm = normalizeCanonicalPhrase(variant, albumKey);
+    if (norm.length >= 3) outSet.add(norm);
+  }
+
+  // Handle YouTube "Song Title | Movie | Channel" titles
+  if (trimmed.includes("|")) {
+    const pipeParts = trimmed.split("|").map((p) => p.trim()).filter(Boolean);
+    for (const part of pipeParts.slice(0, 2)) {
+      const partClean = normalizeCanonicalPhrase(part, albumKey);
+      if (partClean.length >= 3 && partClean !== albumKey && !artistsSet.has(partClean)) {
+        outSet.add(partClean);
+      }
+    }
+  }
+
+  // Handle "Song - Movie/Artist" dash-separated scraper titles
+  const dashMatch = noParens.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (dashMatch) {
+    const leftClean = normalizeCanonicalPhrase(dashMatch[1], albumKey);
+    const rightClean = normalizeCanonicalPhrase(dashMatch[2], albumKey);
+    if (leftClean.length >= 3 && leftClean !== albumKey && !artistsSet.has(leftClean)) {
+      outSet.add(leftClean);
+    } else if (rightClean.length >= 3 && rightClean !== albumKey && !artistsSet.has(rightClean)) {
+      outSet.add(rightClean);
+    }
+  }
+}
+
+export function extractCanonicalSongInfo(doc) {
+  const albumKey = normalizeAlbumKey(doc?.metadata?.album_or_movie || "");
+  const artists = extractArtistTokens(doc);
+  const metaTitle = typeof doc?.metadata?.title === "string" ? doc.metadata.title : "";
+  const rawTitle = typeof doc?.title === "string" ? doc.title : "";
+  const origTitle =
+    typeof doc?.metadata?.original_title === "string" ? doc.metadata.original_title : "";
+
+  const versionTag = extractVersionTag(metaTitle, rawTitle, origTitle);
+  const titleKeys = new Set();
+
+  if (metaTitle) {
+    const metaNorm = normalizeCanonicalPhrase(metaTitle, "");
+    if (metaNorm.length >= 2) titleKeys.add(metaNorm);
+  }
+  addCandidateTitleVariants(titleKeys, rawTitle, albumKey, artists);
+
+  // Fallback for very short titles (e.g. 1-2 chars)
+  if (titleKeys.size === 0) {
+    const fallback = cleanText(metaTitle || rawTitle).toLowerCase().trim();
+    if (fallback) titleKeys.add(fallback);
+  }
+
+  const duration =
+    typeof doc?.duration === "number" && Number.isFinite(doc.duration) && doc.duration > 0
+      ? doc.duration
+      : null;
+
+  return {
+    titleKeys: Array.from(titleKeys),
+    versionTag,
+    albumKey,
+    artists,
+    duration,
+  };
+}
+
+function setsOverlap(setA, setB) {
+  if (!setA.size || !setB.size) return false;
+  for (const val of setA) {
+    if (setB.has(val)) return true;
+  }
+  return false;
+}
+
+export function areSameCanonicalSong(infoA, infoB) {
+  if (!infoA || !infoB) return false;
+  if (infoA.versionTag !== infoB.versionTag) return false;
+  if (!infoA.titleKeys.length || !infoB.titleKeys.length) return false;
+
+  const albumsConflict = Boolean(
+    infoA.albumKey && infoB.albumKey && infoA.albumKey !== infoB.albumKey,
+  );
+  const sameAlbum = Boolean(
+    infoA.albumKey && infoB.albumKey && infoA.albumKey === infoB.albumKey,
+  );
+  const artistsMatch = setsOverlap(infoA.artists, infoB.artists);
+  const durationDiff =
+    infoA.duration !== null && infoB.duration !== null
+      ? Math.abs(infoA.duration - infoB.duration)
+      : null;
+  const closeDuration = durationDiff !== null && durationDiff <= 20;
+
+  // 1. Exact shared canonical title key
+  for (const keyA of infoA.titleKeys) {
+    if (infoB.titleKeys.includes(keyA)) {
+      if (albumsConflict && !artistsMatch && !closeDuration) {
+        return false;
+      }
+      return true;
+    }
+  }
+
+  // 2. Prefix/subset title match ONLY when corroborated by same album or shared artist + similar duration
+  const stronglyCorroborated = sameAlbum || (artistsMatch && closeDuration);
+  if (!stronglyCorroborated) return false;
+
+  for (const keyA of infoA.titleKeys) {
+    if (keyA.length < 4) continue;
+    for (const keyB of infoB.titleKeys) {
+      if (keyB.length < 4) continue;
+      if (keyB.startsWith(`${keyA} `) || keyA.startsWith(`${keyB} `)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+export function computeSongQualityScore(doc) {
+  let score = 0;
+  if (doc?.cover) score += 30;
+  if (doc?.synced) score += 25;
+  if (doc?.metadata?.title) score += 20;
+  if (Array.isArray(doc?.metadata?.artists) && doc.metadata.artists.length > 0) score += 15;
+  if (doc?.metadata?.album_or_movie) score += 15;
+  if (doc?.videoUrl) score += 10;
+  if (typeof doc?.duration === "number" && Number.isFinite(doc.duration) && doc.duration > 0) {
+    score += 10;
+  }
+  const rawTitle = String(doc?.title || "");
+  if (SPAM_TITLE_PENALTY_REGEX.test(rawTitle)) score -= 25;
+  score += Math.max(0, 12 - Math.floor(rawTitle.length / 12));
+  return score;
+}
+
+function stripOriginalTitle(doc) {
+  if (doc?.metadata && "original_title" in doc.metadata) {
+    const { original_title: _, ...restMetadata } = doc.metadata;
+    return { ...doc, metadata: restMetadata };
+  }
+  return doc;
+}
+
+/**
+ * Collapses duplicate DB entries representing the same song across channels,
+ * excluding copies canonically identical to targetSong or alreadyAccepted,
+ * keeping the single highest-quality candidate per canonical song.
+ */
+export function dedupeSuggestedSongs(
+  items,
+  { targetSong = null, alreadyAccepted = [], preserveOrder = false } = {},
+) {
+  const targetInfo = targetSong ? extractCanonicalSongInfo(targetSong) : null;
+  const lockedInfos = alreadyAccepted.map((doc) => extractCanonicalSongInfo(doc));
+  const groups = [];
+
+  items.forEach((entry, position) => {
+    const doc = entry?.doc || entry;
+    if (!doc) return;
+    const relevanceScore = Number.isFinite(entry?.score)
+      ? entry.score
+      : Number.isFinite(doc?.score)
+        ? doc.score
+        : 0;
+    const matchIndex = Number.isFinite(entry?.index) ? entry.index : position;
+
+    const info = extractCanonicalSongInfo(doc);
+    if (targetInfo && areSameCanonicalSong(info, targetInfo)) return;
+    if (lockedInfos.some((locked) => areSameCanonicalSong(info, locked))) return;
+
+    const qualityScore = computeSongQualityScore(doc);
+    const group = groups.find((g) => areSameCanonicalSong(info, g.info));
+
+    if (!group) {
+      groups.push({
+        info,
+        bestDoc: doc,
+        bestQuality: qualityScore,
+        bestRelevanceForPick: relevanceScore,
+        maxRelevanceScore: relevanceScore,
+        bestIndex: matchIndex,
+        firstPosition: position,
+      });
+      return;
+    }
+
+    if (relevanceScore > group.maxRelevanceScore) {
+      group.maxRelevanceScore = relevanceScore;
+    }
+    if (matchIndex < group.bestIndex) {
+      group.bestIndex = matchIndex;
+    }
+
+    const isBetterCopy =
+      qualityScore > group.bestQuality ||
+      (qualityScore === group.bestQuality &&
+        relevanceScore > group.bestRelevanceForPick);
+
+    if (isBetterCopy) {
+      group.info = info;
+      group.bestDoc = doc;
+      group.bestQuality = qualityScore;
+      group.bestRelevanceForPick = relevanceScore;
+    }
+  });
+
+  if (!preserveOrder) {
+    groups.sort((a, b) => {
+      if (b.maxRelevanceScore !== a.maxRelevanceScore) {
+        return b.maxRelevanceScore - a.maxRelevanceScore;
+      }
+      if (a.bestIndex !== b.bestIndex) {
+        return a.bestIndex - b.bestIndex;
+      }
+      return a.firstPosition - b.firstPosition;
+    });
+  }
+
+  return groups.map((g) => stripOriginalTitle(g.bestDoc));
+}
+
 function extractTitleVariants(rawTitle) {
   if (typeof rawTitle !== "string" || !rawTitle.trim()) {
     return null;
@@ -559,6 +869,9 @@ export function createSuggestNextHandler({ model = musicModel } = {}) {
 
       const { entries, uniqueNormalized } = buildSimilarTrackCandidates(rawSimilarTracks);
       let similarMatches = [];
+      const examinedBackfillIds = new Set(
+        excludedObjectIds.map((objId) => String(objId)),
+      );
 
       if (uniqueNormalized.length > 0) {
         const query = buildSimilarTrackMongoQuery(uniqueNormalized, excludedObjectIds);
@@ -577,48 +890,61 @@ export function createSuggestNextHandler({ model = musicModel } = {}) {
           const { score, index } = scoreSimilarTrackMatch(doc, entries);
           if (score > 0) {
             seenIds.add(docId);
-            if (doc?.metadata && "original_title" in doc.metadata) {
-              const { original_title: _, ...restMetadata } = doc.metadata;
-              scored.push({ doc: { ...doc, metadata: restMetadata }, score, index });
-            } else {
-              scored.push({ doc, score, index });
-            }
+            examinedBackfillIds.add(docId);
+            scored.push({ doc, score, index });
           }
         }
 
-        scored.sort((a, b) => {
-          if (b.score !== a.score) return b.score - a.score;
-          return a.index - b.index;
-        });
-
-        similarMatches = scored.slice(0, limit).map((item) => item.doc);
+        const dedupedMatches = dedupeSuggestedSongs(scored, { targetSong });
+        similarMatches = dedupedMatches.slice(0, limit);
       }
 
       const songs = [...similarMatches];
 
+      const toObjectIds = (idSet) =>
+        Array.from(idSet)
+          .filter((songId) => songId && mongoose.Types.ObjectId.isValid(songId))
+          .map((songId) => new mongoose.Types.ObjectId(songId));
+
       if (songs.length < limit) {
         const remaining = limit - songs.length;
-        const backfillExcluded = [
-          ...excludedObjectIds,
-          ...songs
-            .map((s) => s?._id)
-            .filter((songId) => songId && mongoose.Types.ObjectId.isValid(String(songId)))
-            .map((songId) =>
-              songId instanceof mongoose.Types.ObjectId
-                ? songId
-                : new mongoose.Types.ObjectId(String(songId)),
-            ),
-        ];
-
         const backfillPipeline = buildBackfillPipeline(
           targetSong,
-          backfillExcluded,
+          toObjectIds(examinedBackfillIds),
           remaining,
         );
 
         if (backfillPipeline) {
           const backfilled = await model.aggregate(backfillPipeline);
-          songs.push(...backfilled);
+          for (const doc of backfilled) {
+            if (doc?._id) examinedBackfillIds.add(String(doc._id));
+          }
+          const uniqueBackfilled = dedupeSuggestedSongs(backfilled, {
+            targetSong,
+            alreadyAccepted: songs,
+            preserveOrder: true,
+          });
+          songs.push(...uniqueBackfilled.slice(0, remaining));
+
+          // If duplicate uploads compressed the first batch short of limit, fetch one overflow batch
+          if (backfilled.length >= remaining && songs.length < limit) {
+            const overflowRemaining = limit - songs.length;
+            const overflowLimit = Math.min(overflowRemaining * 3, 40);
+            const overflowPipeline = buildBackfillPipeline(
+              targetSong,
+              toObjectIds(examinedBackfillIds),
+              overflowLimit,
+            );
+            if (overflowPipeline) {
+              const overflowBackfilled = await model.aggregate(overflowPipeline);
+              const uniqueOverflow = dedupeSuggestedSongs(overflowBackfilled, {
+                targetSong,
+                alreadyAccepted: songs,
+                preserveOrder: true,
+              });
+              songs.push(...uniqueOverflow.slice(0, overflowRemaining));
+            }
+          }
         }
       }
 

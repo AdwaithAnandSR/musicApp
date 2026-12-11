@@ -23,9 +23,12 @@ import {
   parseSmartQuery,
 } from "../handlers/smartSearch.js";
 import {
+  areSameCanonicalSong,
   buildBackfillPipeline,
   buildSimilarTrackCandidates,
   createSuggestNextHandler,
+  dedupeSuggestedSongs,
+  extractCanonicalSongInfo,
   scoreSimilarTrackMatch,
 } from "../handlers/suggestNext.js";
 
@@ -836,4 +839,182 @@ test("Home and Playlist song endpoints use shared LIGHTWEIGHT_SONG_* projections
     playlistSongsSource.includes("LIGHTWEIGHT_SONG_SELECT") &&
       playlistSongsSource.includes(".select(MUSIC_SELECT_FIELDS)"),
   );
+});
+
+test("suggest-next deduplicates multi-channel song duplicates, excludes target canonical copy, and keeps variants", () => {
+  const target = {
+    _id: makeObjectId(300),
+    title: "Enna Solla Pogirai (Official Audio)",
+    metadata: { title: "Enna Solla Pogirai", album_or_movie: "Kandukondain Kandukondain" },
+  };
+
+  // Different IDs & messy channel titles for the same song ("Malare"), plus another variant ("Unplugged"),
+  // plus a canonical duplicate of target itself, plus a distinct track from the same movie ("Aluva Puzha").
+  const dupTargetUpload = {
+    _id: makeObjectId(301),
+    title: "Enna Solla Pogirai | Tamil Video Song 4K",
+    cover: "https://img/target-dup.jpg",
+    metadata: { title: "Enna Solla Pogirai", album_or_movie: "Kandukondain Kandukondain" },
+  };
+  const malareLowQuality = {
+    _id: makeObjectId(302),
+    title: "Malare 8D Bass Boosted WhatsApp Status",
+    cover: "",
+    synced: false,
+    duration: 315,
+    metadata: null,
+  };
+  const malareBestCopy = {
+    _id: makeObjectId(303),
+    title: "Malare | Premam Official Video Song | Muzik247",
+    cover: "https://img/malare.jpg",
+    videoUrl: "https://vid/malare.mp4",
+    synced: true,
+    duration: 314,
+    metadata: {
+      title: "Malare",
+      artists: ["Vijay Yesudas"],
+      album_or_movie: "Premam",
+    },
+  };
+  const malareThirdChannel = {
+    _id: makeObjectId(304),
+    title: "Malare Ninne Song - Premam Lyrics",
+    cover: "https://img/malare2.jpg",
+    synced: false,
+    duration: 313,
+    metadata: {
+      title: "Malare",
+      artists: ["Vijay Yesudas"],
+      album_or_movie: "Premam",
+    },
+  };
+  const malareUnplugged = {
+    _id: makeObjectId(305),
+    title: "Malare (Unplugged Version)",
+    cover: "https://img/malare-unplugged.jpg",
+    duration: 240,
+    metadata: {
+      title: "Malare Unplugged",
+      artists: ["Vijay Yesudas"],
+      album_or_movie: "Premam",
+    },
+  };
+  const aluvaPuzha = {
+    _id: makeObjectId(306),
+    title: "Aluva Puzha",
+    cover: "https://img/aluva.jpg",
+    metadata: {
+      title: "Aluva Puzha",
+      artists: ["Vineeth Sreenivasan"],
+      album_or_movie: "Premam",
+    },
+  };
+
+  assert.equal(
+    areSameCanonicalSong(
+      extractCanonicalSongInfo(malareBestCopy),
+      extractCanonicalSongInfo(malareThirdChannel),
+    ),
+    true,
+  );
+  assert.equal(
+    areSameCanonicalSong(
+      extractCanonicalSongInfo(malareBestCopy),
+      extractCanonicalSongInfo(malareUnplugged),
+    ),
+    false,
+  );
+
+  const unique = dedupeSuggestedSongs(
+    [
+      { doc: dupTargetUpload, score: 100, index: 0 },
+      { doc: malareLowQuality, score: 90, index: 1 },
+      { doc: malareThirdChannel, score: 85, index: 2 },
+      { doc: malareBestCopy, score: 74, index: 3 },
+      { doc: malareUnplugged, score: 70, index: 4 },
+      { doc: aluvaPuzha, score: 65, index: 5 },
+    ],
+    { targetSong: target },
+  );
+
+  // Target duplicate dropped; 3 Malare uploads collapsed to malareBestCopy while preserving rank; variant + distinct song kept
+  assert.deepEqual(
+    unique.map((d) => String(d._id)),
+    [
+      String(malareBestCopy._id),
+      String(malareUnplugged._id),
+      String(aluvaPuzha._id),
+    ],
+  );
+});
+
+test("HTTP integration: suggest-next dedupes similarTracks & backfill and fetches overflow to fill limit", async () => {
+  const targetId = makeObjectId(400);
+  const targetDoc = {
+    _id: targetId,
+    title: "Seed Song",
+    lang: "ml",
+    metadata: {
+      language: "Malayalam",
+      moods: ["Romantic"],
+      similar_tracks: ["Uyire", "Different Track"],
+    },
+  };
+
+  const uyireSpam = {
+    _id: makeObjectId(401),
+    title: "Uyire Bass Boosted 8D Status",
+    metadata: { title: "Uyire" },
+  };
+  const uyireClean = {
+    _id: makeObjectId(402),
+    title: "Uyire Official",
+    cover: "https://img/uyire.jpg",
+    synced: true,
+    metadata: { title: "Uyire", artists: ["Hariharan"], album_or_movie: "Bombay" },
+  };
+
+  const backfillBatch1 = [
+    { _id: makeObjectId(403), title: "Backfill A | Channel 1", cover: "https://img/a.jpg", synced: true, metadata: { title: "Backfill A" } },
+    { _id: makeObjectId(404), title: "Backfill A Official Audio", metadata: { title: "Backfill A" } },
+    { _id: makeObjectId(405), title: "Backfill B", cover: "https://img/b.jpg", metadata: { title: "Backfill B" } },
+  ];
+  const backfillBatch2 = [
+    { _id: makeObjectId(406), title: "Backfill C", cover: "https://img/c.jpg", metadata: { title: "Backfill C" } },
+  ];
+
+  let aggCall = 0;
+  const mockModel = {
+    findById: () => ({ select: () => ({ lean: async () => targetDoc }) }),
+    find: () => ({
+      select: () => ({
+        limit: () => ({ lean: async () => [uyireSpam, uyireClean] }),
+      }),
+    }),
+    aggregate: async () => {
+      aggCall += 1;
+      return aggCall === 1 ? backfillBatch1 : backfillBatch2;
+    },
+  };
+
+  const app = express();
+  app.get("/api/songs/:id/suggest-next", createSuggestNextHandler({ model: mockModel }));
+
+  await withServer(app, async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/songs/${targetId}/suggest-next?limit=4`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+
+    assert.equal(aggCall, 2);
+    assert.deepEqual(
+      body.songs.map((s) => String(s._id)),
+      [
+        String(uyireClean._id),
+        String(makeObjectId(403)),
+        String(makeObjectId(405)),
+        String(makeObjectId(406)),
+      ],
+    );
+  });
 });

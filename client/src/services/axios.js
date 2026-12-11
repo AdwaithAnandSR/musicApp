@@ -2,7 +2,7 @@ import { create } from "axios";
 import { getToken, removeToken } from "./storage.js";
 import { useAppStatus } from "@store/appState.store";
 
- const BASE_URL = process.env.EXPO_PUBLIC_API;
+ const BASE_URL = process.env.EXPO_PUBLIC_API ?? "http://localhost:5000";
 
 const api = create({
     baseURL: BASE_URL,
