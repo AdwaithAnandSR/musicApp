@@ -1,6 +1,9 @@
 import { create } from "zustand";
 
-import { getSmartQueueEnabled, setSmartQueueEnabled } from "@services/storage.js";
+import {
+  getSmartQueueEnabled,
+  setSmartQueueEnabled,
+} from "@services/storage.js";
 import { useStatus } from "@store/appState.store.js";
 import {
   activateLockScreenOnce,
@@ -93,11 +96,17 @@ export const usePlayer = create((set, get) => {
             return;
           }
         }
-        const { track: t, updates, progUpdates, playingChanged, ended } =
-          computeStatusDeltas(status, current, useProgress.getState());
+        const {
+          track: t,
+          updates,
+          progUpdates,
+          playingChanged,
+          ended,
+        } = computeStatusDeltas(status, current, useProgress.getState());
         if (playingChanged) get().updateWidget(t, status.playing);
         if (Object.keys(updates).length > 0) set(updates);
-        if (Object.keys(progUpdates).length > 0) useProgress.setState(progUpdates);
+        if (Object.keys(progUpdates).length > 0)
+          useProgress.setState(progUpdates);
         if (ended) {
           void handleNaturalQueueEnd({
             status,
@@ -180,7 +189,10 @@ export const usePlayer = create((set, get) => {
     setPlaylistController: (id, controller) => {
       if (get().playlistControllers[id] !== controller) {
         set((state) => ({
-          playlistControllers: { ...state.playlistControllers, [id]: controller },
+          playlistControllers: {
+            ...state.playlistControllers,
+            [id]: controller,
+          },
         }));
       }
       const { player, currentPlaylistId } = get();
@@ -207,7 +219,14 @@ export const usePlayer = create((set, get) => {
 
     activateLockScreen: (track) => {
       const { player, isActiveForLockScreen, currentTrackIndex } = get();
-      if (activateLockScreenOnce(player, currentTrackIndex, track, isActiveForLockScreen)) {
+      if (
+        activateLockScreenOnce(
+          player,
+          currentTrackIndex,
+          track,
+          isActiveForLockScreen,
+        )
+      ) {
         set({ isActiveForLockScreen: true });
       }
     },
@@ -337,7 +356,9 @@ export const usePlayer = create((set, get) => {
         const currentPlaying =
           isPlaying !== undefined ? isPlaying : get().isPlaying;
         // Lazy require breaks static module cycle with widgetService.js
-        const { updateMusicWidgetSnapshot } = require("@services/widgetService");
+        const {
+          updateMusicWidgetSnapshot,
+        } = require("@services/widgetService");
         updateMusicWidgetSnapshot(currentTrack, currentPlaying, options);
       } catch (e) {
         console.log("Error updating widget:", e);
@@ -362,6 +383,8 @@ export const usePlayer = create((set, get) => {
     },
 
     playByIndex: async (index) => {
+      set({ _buildSeqId: (get()._buildSeqId ?? 0) + 1 });
+
       const {
         queue,
         player,
@@ -382,7 +405,13 @@ export const usePlayer = create((set, get) => {
           nativePlay(player);
           return;
         }
-        set({ _explicitSkipToIndex: index });
+
+        set({
+          _explicitSkipToIndex: index,
+          currentTrackIndex: index,
+          currentTrack: track,
+          currentTrackId: getTrackId(track),
+        });
         nativeSkipTo(player, index);
         nativePlay(player);
         return;
@@ -408,9 +437,7 @@ export const usePlayer = create((set, get) => {
 
       set({
         _playSeqId: seqId,
-        player: null,
-        playbackListener: null,
-        trackChangedListener: null,
+
         isPlayingFromPlayNext: false,
         _isPlayNextNativePlayer: false,
         smartHistory: [],

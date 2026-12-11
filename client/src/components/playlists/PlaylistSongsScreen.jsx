@@ -1,29 +1,36 @@
-import { useRef, useEffect, useState, useMemo } from "react";
-import { StyleSheet, Text, View, Animated } from "react-native";
+import { useRef, useEffect, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import Animated, {
+  runOnJS,
+  useAnimatedScrollHandler,
+  useComposedEventHandler,
+  useSharedValue,
+} from "react-native-reanimated";
 import { useLocalSearchParams } from "expo-router";
 import { FlashList } from "@shopify/flash-list";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import {
-    Host,
-    LoadingIndicator as Loader,
-    DockedSearchBar,
-    Text as ComposeText
+  Host,
+  LoadingIndicator as Loader,
+  DockedSearchBar,
+  Text as ComposeText,
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 
 import DownloadOptionsModal from "@components/playlists/DownloadOptionsModal.jsx";
 import { downloadPendingPlaylistSongs } from "@controllers/downloads/downloadActions.js";
 import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
+import { useTabBarScrollHandler } from "@hooks/useTabBarScroll";
 import { useAppStatus } from "@store/appState.store.js";
 import { usePlayer } from "@store/player";
 import { getPlaylistSongs } from "@controllers/playlists/fetch";
 import searchSongs from "@controllers/search.controller.js";
 import queryClient from "@services/queryClient";
 import {
-    filterSongsByQuery,
-    getRecentlyAddedHeaderLabel,
-    normalizeSongs
+  filterSongsByQuery,
+  getRecentlyAddedHeaderLabel,
+  normalizeSongs,
 } from "@utils/playlistUtils.js";
 import { shuffleSongsWithSeed } from "@utils/smartSearchUtils.js";
 
@@ -34,737 +41,716 @@ import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
 
-const limit = 50,
-    SMART_PAGE_LIMIT = 50,
-    HEADER_HEIGHT = 250;
+const PAGE_LIMIT = 50;
+const SMART_PAGE_LIMIT = 50;
+const HEADER_HEIGHT = 250;
+const SEARCH_DEBOUNCE_MS = 300;
+const SCROLLED_PAST_PX = 20;
+const RECENTLY_ADDED_ID = "6a3e689cfba948ae55682fe3";
+const EMPTY_ARRAY = [];
+
+const songKey = (s) => s?.id || s?._id;
+
+// impactAsync returns a promise, so a try/catch around it never caught
+// anything; swallow the rejection on the promise instead.
+const haptic = (style) => {
+  Haptics.impactAsync(style).catch(() => {});
+};
+
+const closePopUp = () => {
+  const { popUpOption, setPopUpOption } = useAppStatus.getState();
+  if (popUpOption.y !== -1) setPopUpOption(-1, null, null);
+};
 
 const RecentlyAddedSeparator = ({ leadingItem, trailingItem }) => {
-    if (!leadingItem || !trailingItem) return null;
+  if (!leadingItem || !trailingItem) return null;
 
-    const leadingLabel = getRecentlyAddedHeaderLabel(leadingItem.createdAt);
-    const trailingLabel = getRecentlyAddedHeaderLabel(trailingItem.createdAt);
+  const leadingLabel = getRecentlyAddedHeaderLabel(leadingItem.createdAt);
+  const trailingLabel = getRecentlyAddedHeaderLabel(trailingItem.createdAt);
 
-    if (leadingLabel && trailingLabel && leadingLabel !== trailingLabel) {
-        return (
-            <View style={styles.headerContainer}>
-                <Text style={styles.headerText}>{trailingLabel}</Text>
-            </View>
-        );
-    }
-    return null;
+  if (leadingLabel && trailingLabel && leadingLabel !== trailingLabel) {
+    return (
+      <View style={styles.headerContainer}>
+        <Text style={styles.headerText}>{trailingLabel}</Text>
+      </View>
+    );
+  }
+  return null;
 };
 
 const PlaylistSongsScreen = () => {
-    const [scrollY] = useState(() => new Animated.Value(0));
-    const flashListRef = useRef();
-    const {
+  // --- Scroll state: all shared values, written on the UI thread. ---
+  // No per-frame JS listener; handleEndReached just reads them.
+  const scrollY = useSharedValue(0);
+  const hasUserScrolled = useSharedValue(false);
+  const endReachedLocked = useSharedValue(false); // once per drag / momentum
+
+  const listScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      const y = e.contentOffset.y;
+      scrollY.set(y);
+      if (y > SCROLLED_PAST_PX) hasUserScrolled.set(true);
+    },
+    onBeginDrag: () => {
+      hasUserScrolled.set(true);
+      endReachedLocked.set(false);
+      runOnJS(closePopUp)(); // once per drag, not every frame
+    },
+    onMomentumBegin: () => {
+      endReachedLocked.set(false);
+    },
+  });
+  const tabBarScroll = useTabBarScrollHandler();
+  const onScroll = useComposedEventHandler([listScroll, tabBarScroll]);
+
+  const resetPagingGuards = () => {
+    hasUserScrolled.set(false);
+    endReachedLocked.set(false);
+  };
+
+  const flashListRef = useRef(null);
+  const {
+    playlistId,
+    playlistName,
+    artistName,
+    isVirtual,
+    smartQuery,
+    smartGroupId,
+    smartHasMore,
+    songs: songsParam,
+  } = useLocalSearchParams();
+  const computedPlaylistId = artistName ? `artist_${artistName}` : playlistId;
+
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const searchTimeout = useRef(null);
+
+  const [isRandom, setIsRandom] = useState(() => {
+    const playerState = usePlayer.getState();
+    return (
+      playerState.currentPlaylistId === computedPlaylistId &&
+      playerState.isRandomPlaylist
+    );
+  });
+
+  const [seed, setSeed] = useState(() => {
+    const playerState = usePlayer.getState();
+    if (
+      playerState.currentPlaylistId === computedPlaylistId &&
+      playerState.isRandomPlaylist &&
+      playerState.randomSeed
+    ) {
+      return playerState.randomSeed;
+    }
+    return Math.random();
+  });
+  const [downloadModalVisible, setDownloadModalVisible] = useState(false);
+
+  const currentSelectedPlaylist = useAppStatus(
+    (state) => state.currentSelectedPlaylist,
+  );
+  const selectedId =
+    currentSelectedPlaylist?._id || currentSelectedPlaylist?.id;
+
+  const isVirtualPlaylist =
+    isVirtual === "true" ||
+    Boolean(
+      currentSelectedPlaylist?.isVirtualPlaylist &&
+      selectedId === computedPlaylistId,
+    ) ||
+    (typeof playlistId === "string" && playlistId.startsWith("VIRTUAL-"));
+
+  const resolvedSmartQuery =
+    typeof smartQuery === "string" && smartQuery.trim()
+      ? smartQuery.trim()
+      : currentSelectedPlaylist?.smartQuery || "";
+  const resolvedSmartGroupId =
+    typeof smartGroupId === "string" && smartGroupId.trim()
+      ? smartGroupId.trim()
+      : currentSelectedPlaylist?.smartGroupId || "all";
+  const isSmartVirtualPlaylist = Boolean(
+    isVirtualPlaylist && resolvedSmartQuery,
+  );
+
+  const cachedPlaylist = (
+    queryClient
+      .getQueryData(["playlists"])
+      ?.pages?.flatMap((page) => page.playlists) || []
+  ).find((p) => (p._id || p.id) === playlistId);
+
+  const resolvedPlaylistName =
+    playlistName ||
+    currentSelectedPlaylist?.name ||
+    cachedPlaylist?.name ||
+    "Playlist";
+
+  const description =
+    currentSelectedPlaylist?.desc ||
+    currentSelectedPlaylist?.description ||
+    cachedPlaylist?.desc ||
+    cachedPlaylist?.description;
+
+  const displayFooterText = description?.trim()
+    ? description.trim()
+    : resolvedPlaylistName;
+
+  const queryKey = isRandom
+    ? [computedPlaylistId, "random", seed]
+    : [computedPlaylistId];
+
+  // --- Remote (normal) playlist ---
+  const {
+    data: remoteSongs = EMPTY_ARRAY,
+    isLoading: isRemoteLoading,
+    isError: isRemoteError,
+    refetch: refetchRemote,
+    fetchNextPage: fetchRemoteNextPage,
+    hasNextPage: hasRemoteNextPage,
+    isFetchingNextPage: isFetchingRemoteNextPage,
+    isFetching: isRemoteFetching,
+  } = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam = null }) =>
+      getPlaylistSongs({
+        limit: PAGE_LIMIT,
         playlistId,
-        playlistName,
         artistName,
-        isVirtual,
-        smartQuery,
-        smartGroupId,
-        smartHasMore,
-        songs: songsParam
-    } = useLocalSearchParams();
-    const computedPlaylistId = artistName ? `artist_${artistName}` : playlistId;
+        pageParam,
+        random: isRandom,
+        seed,
+      }),
+    getNextPageParam: (lastPage) => lastPage?.nextCursor ?? undefined,
+    select: (data) => data.pages.flatMap((page) => normalizeSongs(page.musics)),
+    enabled: !isVirtualPlaylist,
+  });
 
-    const [debouncedSearch, setDebouncedSearch] = useState("");
-    const searchTimeout = useRef(null);
+  // --- Virtual playlist (React Compiler caches these, no useMemo) ---
+  let virtualBaseSongs = EMPTY_ARRAY;
+  if (isVirtualPlaylist) {
+    if (
+      selectedId === computedPlaylistId &&
+      Array.isArray(currentSelectedPlaylist?.songs)
+    ) {
+      virtualBaseSongs = normalizeSongs(currentSelectedPlaylist.songs);
+    } else if (typeof songsParam === "string" && songsParam.trim()) {
+      try {
+        virtualBaseSongs = normalizeSongs(JSON.parse(songsParam));
+      } catch (_) {
+        virtualBaseSongs = EMPTY_ARRAY;
+      }
+    } else {
+      const cachedVirtual = queryClient.getQueryData([computedPlaylistId]);
+      virtualBaseSongs = normalizeSongs(
+        cachedVirtual?.pages?.flatMap((page) => page.musics || []),
+      );
+    }
+  }
 
-    const hasUserScrolled = useRef(false);
-    const scrollOffsetY = useRef(0);
-    const onEndReachedCalledDuringMomentum = useRef(false);
+  const initialSmartHasMore =
+    smartHasMore === "true" ||
+    Boolean(currentSelectedPlaylist?.smartHasMore) ||
+    (resolvedSmartGroupId === "all" && virtualBaseSongs.length >= 100);
 
-    const [isRandom, setIsRandom] = useState(() => {
-        const playerState = usePlayer.getState();
-        return (
-            playerState.currentPlaylistId === computedPlaylistId &&
-            playerState.isRandomPlaylist
-        );
+  const initialSmartNextPage =
+    resolvedSmartGroupId === "all"
+      ? Math.floor(virtualBaseSongs.length / SMART_PAGE_LIMIT) + 1
+      : 1;
+
+  const smartVirtualQuery = useInfiniteQuery({
+    queryKey: [
+      "SMART_VIRTUAL_PLAYLIST",
+      computedPlaylistId,
+      resolvedSmartQuery,
+      resolvedSmartGroupId,
+    ],
+    queryFn: ({ pageParam = 1, signal }) =>
+      searchSongs({
+        query: resolvedSmartQuery,
+        page: pageParam,
+        limit: SMART_PAGE_LIMIT,
+        group: resolvedSmartGroupId,
+        signal,
+      }),
+    initialPageParam: 0,
+    initialData: isSmartVirtualPlaylist
+      ? {
+          pages: [
+            {
+              songs: virtualBaseSongs,
+              hasMore: initialSmartHasMore,
+              nextPage: initialSmartHasMore ? initialSmartNextPage : null,
+            },
+          ],
+          pageParams: [0],
+        }
+      : undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage?.hasMore && lastPage?.nextPage ? lastPage.nextPage : undefined,
+    enabled: isSmartVirtualPlaylist,
+    staleTime: Infinity,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+  });
+
+  let smartLoadedSongs = EMPTY_ARRAY;
+  if (isSmartVirtualPlaylist) {
+    const pages = smartVirtualQuery.data?.pages;
+    if (!pages) {
+      smartLoadedSongs = virtualBaseSongs;
+    } else {
+      const deduped = new Map();
+      for (const page of pages) {
+        for (const song of page?.songs || []) {
+          const id = songKey(song);
+          if (id && !deduped.has(id)) deduped.set(id, song);
+        }
+      }
+      smartLoadedSongs = Array.from(deduped.values());
+    }
+  }
+
+  const activeVirtualSongs = isSmartVirtualPlaylist
+    ? smartLoadedSongs
+    : virtualBaseSongs;
+
+  const songs = !isVirtualPlaylist
+    ? remoteSongs
+    : isRandom
+      ? shuffleSongsWithSeed(activeVirtualSongs, seed)
+      : activeVirtualSongs;
+
+  // --- Unified paging state for whichever source is active ---
+  const isLoading = isVirtualPlaylist ? false : isRemoteLoading;
+  const fetchNextPage = isSmartVirtualPlaylist
+    ? smartVirtualQuery.fetchNextPage
+    : fetchRemoteNextPage;
+  const hasNextPage = isSmartVirtualPlaylist
+    ? Boolean(smartVirtualQuery.hasNextPage)
+    : !isVirtualPlaylist && Boolean(hasRemoteNextPage);
+  const isFetchingNextPage = isSmartVirtualPlaylist
+    ? smartVirtualQuery.isFetchingNextPage
+    : !isVirtualPlaylist && isFetchingRemoteNextPage;
+  const isFetching = isSmartVirtualPlaylist
+    ? smartVirtualQuery.isFetching
+    : !isVirtualPlaylist && isRemoteFetching;
+
+  // Keep the player queue / cache in sync for virtual playlists.
+  useEffect(() => {
+    if (!isVirtualPlaylist || !computedPlaylistId) return;
+    const targetKey = isRandom
+      ? [computedPlaylistId, "random", seed]
+      : [computedPlaylistId];
+    queryClient.setQueryData(targetKey, {
+      pages: [{ musics: songs, nextCursor: null }],
+      pageParams: [null],
     });
+    usePlayer
+      .getState()
+      .appendToQueue(computedPlaylistId, songs, isRandom, seed);
+  }, [isVirtualPlaylist, computedPlaylistId, isRandom, seed, songs]);
 
-    const [seed, setSeed] = useState(() => {
-        const playerState = usePlayer.getState();
-        if (
-            playerState.currentPlaylistId === computedPlaylistId &&
-            playerState.isRandomPlaylist &&
-            playerState.randomSeed
-        ) {
-            return playerState.randomSeed;
-        }
-        return Math.random();
+  // --- Search (DockedSearchBar is uncontrolled: only the debounced value
+  // is state, so typing doesn't re-render the screen) ---
+  const handleSearchChange = (query) => {
+    const text = typeof query === "string" ? query.trim() : "";
+    resetPagingGuards();
+    clearTimeout(searchTimeout.current);
+    if (!text) {
+      setDebouncedSearch("");
+    } else {
+      searchTimeout.current = setTimeout(
+        () => setDebouncedSearch(text),
+        SEARCH_DEBOUNCE_MS,
+      );
+    }
+  };
+
+  useEffect(() => () => clearTimeout(searchTimeout.current), []);
+
+  useEffect(() => {
+    resetPagingGuards();
+  }, [debouncedSearch]);
+
+  useEffect(() => {
+    if (!isFetchingNextPage) endReachedLocked.set(false);
+  }, [isFetchingNextPage, endReachedLocked]);
+
+  const cleanSearch = debouncedSearch.toLowerCase();
+
+  // 1. Search the already-loaded songs first
+  const localMatches = cleanSearch
+    ? filterSongsByQuery(songs, cleanSearch)
+    : EMPTY_ARRAY;
+
+  // 2. Only ask the server when nothing loaded matches
+  const isSearchingServer = Boolean(
+    !isVirtualPlaylist && cleanSearch && localMatches.length === 0,
+  );
+
+  const {
+    data: serverSearchResults = EMPTY_ARRAY,
+    isLoading: isServerSearchLoading,
+    isError: isServerSearchError,
+    refetch: refetchServerSearch,
+  } = useQuery({
+    queryKey: ["playlist_song_search", computedPlaylistId, cleanSearch],
+    queryFn: async ({ signal }) => {
+      const data = await getPlaylistSongs({
+        limit: PAGE_LIMIT,
+        playlistId,
+        artistName,
+        search: cleanSearch,
+        signal,
+      });
+      return normalizeSongs(data?.musics);
+    },
+    enabled: isSearchingServer,
+  });
+
+  const displayedSongs = !cleanSearch
+    ? songs
+    : localMatches.length > 0
+      ? localMatches
+      : serverSearchResults;
+
+  const hasLoadError = isSearchingServer
+    ? isServerSearchError
+    : !isVirtualPlaylist && isRemoteError;
+
+  // --- Shuffle ---
+  const handleToggleRandom = () => {
+    haptic(Haptics.ImpactFeedbackStyle.Medium);
+    if (!isRandom) {
+      setSeed(Math.random());
+      setIsRandom(true);
+    } else {
+      setIsRandom(false);
+    }
+  };
+
+  const handleReshuffle = () => {
+    haptic(Haptics.ImpactFeedbackStyle.Light);
+    setSeed(Math.random());
+  };
+
+  const playShuffled = (tracks, newSeed) => {
+    if (tracks.length === 0) return;
+    usePlayer.getState().changePlaylistAndPlay({
+      playlistId: computedPlaylistId,
+      trackId: songKey(tracks[0]),
+      tracksOverride: tracks,
+      isRandomPlaylist: true,
+      randomSeed: newSeed,
     });
-    const [downloadModalVisible, setDownloadModalVisible] = useState(false);
+  };
 
-    const currentSelectedPlaylist = useAppStatus(
-        state => state.currentSelectedPlaylist
-    );
+  const handlePlayShuffled = async () => {
+    haptic(Haptics.ImpactFeedbackStyle.Heavy);
 
-    const isVirtualPlaylist =
-        isVirtual === "true" ||
-        Boolean(
-            currentSelectedPlaylist?.isVirtualPlaylist &&
-                (currentSelectedPlaylist?._id || currentSelectedPlaylist?.id) ===
-                    computedPlaylistId
-        ) ||
-        (typeof playlistId === "string" && playlistId.startsWith("VIRTUAL-"));
+    const newSeed = Math.random();
+    const newQueryKey = [computedPlaylistId, "random", newSeed];
 
-    const resolvedSmartQuery =
-        typeof smartQuery === "string" && smartQuery.trim()
-            ? smartQuery.trim()
-            : currentSelectedPlaylist?.smartQuery || "";
-    const resolvedSmartGroupId =
-        typeof smartGroupId === "string" && smartGroupId.trim()
-            ? smartGroupId.trim()
-            : currentSelectedPlaylist?.smartGroupId || "all";
-    const isSmartVirtualPlaylist = Boolean(isVirtualPlaylist && resolvedSmartQuery);
-
-    const cachedPlaylist = (
-        queryClient
-            .getQueryData(["playlists"])
-            ?.pages?.flatMap(page => page.playlists) || []
-    ).find(p => (p._id || p.id) === playlistId);
-
-    const resolvedPlaylistName =
-        playlistName || currentSelectedPlaylist?.name || cachedPlaylist?.name || "Playlist";
-
-    const description =
-        currentSelectedPlaylist?.desc ||
-        currentSelectedPlaylist?.description ||
-        cachedPlaylist?.desc ||
-        cachedPlaylist?.description;
-
-    const displayFooterText = description?.trim()
-        ? description.trim()
-        : resolvedPlaylistName;
-
-    const queryKey = isRandom ? [computedPlaylistId, "random", seed] : [computedPlaylistId];
-
-    const {
-        data: remoteSongs = [],
-        isLoading: isRemoteLoading,
-        isError: isRemoteError,
-        refetch: refetchRemote,
-        fetchNextPage: fetchRemoteNextPage,
-        hasNextPage: hasRemoteNextPage,
-        isFetchingNextPage: isFetchingRemoteNextPage,
-        isFetching: isRemoteFetching
-    } = useInfiniteQuery({
-        queryKey,
-
-        queryFn: ({ pageParam = null }) =>
-            getPlaylistSongs({
-                limit,
-                playlistId,
-                artistName,
-                pageParam,
-                random: isRandom,
-                seed
-            }),
-
-        getNextPageParam: lastPage => lastPage?.nextCursor ?? undefined,
-
-        select: data =>
-            data.pages.flatMap(page => normalizeSongs(page.musics)),
-
-        enabled: !isVirtualPlaylist
-    });
-
-    const virtualBaseSongs = useMemo(() => {
-        if (!isVirtualPlaylist) return [];
-        if (
-            (currentSelectedPlaylist?._id || currentSelectedPlaylist?.id) ===
-                computedPlaylistId &&
-            Array.isArray(currentSelectedPlaylist?.songs)
-        ) {
-            return normalizeSongs(currentSelectedPlaylist.songs);
-        }
-        if (typeof songsParam === "string" && songsParam.trim()) {
-            try {
-                return normalizeSongs(JSON.parse(songsParam));
-            } catch (_) {
-                return [];
-            }
-        }
-        const cachedVirtual = queryClient.getQueryData([computedPlaylistId]);
-        return normalizeSongs(
-            cachedVirtual?.pages?.flatMap(page => page.musics || [])
-        );
-    }, [
-        isVirtualPlaylist,
-        currentSelectedPlaylist,
-        computedPlaylistId,
-        songsParam
-    ]);
-
-    const initialSmartHasMore =
-        smartHasMore === "true" ||
-        Boolean(currentSelectedPlaylist?.smartHasMore) ||
-        (resolvedSmartGroupId === "all" && virtualBaseSongs.length >= 100);
-
-    const initialSmartNextPage =
-        resolvedSmartGroupId === "all"
-            ? Math.floor(virtualBaseSongs.length / SMART_PAGE_LIMIT) + 1
-            : 1;
-
-    const smartVirtualQuery = useInfiniteQuery({
-        queryKey: [
-            "SMART_VIRTUAL_PLAYLIST",
-            computedPlaylistId,
-            resolvedSmartQuery,
-            resolvedSmartGroupId
-        ],
-        queryFn: ({ pageParam = 1, signal }) =>
-            searchSongs({
-                query: resolvedSmartQuery,
-                page: pageParam,
-                limit: SMART_PAGE_LIMIT,
-                group: resolvedSmartGroupId,
-                signal
-            }),
-        initialPageParam: 0,
-        initialData: isSmartVirtualPlaylist
-            ? {
-                  pages: [
-                      {
-                          songs: virtualBaseSongs,
-                          hasMore: initialSmartHasMore,
-                          nextPage: initialSmartHasMore ? initialSmartNextPage : null
-                      }
-                  ],
-                  pageParams: [0]
-              }
-            : undefined,
-        getNextPageParam: lastPage =>
-            lastPage?.hasMore && lastPage?.nextPage ? lastPage.nextPage : undefined,
-        enabled: isSmartVirtualPlaylist,
-        staleTime: Infinity,
-        refetchOnMount: false,
-        refetchOnWindowFocus: false
-    });
-
-    const smartLoadedSongs = useMemo(() => {
-        if (!isSmartVirtualPlaylist) return [];
-        const pages = smartVirtualQuery.data?.pages;
-        if (!pages) return virtualBaseSongs;
-        const deduped = new Map();
-        for (const page of pages) {
-            for (const song of page?.songs || []) {
-                const songId = song?.id || song?._id;
-                if (songId && !deduped.has(songId)) {
-                    deduped.set(songId, song);
-                }
-            }
-        }
-        return Array.from(deduped.values());
-    }, [isSmartVirtualPlaylist, smartVirtualQuery.data, virtualBaseSongs]);
-
-    const activeVirtualSongs = isSmartVirtualPlaylist ? smartLoadedSongs : virtualBaseSongs;
-
-    const songs = useMemo(() => {
-        if (!isVirtualPlaylist) return remoteSongs;
-        return isRandom ? shuffleSongsWithSeed(activeVirtualSongs, seed) : activeVirtualSongs;
-    }, [isVirtualPlaylist, remoteSongs, isRandom, activeVirtualSongs, seed]);
-
-    const isLoading = isVirtualPlaylist ? false : isRemoteLoading;
-    const fetchNextPage = isSmartVirtualPlaylist
-        ? smartVirtualQuery.fetchNextPage
-        : fetchRemoteNextPage;
-    const hasNextPage = isSmartVirtualPlaylist
-        ? Boolean(smartVirtualQuery.hasNextPage)
-        : isVirtualPlaylist
-          ? false
-          : Boolean(hasRemoteNextPage);
-    const isFetchingNextPage = isSmartVirtualPlaylist
-        ? smartVirtualQuery.isFetchingNextPage
-        : isVirtualPlaylist
-          ? false
-          : isFetchingRemoteNextPage;
-    const isFetching = isSmartVirtualPlaylist
-        ? smartVirtualQuery.isFetching
-        : isVirtualPlaylist
-          ? false
-          : isRemoteFetching;
-
-    useEffect(() => {
-        if (!isVirtualPlaylist || !computedPlaylistId) return;
-        const targetKey = isRandom
-            ? [computedPlaylistId, "random", seed]
-            : [computedPlaylistId];
-        queryClient.setQueryData(targetKey, {
-            pages: [{ musics: songs, nextCursor: null }],
-            pageParams: [null]
-        });
-        usePlayer.getState().appendToQueue(computedPlaylistId, songs, isRandom, seed);
-    }, [isVirtualPlaylist, computedPlaylistId, isRandom, seed, songs]);
-
-    // Handle search query change with 300ms debounce
-    const handleSearchChange = query => {
-        const text = typeof query === "string" ? query : "";
-        hasUserScrolled.current = false;
-        scrollOffsetY.current = 0;
-        onEndReachedCalledDuringMomentum.current = false;
-        if (searchTimeout.current) clearTimeout(searchTimeout.current);
-        if (!text.trim()) {
-            setDebouncedSearch("");
-        } else {
-            searchTimeout.current = setTimeout(() => {
-                setDebouncedSearch(text.trim());
-            }, 300);
-        }
-    };
-
-    useEffect(() => {
-        return () => {
-            if (searchTimeout.current) clearTimeout(searchTimeout.current);
-        };
-    }, []);
-
-    useEffect(() => {
-        hasUserScrolled.current = false;
-        scrollOffsetY.current = 0;
-        onEndReachedCalledDuringMomentum.current = false;
-    }, [debouncedSearch]);
-
-    useEffect(() => {
-        if (!isFetchingNextPage) {
-            onEndReachedCalledDuringMomentum.current = false;
-        }
-    }, [isFetchingNextPage]);
-
-    const cleanSearch = debouncedSearch.trim().toLowerCase();
-
-    // 1. First search among already loaded playlist songs
-    const localMatches = cleanSearch ? filterSongsByQuery(songs, cleanSearch) : [];
-
-    // 2. Only if not found among loaded songs (and search query is not empty), make server request
-    const isSearchingServer = Boolean(
-        !isVirtualPlaylist && cleanSearch && localMatches.length === 0
-    );
-
-    const {
-        data: serverSearchResults = [],
-        isLoading: isServerSearchLoading,
-        isError: isServerSearchError,
-        refetch: refetchServerSearch
-    } = useQuery({
-        queryKey: ["playlist_song_search", computedPlaylistId, cleanSearch],
-        queryFn: async ({ signal }) => {
-            const data = await getPlaylistSongs({
-                limit: 50,
-                playlistId,
-                artistName,
-                search: cleanSearch,
-                signal
-            });
-            return normalizeSongs(data?.musics);
-        },
-        enabled: isSearchingServer
-    });
-
-    // Determine songs to display
-    let displayedSongs = songs;
-    if (cleanSearch) {
-        if (localMatches.length > 0) {
-            displayedSongs = localMatches;
-        } else if (serverSearchResults && serverSearchResults.length > 0) {
-            displayedSongs = serverSearchResults;
-        } else {
-            displayedSongs = [];
-        }
+    if (isVirtualPlaylist) {
+      const targetTracks = shuffleSongsWithSeed(activeVirtualSongs, newSeed);
+      queryClient.setQueryData(newQueryKey, {
+        pages: [{ musics: targetTracks, nextCursor: null }],
+        pageParams: [null],
+      });
+      setSeed(newSeed);
+      setIsRandom(true);
+      playShuffled(targetTracks, newSeed);
+      return;
     }
 
-    const handleToggleRandom = () => {
-        try {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        } catch (e) {}
-        if (!isRandom) {
-            setSeed(Math.random());
-            setIsRandom(true);
-        } else {
-            setIsRandom(false);
-        }
-    };
+    let targetTracks = EMPTY_ARRAY;
+    try {
+      const data = await queryClient.fetchInfiniteQuery({
+        queryKey: newQueryKey,
+        queryFn: ({ pageParam = null }) =>
+          getPlaylistSongs({
+            limit: PAGE_LIMIT,
+            playlistId,
+            artistName,
+            pageParam,
+            random: true,
+            seed: newSeed,
+          }),
+        initialPageParam: null,
+        getNextPageParam: (lastPage) => lastPage?.nextCursor ?? undefined,
+      });
+      targetTracks = normalizeSongs(data?.pages?.[0]?.musics);
+    } catch (err) {
+      console.warn("handlePlayShuffled: fetch failed", err);
+    }
 
-    const handleReshuffle = () => {
-        try {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        } catch (e) {}
-        setSeed(Math.random());
-    };
+    setSeed(newSeed);
+    setIsRandom(true);
 
-    const handlePlayShuffled = async () => {
-        try {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        } catch (e) {}
+    // Offline / failed fetch: shuffle what's already loaded.
+    if (!targetTracks.length && songs.length > 0) {
+      targetTracks = shuffleSongsWithSeed(songs, newSeed);
+    }
 
-        const newSeed = Math.random();
-        const newQueryKey = [computedPlaylistId, "random", newSeed];
+    playShuffled(targetTracks, newSeed);
+  };
 
-        if (isVirtualPlaylist) {
-            const targetTracks = shuffleSongsWithSeed(activeVirtualSongs, newSeed);
-            queryClient.setQueryData(newQueryKey, {
-                pages: [{ musics: targetTracks, nextCursor: null }],
-                pageParams: [null]
-            });
-            setSeed(newSeed);
-            setIsRandom(true);
-            if (targetTracks.length > 0) {
-                usePlayer.getState().changePlaylistAndPlay({
-                    playlistId: computedPlaylistId,
-                    trackId: targetTracks[0].id || targetTracks[0]._id,
-                    tracksOverride: targetTracks,
-                    isRandomPlaylist: true,
-                    randomSeed: newSeed
-                });
-            }
-            return;
-        }
+  const handleRefresh = () => {
+    resetPagingGuards();
+    if (isRandom) {
+      setSeed(Math.random());
+    } else if (!isVirtualPlaylist) {
+      queryClient.resetQueries({ queryKey });
+    }
+  };
 
-        let targetTracks = [];
-        let data = null;
+  usePlaylistControllerRegistration(computedPlaylistId, {
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  });
 
-        try {
-            data = await queryClient.fetchInfiniteQuery({
-                queryKey: newQueryKey,
-                queryFn: ({ pageParam = null }) =>
-                    getPlaylistSongs({
-                        limit,
-                        playlistId,
-                        artistName,
-                        pageParam,
-                        random: true,
-                        seed: newSeed
-                    }),
-                initialPageParam: null,
-                getNextPageParam: lastPage => lastPage?.nextCursor ?? undefined
-            });
-        } catch (err) {
-            console.log("Error in handlePlayShuffled fetch:", err);
-        }
+  // New shuffle order → back to the top.
+  useEffect(() => {
+    flashListRef.current?.scrollToOffset?.({ offset: 0, animated: true });
+  }, [isRandom, seed]);
 
-        if (data) {
-            const firstPage = data.pages?.[0];
-            targetTracks = normalizeSongs(firstPage?.musics);
-        }
+  const isRecentlyAdded = playlistId === RECENTLY_ADDED_ID;
 
-        setSeed(newSeed);
-        setIsRandom(true);
+  const scrollToMiddle = (targetIndex) => {
+    if (typeof targetIndex === "number") {
+      if (targetIndex === 0) {
+        flashListRef.current?.scrollToOffset({ offset: 0, animated: true });
+      } else {
+        flashListRef.current?.scrollToIndex({
+          index: targetIndex,
+          animated: true,
+          viewPosition: 0.3,
+        });
+      }
+      return;
+    }
 
-        if (!targetTracks.length && songs && songs.length > 0) {
-            targetTracks = [...songs];
-            for (let i = targetTracks.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                [targetTracks[i], targetTracks[j]] = [targetTracks[j], targetTracks[i]];
-            }
-        }
+    const { currentTrackId, currentPlaylistId } = usePlayer.getState();
+    if (currentPlaylistId === computedPlaylistId && currentTrackId) {
+      const index = displayedSongs.findIndex(
+        (s) => songKey(s) === currentTrackId,
+      );
+      if (index !== -1) {
+        flashListRef.current?.scrollToIndex({
+          index,
+          animated: true,
+          viewPosition: 0.3,
+        });
+      }
+    }
+  };
 
-        if (targetTracks.length > 0) {
-            usePlayer.getState().changePlaylistAndPlay({
-                playlistId: computedPlaylistId,
-                trackId: targetTracks[0].id || targetTracks[0]._id,
-                tracksOverride: targetTracks,
-                isRandomPlaylist: true,
-                randomSeed: newSeed
-            });
-        }
-    };
-
-    const handleRefresh = () => {
-        hasUserScrolled.current = false;
-        scrollOffsetY.current = 0;
-        onEndReachedCalledDuringMomentum.current = false;
-        if (isRandom) {
-            setSeed(Math.random());
-        } else if (!isVirtualPlaylist) {
-            queryClient.resetQueries({ queryKey });
-        }
-    };
-
-    usePlaylistControllerRegistration(computedPlaylistId, {
-        fetchNextPage,
-        hasNextPage,
-        isFetchingNextPage
+  const handleDownloadSelect = (
+    numSongs,
+    concurrency = 1,
+    downloadVideo = false,
+  ) =>
+    downloadPendingPlaylistSongs({
+      computedPlaylistId,
+      playlistName: resolvedPlaylistName,
+      description,
+      artistName,
+      cover: currentSelectedPlaylist?.cover || null,
+      songs,
+      numSongs,
+      concurrency,
+      downloadVideo,
     });
 
-    useEffect(() => {
-        const list = flashListRef.current;
-        if (!list) return;
-        try {
-            list.scrollToOffset({ offset: 0, animated: true });
-        } catch (e) {}
-    }, [isRandom, seed]);
+  const handleEndReached = () => {
+    if (
+      cleanSearch ||
+      !hasNextPage ||
+      isFetchingNextPage ||
+      isLoading ||
+      isFetching ||
+      displayedSongs.length <= 1
+    ) {
+      return;
+    }
 
-    const isRecentlyAdded = playlistId === "6a3e689cfba948ae55682fe3";
+    // Normal playlists: only after a real downward scroll, once per gesture.
+    if (
+      !isSmartVirtualPlaylist &&
+      (!hasUserScrolled.get() ||
+        scrollY.get() <= SCROLLED_PAST_PX ||
+        endReachedLocked.get())
+    ) {
+      return;
+    }
 
-    const scrollToMiddle = targetIndex => {
-        if (typeof targetIndex === "number") {
-            if (targetIndex === 0)
-                flashListRef.current?.scrollToOffset({
-                    offset: 0,
-                    animated: true
-                });
-            else
-                flashListRef.current?.scrollToIndex({
-                    index: targetIndex,
-                    animated: true,
-                    viewPosition: 0.3
-                });
-            return;
+    endReachedLocked.set(true);
+    fetchNextPage();
+  };
+
+  return (
+    <View style={styles.container}>
+      <Header
+        title={resolvedPlaylistName}
+        HEADER_HEIGHT={HEADER_HEIGHT}
+        total={displayedSongs.length}
+        scrollY={scrollY}
+        scrollToMiddle={scrollToMiddle}
+        ID={computedPlaylistId}
+        showBackButton={true}
+        containerStyles={{ height: HEADER_HEIGHT }}
+        isRandom={isRandom}
+        onToggleRandom={handleToggleRandom}
+        onReshuffle={handleReshuffle}
+        onPlayShuffled={handlePlayShuffled}
+        onDownload={() => setDownloadModalVisible(true)}
+      />
+
+      <AnimatedFlashList
+        ref={flashListRef}
+        data={displayedSongs}
+        keyExtractor={songKey}
+        renderItem={({ item }) => (
+          <ListItem
+            ID={computedPlaylistId}
+            item={item}
+            text={debouncedSearch}
+            isRandomPlaylist={isRandom}
+            randomSeed={seed}
+          />
+        )}
+        ItemSeparatorComponent={isRecentlyAdded ? RecentlyAddedSeparator : null}
+        ListHeaderComponent={
+          <View>
+            <View style={styles.searchContainer}>
+              <Host
+                colorScheme="dark"
+                matchContents={{ vertical: true }}
+                style={styles.searchHost}
+              >
+                <DockedSearchBar
+                  onQueryChange={handleSearchChange}
+                  modifiers={[fillMaxWidth()]}
+                >
+                  <DockedSearchBar.Placeholder>
+                    <ComposeText color="#8e8e93">
+                      Search songs in playlist...
+                    </ComposeText>
+                  </DockedSearchBar.Placeholder>
+                </DockedSearchBar>
+              </Host>
+            </View>
+
+            {isRecentlyAdded && displayedSongs.length > 0 && (
+              <View style={styles.headerContainer}>
+                <Text style={styles.headerText}>
+                  {getRecentlyAddedHeaderLabel(displayedSongs[0].createdAt)}
+                </Text>
+              </View>
+            )}
+          </View>
         }
-
-        const { currentTrackId, currentPlaylistId } = usePlayer.getState();
-        if (currentPlaylistId === computedPlaylistId && currentTrackId) {
-            const index = displayedSongs.findIndex(s => (s.id || s._id) === currentTrackId);
-            if (index !== -1) {
-                flashListRef.current?.scrollToIndex({
-                    index,
-                    animated: true,
-                    viewPosition: 0.3
-                });
-            }
+        showsVerticalScrollIndicator={false}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={
+          <>
+            {isFetchingNextPage && displayedSongs.length > 1 ? (
+              <Host
+                matchContents
+                style={{ alignSelf: "center", marginVertical: 10 }}
+              >
+                <Loader />
+              </Host>
+            ) : !cleanSearch && songs.length > 8 && !hasNextPage ? (
+              <Text style={styles.footerText}>
+                {`• ${displayFooterText} •`}
+              </Text>
+            ) : null}
+            <MiniPlayerSpacer />
+          </>
         }
-    };
-
-    const handleDownloadSelect = (numSongs, concurrency = 1, downloadVideo = false) =>
-        downloadPendingPlaylistSongs({
-            computedPlaylistId,
-            playlistName: resolvedPlaylistName,
-            description,
-            artistName,
-            cover: currentSelectedPlaylist?.cover || null,
-            songs,
-            numSongs,
-            concurrency,
-            downloadVideo
-        });
-
-    useEffect(() => {
-        const listenerId = scrollY.addListener(({ value: y }) => {
-            if (useAppStatus.getState().popUpOption.y !== -1) {
-                useAppStatus.getState().setPopUpOption(-1, null, null);
-            }
-            scrollOffsetY.current = y;
-            if (y > 20) {
-                hasUserScrolled.current = true;
-            }
-        });
-        return () => {
-            scrollY.removeListener(listenerId);
-        };
-    }, [scrollY]);
-
-    const handleScrollBeginDrag = () => {
-        if (useAppStatus.getState().popUpOption.y !== -1) {
-            useAppStatus.getState().setPopUpOption(-1, null, null);
-        }
-        hasUserScrolled.current = true;
-        onEndReachedCalledDuringMomentum.current = false;
-    };
-
-    const handleMomentumScrollBegin = () => {
-        onEndReachedCalledDuringMomentum.current = false;
-    };
-
-    const handleEndReached = () => {
-        if (
-            cleanSearch ||
-            !hasNextPage ||
-            isFetchingNextPage ||
-            isLoading ||
-            isFetching ||
-            displayedSongs.length <= 1
-        ) {
-            return;
-        }
-
-        if (!isSmartVirtualPlaylist && (!hasUserScrolled.current || scrollOffsetY.current <= 20)) {
-            return;
-        }
-
-        if (!isSmartVirtualPlaylist && onEndReachedCalledDuringMomentum.current) {
-            return;
-        }
-
-        onEndReachedCalledDuringMomentum.current = true;
-        fetchNextPage();
-    };
-
-    return (
-        <View style={styles.container}>
-            <Header
-                title={resolvedPlaylistName}
-                HEADER_HEIGHT={HEADER_HEIGHT}
-                total={displayedSongs.length}
-                scrollY={scrollY}
-                scrollToMiddle={scrollToMiddle}
-                ID={computedPlaylistId}
-                showBackButton={true}
-                containerStyles={{ height: HEADER_HEIGHT }}
-                isRandom={isRandom}
-                onToggleRandom={handleToggleRandom}
-                onReshuffle={handleReshuffle}
-                onPlayShuffled={handlePlayShuffled}
-                onDownload={() => setDownloadModalVisible(true)}
+        ListEmptyComponent={
+          isLoading || (isSearchingServer && isServerSearchLoading) ? (
+            <Host matchContents style={{ alignSelf: "center", marginTop: 20 }}>
+              <Loader />
+            </Host>
+          ) : (
+            <ListFeedbackState
+              isError={hasLoadError}
+              title={
+                hasLoadError
+                  ? "Couldn't load songs"
+                  : cleanSearch
+                    ? `No songs found for "${debouncedSearch}"`
+                    : "No songs found"
+              }
+              subtitle={
+                hasLoadError
+                  ? "Check your connection and try again."
+                  : cleanSearch
+                    ? "Try a different keyword."
+                    : undefined
+              }
+              onRetry={
+                isSearchingServer && isServerSearchError
+                  ? refetchServerSearch
+                  : !isVirtualPlaylist && isRemoteError
+                    ? refetchRemote
+                    : undefined
+              }
             />
+          )
+        }
+        contentContainerStyle={{
+          paddingTop: HEADER_HEIGHT + 10,
+          paddingBottom: 12,
+        }}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        refreshing={isFetching && !isFetchingNextPage && !isLoading}
+        onRefresh={handleRefresh}
+      />
 
-            <AnimatedFlashList
-                ref={flashListRef}
-                data={displayedSongs}
-                renderItem={({ item }) => (
-                    <ListItem
-                        ID={computedPlaylistId}
-                        item={item}
-                        text={debouncedSearch}
-                        isRandomPlaylist={isRandom}
-                        randomSeed={seed}
-                    />
-                )}
-                ItemSeparatorComponent={isRecentlyAdded ? RecentlyAddedSeparator : null}
-                ListHeaderComponent={
-                    <View>
-                        <View style={styles.searchContainer}>
-                            <Host
-                                colorScheme="dark"
-                                matchContents={{ vertical: true }}
-                                style={styles.searchHost}
-                            >
-                                <DockedSearchBar
-                                    onQueryChange={handleSearchChange}
-                                    modifiers={[fillMaxWidth()]}
-                                >
-                                    <DockedSearchBar.Placeholder>
-                                        <ComposeText color="#8e8e93">
-                                            Search songs in playlist...
-                                        </ComposeText>
-                                    </DockedSearchBar.Placeholder>
-                                </DockedSearchBar>
-                            </Host>
-                        </View>
-
-                        {isRecentlyAdded && displayedSongs.length > 0 && (
-                            <View style={styles.headerContainer}>
-                                <Text style={styles.headerText}>
-                                    {getRecentlyAddedHeaderLabel(displayedSongs[0].createdAt)}
-                                </Text>
-                            </View>
-                        )}
-                    </View>
-                }
-                showsVerticalScrollIndicator={false}
-                onEndReachedThreshold={0.4}
-                keyExtractor={item => item.id || item._id}
-                onEndReached={handleEndReached}
-                onScrollBeginDrag={handleScrollBeginDrag}
-                onMomentumScrollBegin={handleMomentumScrollBegin}
-                ListFooterComponent={
-                    <>
-                        {isFetchingNextPage && displayedSongs.length > 1 ? (
-                            <Host matchContents style={{ alignSelf: "center", marginVertical: 10 }}>
-                                <Loader />
-                            </Host>
-                        ) : !cleanSearch && songs.length > 8 && !hasNextPage ? (
-                            <Text
-                                style={styles.loader}
-                            >{`• ${displayFooterText} •`}</Text>
-                        ) : null}
-                        <MiniPlayerSpacer />
-                    </>
-                }
-                ListEmptyComponent={
-                    isLoading || (isSearchingServer && isServerSearchLoading) ? (
-                        <Host matchContents style={{ alignSelf: "center", marginTop: 20 }}>
-                            <Loader />
-                        </Host>
-                    ) : (
-                        <ListFeedbackState
-                            isError={
-                                isSearchingServer
-                                    ? isServerSearchError
-                                    : !isVirtualPlaylist && isRemoteError
-                            }
-                            title={
-                                (isSearchingServer
-                                    ? isServerSearchError
-                                    : !isVirtualPlaylist && isRemoteError)
-                                    ? "Couldn't load songs"
-                                    : cleanSearch
-                                      ? `No songs found for "${debouncedSearch}"`
-                                      : "No songs found"
-                            }
-                            subtitle={
-                                (isSearchingServer
-                                    ? isServerSearchError
-                                    : !isVirtualPlaylist && isRemoteError)
-                                    ? "Check your connection and try again."
-                                    : cleanSearch
-                                      ? "Try a different keyword."
-                                      : undefined
-                            }
-                            onRetry={
-                                isSearchingServer && isServerSearchError
-                                    ? refetchServerSearch
-                                    : !isVirtualPlaylist && isRemoteError
-                                      ? refetchRemote
-                                      : undefined
-                            }
-                        />
-                    )
-                }
-                contentContainerStyle={{
-                    paddingTop: HEADER_HEIGHT + 10,
-                    paddingBottom: 12
-                }}
-                onScroll={Animated.event(
-                    [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-                    { useNativeDriver: true }
-                )}
-                scrollEventThrottle={16}
-                refreshing={isFetching && !isFetchingNextPage && !isLoading}
-                onRefresh={handleRefresh}
-            />
-
-            <DownloadOptionsModal
-                visible={downloadModalVisible}
-                onClose={() => setDownloadModalVisible(false)}
-                onSelect={handleDownloadSelect}
-            />
-        </View>
-    );
+      <DownloadOptionsModal
+        visible={downloadModalVisible}
+        onClose={() => setDownloadModalVisible(false)}
+        onSelect={handleDownloadSelect}
+      />
+    </View>
+  );
 };
 
 const styles = StyleSheet.create({
-    container: {
-        backgroundColor: "black",
-        height: "100%"
-    },
-    searchContainer: {
-        width: "100%",
-        paddingHorizontal: 16,
-        paddingBottom: 10
-    },
-    searchHost: {
-        width: "100%"
-    },
-    headerContainer: {
-        paddingHorizontal: 20,
-        paddingVertical: 10,
-        marginTop: 10
-    },
-    headerText: {
-        color: "gray",
-        fontSize: 16,
-        fontWeight: "bold"
-    },
-    loader: {
-        color: "white",
-        textAlign: "center",
-        marginTop: 10,
-        fontWeight: "bold",
-        paddingHorizontal: 30,
-        lineHeight: 25
-    }
+  container: {
+    backgroundColor: "black",
+    height: "100%",
+  },
+  searchContainer: {
+    width: "100%",
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  searchHost: {
+    width: "100%",
+  },
+  headerContainer: {
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    marginTop: 10,
+  },
+  headerText: {
+    color: "gray",
+    fontSize: 16,
+    fontWeight: "bold",
+  },
+  footerText: {
+    color: "white",
+    textAlign: "center",
+    marginTop: 10,
+    fontWeight: "bold",
+    paddingHorizontal: 30,
+    lineHeight: 25,
+  },
 });
 
 export default PlaylistSongsScreen;

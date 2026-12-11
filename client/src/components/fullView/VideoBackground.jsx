@@ -115,7 +115,7 @@ const styles = StyleSheet.create({
         height: "100%"
     },
     overlay: {
-        backgroundColor: "#000000a0"
+        backgroundColor: "#00000040"
     }
 });
 

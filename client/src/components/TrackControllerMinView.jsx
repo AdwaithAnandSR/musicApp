@@ -94,7 +94,7 @@ const MiniPlayOverlay = ({ eqColor }) => {
   );
 };
 
-const TrackControllerMinView = ({ BAR_HEIGHT }) => {
+const TrackControllerMinView = ({ BAR_HEIGHT , bottomOffset}) => {
   const isFullViewOpen = useStatus((state) => state.isFullViewOpen);
   const [dragY] = useState(() => new Animated.Value(0));
   const [panResponder] = useState(() =>
@@ -166,9 +166,10 @@ const TrackControllerMinView = ({ BAR_HEIGHT }) => {
       style={[
         styles.container,
         {
-          bottom: BAR_HEIGHT + 3,
+          height: BAR_HEIGHT,
+          bottom: BAR_HEIGHT  + bottomOffset + 3,
           backgroundColor: bgColor,
-          transform: [{ translateY: dragY }],
+          
         },
       ]}
     >

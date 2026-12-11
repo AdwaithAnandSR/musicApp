@@ -70,10 +70,10 @@ const hasActivePlaybackSession = (state) => {
   if (state.hasEnded && !state.isPlaying) return false;
   return Boolean(
     state.isPlaying ||
-      (state.player &&
-        (state.currentTrack ||
-          state.currentTrackId ||
-          state.currentTrackIndex >= 0)),
+    (state.player &&
+      (state.currentTrack ||
+        state.currentTrackId ||
+        state.currentTrackIndex >= 0)),
   );
 };
 
@@ -205,7 +205,11 @@ const shuffleTracks = (tracks, targetTrackId) => {
   return allShuffled;
 };
 
-const extractTracksFromQueryCache = (playlistId, isRandomPlaylist, randomSeed) => {
+const extractTracksFromQueryCache = (
+  playlistId,
+  isRandomPlaylist,
+  randomSeed,
+) => {
   const targetQueryKey =
     isRandomPlaylist && randomSeed
       ? [playlistId, "random", randomSeed]
@@ -279,12 +283,7 @@ export const buildResolvedQueue = async ({
                 offset + LOCAL_PAGE_SIZE,
               );
               offset += nextChunk.length;
-              await onAppendChunk(
-                playlistId,
-                nextChunk,
-                true,
-                randomSeed,
-              );
+              await onAppendChunk(playlistId, nextChunk, true, randomSeed);
             } finally {
               isFetching = false;
             }
@@ -601,8 +600,8 @@ export const pickBestSmartNextTrack = (
 const buildSmartExcludeIds = (trackId, state) => {
   const exclude = new Set([
     ...recentlyPlayedIds,
-    ...((state?.playNextQueue || []).map(getTrackId).filter(Boolean)),
-    ...((state?.smartHistory || []).map(getTrackId).filter(Boolean)),
+    ...(state?.playNextQueue || []).map(getTrackId).filter(Boolean),
+    ...(state?.smartHistory || []).map(getTrackId).filter(Boolean),
   ]);
   if (trackId) exclude.delete(String(trackId));
   return Array.from(exclude).slice(-150);
@@ -1120,12 +1119,12 @@ export const advancePrevTrack = async ({
 export const shouldHandleNaturalQueueEnd = (status, state) =>
   Boolean(
     status.didJustFinish &&
-      status.loop === "none" &&
-      !state.hasEnded &&
-      state.repeatMode !== "one" &&
-      (state.isPlayingFromPlayNext ||
-        (state.currentTrackIndex >= 0 &&
-          state.currentTrackIndex === state.queue.length - 1)),
+    status.loop === "none" &&
+    !state.hasEnded &&
+    state.repeatMode !== "one" &&
+    (state.isPlayingFromPlayNext ||
+      (state.currentTrackIndex >= 0 &&
+        state.currentTrackIndex === state.queue.length - 1)),
   );
 
 /**
@@ -1196,7 +1195,8 @@ export const executeTrackTransition = ({
       playByIndex: playByIndex || state.playByIndex,
       playPlayNextTrack: playPlayNextTrack || state.playPlayNextTrack,
       fetchSuggestedNext,
-      getEffectiveLoopModeFn: getEffectiveLoopModeFn || state.getEffectiveLoopMode,
+      getEffectiveLoopModeFn:
+        getEffectiveLoopModeFn || state.getEffectiveLoopMode,
     });
     return;
   }
@@ -1258,7 +1258,8 @@ export const executeTrackTransition = ({
     getState,
     setState,
     fetchSuggestedNext,
-    getEffectiveLoopModeFn: getEffectiveLoopModeFn || getState().getEffectiveLoopMode,
+    getEffectiveLoopModeFn:
+      getEffectiveLoopModeFn || getState().getEffectiveLoopMode,
   });
 };
 
@@ -1278,8 +1279,8 @@ export const executeChangePlaylistAndPlay = async ({
     randomSeed = null,
   } = params;
 
-  const seqId = getState()._playSeqId + 1;
-  setState({ _playSeqId: seqId });
+  const buildId = (getState()._buildSeqId ?? 0) + 1;
+  setState({ _buildSeqId: buildId });
 
   const built = await buildResolvedQueue({
     playlistId,
@@ -1304,7 +1305,7 @@ export const executeChangePlaylistAndPlay = async ({
     onAppendChunk: getState().appendToQueue,
   });
 
-  if (!built || getState()._playSeqId !== seqId) return false;
+  if (!built || getState()._buildSeqId !== buildId) return false;
   const { resolvedTracks, initialIndex } = built;
 
   const state = getState();
@@ -1342,6 +1343,8 @@ export const executeChangePlaylistAndPlay = async ({
     return true;
   }
 
+  const seqId = getState()._playSeqId + 1;
+
   destroyPlaylistPlayer({
     player: state.player,
     playbackListener: state.playbackListener,
@@ -1354,6 +1357,8 @@ export const executeChangePlaylistAndPlay = async ({
   recordRecentlyPlayedId(currentId);
 
   setState({
+    _playSeqId: seqId,
+
     player: null,
     playbackListener: null,
     trackChangedListener: null,
@@ -1489,7 +1494,10 @@ export const executeRemoveFromQueue = ({
   } else if (isPlayingFromPlayNext && removal.removedActive) {
     const adjustedIndex =
       removal.newQueue.length > 0
-        ? Math.max(0, Math.min(currentTrackIndex - 1, removal.newQueue.length - 1))
+        ? Math.max(
+            0,
+            Math.min(currentTrackIndex - 1, removal.newQueue.length - 1),
+          )
         : -1;
     setState({
       queue: removal.newQueue,
