@@ -334,7 +334,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     width: "80%",
     alignSelf: "center",
-    marginTop: TITLE_ROW_MARGIN_TOP,
     gap: TITLE_ROW_GAP,
   },
   title: {

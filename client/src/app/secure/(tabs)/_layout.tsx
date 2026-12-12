@@ -5,6 +5,7 @@ import {
   PressableProps,
   StyleSheet,
   View,
+  AppState,
 } from "react-native";
 import { useRouter } from "expo-router";
 import type { Href } from "expo-router";
@@ -297,6 +298,7 @@ const Layout = () => {
   const bottomOffset = Math.max(insets.bottom, 8);
 
   const [rowWidth, setRowWidth] = useState(0);
+  const [inBackground, setInBackground] = useState(false);
 
   // Android blur samples whatever is inside this view (the screens).
   const blurTargetRef = useRef<View | null>(null);
@@ -305,7 +307,7 @@ const Layout = () => {
   const [miniHidden, setMiniHidden] = useState(false);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const lastActivityRef = useRef(0);
-  const miniProgress = useSharedValue(0); // 0 = shown, 1 = dripped into the bar
+  const miniProgress = useSharedValue(1); // 0 = shown, 1 = dripped into the bar
 
   // --- Motion state (shared between UI-thread gesture + animated styles) ---
   const activeIndex = useSharedValue(0); // tab that is actually focused
@@ -361,7 +363,7 @@ const Layout = () => {
   // have passed since the last touch, then hide it. Re-arms itself for the
   // remaining time if the user touched something in between.
   useEffect(() => {
-    if (miniHidden) return;
+    if (miniHidden || inBackground) return; // changed
 
     lastActivityRef.current = Date.now();
     let timeoutId: ReturnType<typeof setTimeout>;
@@ -377,20 +379,35 @@ const Layout = () => {
 
     timeoutId = setTimeout(check, MINI_IDLE_MS);
     return () => clearTimeout(timeoutId);
-  }, [miniHidden]);
+  }, [miniHidden, inBackground]);
 
   // Drip in (hide) = accelerate like a falling drop; reverse = decelerate out.
   useEffect(() => {
-    miniProgress.set(
-      withSpring(miniHidden ? 1 : 0)
-    );
-  }, [miniHidden, miniProgress]);
+    if (inBackground) {
+      miniProgress.set(1); // snap to hidden, unseen
+      return;
+    }
+    miniProgress.set(withSpring(miniHidden ? 1 : 0));
+  }, [miniHidden, inBackground, miniProgress]);
 
   // Keep tab geometry in shared values (re-runs when admin tab appears/disappears)
   useEffect(() => {
     tabCount.set(tabs.length);
     tabWidth.set(tabs.length > 0 && rowWidth > 0 ? rowWidth / tabs.length : 0);
   }, [rowWidth, tabs.length, tabCount, tabWidth]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next === "background") {
+        setInBackground(true);
+        setMiniHidden(false);
+      } else if (next === "active") {
+        setInBackground(false);
+      }
+    });
+
+    return () => sub.remove();
+  }, []);
 
   // Settle the pill on the focused tab whenever focus / geometry changes
   // (but never fight the finger while dragging).
@@ -550,15 +567,7 @@ const Layout = () => {
         <Animated.View
           pointerEvents="none"
           style={[styles.slidingPill, slidingPillStyle]}
-        >
-          <BlurView
-            intensity={PILL_BLUR_INTENSITY}
-            tint="light"
-            blurMethod="dimezisBlurView"
-            blurTarget={blurTargetRef}
-            style={styles.slidingPillBlur}
-          />
-        </Animated.View>
+        />
       )}
 
       {/* Tap = Pressable per tab. Slide = pan across the whole row. */}
@@ -613,12 +622,15 @@ const Layout = () => {
           >
             <Animated.View
               pointerEvents={miniHidden ? "none" : "box-none"}
-              onLayout={(e) =>
-                setContainerSize({
-                  width: e.nativeEvent.layout.width,
-                  height: e.nativeEvent.layout.height,
-                })
-              }
+
+              onLayout={(e) => {
+                const { width, height } = e.nativeEvent.layout;
+                setContainerSize((prev) =>
+                  prev.width === width && prev.height === height
+                    ? prev
+                    : { width, height },
+                );
+              }}
               style={[
                 StyleSheet.absoluteFill,
                 { transformOrigin: miniTransformOrigin },

@@ -4,7 +4,7 @@ import { saveLastPlaybackSession } from "@services/storage.js";
 import { useDownloadStatus } from "@store/appState.store.js";
 import {
   appendSources,
-  destroyPlaylistPlayer,
+  detachPlaylistPlayer,
   isSameMetadataTrackKey,
   next as nativeNext,
   play as nativePlay,
@@ -953,13 +953,15 @@ export const advanceNextTrack = async ({
         console.error("Pagination error:", e);
       }
       const fresh = getState();
+
       if (
+        fresh._playSeqId !== _playSeqId ||
         fresh.currentPlaylistId !== currentPlaylistId ||
         fresh.currentTrackIndex !== currentTrackIndex ||
         fresh.player !== player
-      ) {
+      )
         return;
-      }
+
       if (nextIndex < fresh.queue.length) {
         if (fresh.isPlayingFromPlayNext) {
           setState({ isPlayingFromPlayNext: false, smartHistory: [] });
@@ -973,12 +975,13 @@ export const advanceNextTrack = async ({
       const newTracks = await fetchAppendedLocalTracks(currentPlaylistId);
       const fresh = getState();
       if (
+        fresh._playSeqId !== _playSeqId ||
         fresh.currentPlaylistId !== currentPlaylistId ||
         fresh.currentTrackIndex !== currentTrackIndex ||
         fresh.player !== player
-      ) {
+      )
         return;
-      }
+
       if (newTracks) {
         if (fresh.queue.length !== queue.length) return;
         const queuedIds = new Set(fresh.queue.map(getTrackId).filter(Boolean));
@@ -1345,8 +1348,7 @@ export const executeChangePlaylistAndPlay = async ({
 
   const seqId = getState()._playSeqId + 1;
 
-  destroyPlaylistPlayer({
-    player: state.player,
+  detachPlaylistPlayer({
     playbackListener: state.playbackListener,
     trackChangedListener: state.trackChangedListener,
   });

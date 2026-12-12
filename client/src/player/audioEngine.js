@@ -1,44 +1,82 @@
 import { createAudioPlaylist, setAudioModeAsync } from "expo-audio";
 
+/**
+ * ONE native AudioPlaylist lives for the whole playback session.
+ *
+ * Android only lets an app promote its media foreground service while the app
+ * is visible (or in response to a user action). Destroying the native player and
+ * creating a new one on every "play next" / smart-queue / playlist switch meant
+ * setActiveForLockScreen() -> startForegroundService() ran again, often while the
+ * app was in the background, and Android refused it ("Service.startForeground()
+ * not allowed"). So logical player swaps now re-use the same native playlist and
+ * only replace its sources in place; the lock screen is activated once.
+ *
+ * The reference is kept on globalThis so Fast Refresh (which re-evaluates this
+ * module) re-attaches to the existing native player instead of orphaning it.
+ */
+const SHARED_PLAYLIST_KEY = "__musicSharedPlaylist";
+const ACTIVATED_PLAYLISTS_KEY = "__musicActivatedPlaylists";
+
+const getSharedPlaylist = () => globalThis[SHARED_PLAYLIST_KEY] ?? null;
+const setSharedPlaylist = (playlist) => {
+  globalThis[SHARED_PLAYLIST_KEY] = playlist;
+};
+const activatedPlaylists = (globalThis[ACTIVATED_PLAYLISTS_KEY] ??=
+  new WeakSet());
+
 let isAudioModeConfigured = false;
 let lastMetadataTrackKey = null;
 let activeAudioSessionId = 0;
-const activatedPlaylists = new WeakSet();
-const activeNativeInstances = new Set();
+// The listener bundle of the logical player that currently owns the native one.
+let currentInstance = null;
 
-const cleanupNativeInstance = (instance) => {
-  if (!instance) return;
-  activeNativeInstances.delete(instance);
+const safeRemove = (subscription) => {
   try {
-    instance.statusListener?.remove?.();
+    subscription?.remove?.();
   } catch (_) {}
-  try {
-    instance.trackListener?.remove?.();
-  } catch (_) {}
-  const nativePlayer = instance.playlist;
-  if (nativePlayer) {
-    try {
-      nativePlayer.pause?.();
-    } catch (_) {}
-    try {
-      nativePlayer.clearLockScreenControls?.();
-    } catch (_) {}
-    try {
-      nativePlayer.destroy?.();
-    } catch (_) {}
-  }
 };
 
-export const getActiveNativePlayerCount = () => activeNativeInstances.size;
+const detachInstanceListeners = (instance) => {
+  if (!instance) return;
+  safeRemove(instance.statusListener);
+  safeRemove(instance.trackListener);
+  instance.statusListener = null;
+  instance.trackListener = null;
+};
 
+/** True while `instance` is the logical player that owns the native playlist. */
+export const isLiveInstance = (instance) =>
+  instance != null && instance === currentInstance;
+
+/** Fully stops and releases the native playlist (and its lock screen service). */
+const teardownSharedPlaylist = () => {
+  const playlist = getSharedPlaylist();
+  detachInstanceListeners(currentInstance);
+  currentInstance = null;
+  setSharedPlaylist(null);
+  lastMetadataTrackKey = null;
+  if (!playlist) return;
+  try {
+    playlist.pause?.();
+  } catch (_) {}
+  try {
+    playlist.clearLockScreenControls?.();
+  } catch (_) {}
+  try {
+    playlist.destroy?.();
+  } catch (_) {}
+  activatedPlaylists.delete(playlist);
+};
+
+/**
+ * Stop playback for good (sleep timer, clear queue). Only call from an explicit
+ * stop: the next play will have to start the lock screen service again.
+ */
 export const destroyAllPlaylistPlayers = ({ cancelPending = true } = {}) => {
   if (cancelPending) {
     activeAudioSessionId += 1;
   }
-  lastMetadataTrackKey = null;
-  for (const instance of Array.from(activeNativeInstances)) {
-    cleanupNativeInstance(instance);
-  }
+  teardownSharedPlaylist();
 };
 
 export const LOCK_SCREEN_OPTIONS = {
@@ -70,9 +108,13 @@ export const ensureBackgroundAudioMode = async (force = false) => {
 
 export const formatLockScreenMetadata = (track) => ({
   title: track?.title,
-  artist: track?.metadata?.artists?.join(", ") || track?.artist?.split?.(",")?.[0] || track?.artist,
+  artist:
+    track?.metadata?.artists?.join(", ") ||
+    track?.artist?.split?.(",")?.[0] ||
+    track?.artist,
   artworkUrl: track?.cover || track?.artwork,
-  albumTitle: track?.metadata?.album_or_movie || track?.album || track?.albumTitle,
+  albumTitle:
+    track?.metadata?.album_or_movie || track?.album || track?.albumTitle,
 });
 
 export const getTrackMetadataKey = (index, track) =>
@@ -90,7 +132,7 @@ export const activateLockScreenOnce = (
   if (!player || !track || isAlreadyActive || activatedPlaylists.has(player)) {
     return false;
   }
-  
+
   const key = getTrackMetadataKey(index, track);
   player.setActiveForLockScreen(
     true,
@@ -99,6 +141,31 @@ export const activateLockScreenOnce = (
   );
   activatedPlaylists.add(player);
   lastMetadataTrackKey = key;
+  return true;
+};
+
+/**
+ * Makes the lock screen show `track` for this native playlist.
+ * First call activates the lock screen (starts the media foreground service);
+ * every later call, including after an in-place player swap, only updates the
+ * metadata so the service is never started again from the background.
+ * Returns true when the lock screen is active afterwards.
+ */
+export const syncLockScreenForTrack = (player, index, track) => {
+  if (!player || !track) return false;
+  lastMetadataTrackKey = getTrackMetadataKey(index, track);
+  if (activatedPlaylists.has(player)) {
+    try {
+      player.updateLockScreenMetadata(formatLockScreenMetadata(track));
+    } catch (_) {}
+    return true;
+  }
+  player.setActiveForLockScreen(
+    true,
+    formatLockScreenMetadata(track),
+    LOCK_SCREEN_OPTIONS,
+  );
+  activatedPlaylists.add(player);
   return true;
 };
 
@@ -150,12 +217,51 @@ export const resetLockScreenTracking = () => {
 export const isSameMetadataTrackKey = (index, track) =>
   lastMetadataTrackKey === getTrackMetadataKey(index, track);
 
+const readTrackCount = (playlist) =>
+  typeof playlist.trackCount === "number"
+    ? playlist.trackCount
+    : (playlist.sources?.length ?? 0);
+
 /**
- * Creates a native AudioPlaylist with background audio configured and attaches
- * playlistStatusUpdate and trackChanged listeners.
+ * Replaces the sources of a live native playlist without ever emptying it, so
+ * ExoPlayer keeps a READY item and the foreground service is never demoted:
+ *   1. insert the new tracks in front of the old ones
+ *   2. skip to the wanted new track (its index is already `initialIndex`)
+ *   3. remove the old tracks, which now sit after the new ones
+ * Native indices seen while this runs are either >= tracks.length or
+ * `initialIndex`, never a plausible wrong queue index.
+ */
+const replacePlaylistSources = (playlist, tracks, initialIndex) => {
+  if (!tracks.length) return;
+  const oldCount = readTrackCount(playlist);
+  tracks.forEach((t, i) => playlist.insert({ uri: t.url }, i));
+  if (oldCount > 0 || initialIndex > 0) {
+    playlist.skipTo(Math.max(0, initialIndex));
+  }
+  for (let i = 0; i < oldCount; i++) {
+    playlist.remove(tracks.length);
+  }
+};
+
+const stripStaleListeners = (playlist) => {
+  // Listeners left behind by a previous JS module instance (Fast Refresh).
+  for (const eventName of ["playlistStatusUpdate", "trackChanged"]) {
+    try {
+      playlist.removeAllListeners?.(eventName);
+    } catch (_) {}
+  }
+};
+
+/**
+ * Returns the session's native AudioPlaylist loaded with `tracks`, with fresh
+ * playlistStatusUpdate and trackChanged listeners attached.
+ * - First call (or after a full stop): creates the native playlist.
+ * - Later calls: re-uses it and swaps the sources in place (`reused: true`,
+ *   and `initialIndex` is already applied).
  */
 export const createPlaylistPlayer = async ({
   tracks,
+  initialIndex = 0,
   loopMode,
   updateInterval = 500,
   onStatusUpdate,
@@ -165,25 +271,45 @@ export const createPlaylistPlayer = async ({
   const effectiveSessionId =
     sessionId !== null ? sessionId : ++activeAudioSessionId;
 
-  await ensureBackgroundAudioMode(true);
+  await ensureBackgroundAudioMode(!getSharedPlaylist());
   if (effectiveSessionId !== activeAudioSessionId) {
     return null;
   }
 
   lastMetadataTrackKey = null;
 
-  const playlist = createAudioPlaylist({
-    sources: tracks.map((t) => ({ uri: t.url })),
-    loop: loopMode,
-    updateInterval,
-  });
+  let playlist = getSharedPlaylist();
+  let reused = false;
+  if (playlist) {
+    try {
+      detachInstanceListeners(currentInstance);
+      currentInstance = null;
+      stripStaleListeners(playlist);
+      replacePlaylistSources(playlist, tracks, initialIndex);
+      playlist.loop = loopMode;
+      reused = true;
+    } catch (err) {
+      console.log("Re-using native playlist failed, recreating:", err);
+      teardownSharedPlaylist();
+      playlist = null;
+    }
+  }
+
+  if (!playlist) {
+    playlist = createAudioPlaylist({
+      sources: tracks.map((t) => ({ uri: t.url })),
+      loop: loopMode,
+      updateInterval,
+    });
+    setSharedPlaylist(playlist);
+  }
 
   const instance = {
     playlist,
     statusListener: null,
     trackListener: null,
   };
-  activeNativeInstances.add(instance);
+  currentInstance = instance;
 
   instance.statusListener = playlist.addListener(
     "playlistStatusUpdate",
@@ -193,49 +319,42 @@ export const createPlaylistPlayer = async ({
     onTrackChanged?.(event, instance),
   );
 
-  if (effectiveSessionId !== activeAudioSessionId) {
-    cleanupNativeInstance(instance);
-    return null;
-  }
-
   return {
     playlist,
     statusListener: instance.statusListener,
     trackListener: instance.trackListener,
     instance,
+    reused,
   };
 };
 
 /**
- * Removes listeners, clears lock screen controls, and destroys the AudioPlaylist
- * along with any tracked native instances so no background players leak.
+ * Detaches the JS listeners of the current logical player but KEEPS the native
+ * playlist (and the lock screen service) alive. Use this before starting
+ * another track list: play-next, smart queue, switching playlist.
  */
-export const destroyPlaylistPlayer = ({
-  player,
+export const detachPlaylistPlayer = ({
   playbackListener,
   trackChangedListener,
 } = {}) => {
   lastMetadataTrackKey = null;
-  try {
-    playbackListener?.remove?.();
-  } catch (_) {}
-  try {
-    trackChangedListener?.remove?.();
-  } catch (_) {}
-  if (player) {
-    try {
-      player.pause?.();
-    } catch (_) {}
-    try {
-      player.clearLockScreenControls?.();
-    } catch (_) {}
-    try {
-      player.destroy?.();
-    } catch (_) {}
-  }
-  for (const instance of Array.from(activeNativeInstances)) {
-    cleanupNativeInstance(instance);
-  }
+  safeRemove(playbackListener);
+  safeRemove(trackChangedListener);
+  detachInstanceListeners(currentInstance);
+  currentInstance = null;
+};
+
+/**
+ * Full stop: removes listeners, clears lock screen controls and destroys the
+ * native playlist. Only for an explicit stop, never for track changes.
+ */
+export const destroyPlaylistPlayer = ({
+  playbackListener,
+  trackChangedListener,
+} = {}) => {
+  safeRemove(playbackListener);
+  safeRemove(trackChangedListener);
+  teardownSharedPlaylist();
 };
 
 export const play = (player) => player?.play();
@@ -316,7 +435,8 @@ export const reconcileNativeTail = ({
     resolvedTracks.length > queue.length &&
     queue.every(
       (t, idx) =>
-        (t._id || t.id) === (resolvedTracks[idx]._id || resolvedTracks[idx].id) &&
+        (t._id || t.id) ===
+          (resolvedTracks[idx]._id || resolvedTracks[idx].id) &&
         t.url === resolvedTracks[idx]?.url,
     );
 
@@ -359,8 +479,9 @@ export const computeStatusDeltas = (status, current, currentProg) => {
 };
 
 /**
- * Starts a native AudioPlaylist instance, attaches listeners, seeks to initialIndex,
- * activates lock screen once, and invokes post-start callbacks.
+ * Loads `tracks` into the session's native AudioPlaylist (creating it on first
+ * use, swapping sources in place afterwards), attaches listeners, seeks to
+ * initialIndex, syncs the lock screen and invokes post-start callbacks.
  */
 export const startPlaylistPlayback = async ({
   tracks,
@@ -375,32 +496,35 @@ export const startPlaylistPlayback = async ({
   shouldAbort,
 }) => {
   const sessionId = ++activeAudioSessionId;
-  destroyAllPlaylistPlayers({ cancelPending: false });
 
   if (shouldAbort?.()) {
     return { started: false, cancelled: true };
   }
 
-  let hasSettledInitialIndex = !Number.isFinite(initialIndex) || initialIndex <= 0;
+  // While the native playlist is being swapped in place it briefly reports
+  // indices that belong to the old/new mix. `strictSettle` ignores everything
+  // except the exact initialIndex until native has settled.
+  let strictSettle = false;
+  let hasSettledInitialIndex = false;
   let createdInstance = null;
 
   const guardedStatusUpdate = (status, instance) => {
     if (sessionId !== activeAudioSessionId || shouldAbort?.()) return;
     if (createdInstance && instance !== createdInstance) return;
-    if (!activeNativeInstances.has(instance)) return;
+    if (!isLiveInstance(instance)) return;
 
     if (!hasSettledInitialIndex && typeof status?.currentIndex === "number") {
       if (status.currentIndex === initialIndex) {
         hasSettledInitialIndex = true;
-      } else if (status.currentIndex !== initialIndex + 1) {
+      } else if (!strictSettle && status.currentIndex === initialIndex + 1) {
+        hasSettledInitialIndex = true;
+      } else {
         onStatusUpdate?.({
           ...status,
           currentIndex: initialIndex,
           didJustFinish: false,
         });
         return;
-      } else {
-        hasSettledInitialIndex = true;
       }
     }
 
@@ -410,7 +534,7 @@ export const startPlaylistPlayback = async ({
   const guardedTrackChanged = (event, instance) => {
     if (sessionId !== activeAudioSessionId || shouldAbort?.()) return;
     if (createdInstance && instance !== createdInstance) return;
-    if (!activeNativeInstances.has(instance)) return;
+    if (!isLiveInstance(instance)) return;
 
     const eventIdx = event?.currentIndex;
     if (!hasSettledInitialIndex) {
@@ -418,7 +542,7 @@ export const startPlaylistPlayback = async ({
         hasSettledInitialIndex = true;
         return;
       }
-      if (eventIdx !== initialIndex + 1) {
+      if (strictSettle || eventIdx !== initialIndex + 1) {
         return;
       }
       hasSettledInitialIndex = true;
@@ -429,6 +553,7 @@ export const startPlaylistPlayback = async ({
 
   const created = await createPlaylistPlayer({
     tracks,
+    initialIndex,
     loopMode,
     onStatusUpdate: guardedStatusUpdate,
     onTrackChanged: guardedTrackChanged,
@@ -437,28 +562,44 @@ export const startPlaylistPlayback = async ({
 
   if (!created || sessionId !== activeAudioSessionId || shouldAbort?.()) {
     if (created?.instance) {
-      cleanupNativeInstance(created.instance);
+      abortStartup(created.instance, sessionId);
     }
     return { started: false, cancelled: true };
   }
 
-  const { playlist, statusListener, trackListener, instance } = created;
+  const { playlist, statusListener, trackListener, instance, reused } = created;
   createdInstance = instance;
+  strictSettle = reused;
+  hasSettledInitialIndex =
+    !strictSettle && (!Number.isFinite(initialIndex) || initialIndex <= 0);
 
   onCreated?.({ playlist, statusListener, trackListener });
-  if (initialIndex > 0) {
+  if (!reused && initialIndex > 0) {
     skipTo(playlist, initialIndex);
   }
   play(playlist);
 
   if (sessionId !== activeAudioSessionId || shouldAbort?.()) {
-    cleanupNativeInstance(instance);
+    abortStartup(instance, sessionId);
     return { started: false, cancelled: true };
   }
 
-  if (activateLockScreenOnce(playlist, initialIndex, track, false)) {
+  if (syncLockScreenForTrack(playlist, initialIndex, track)) {
     onActivated?.();
   }
   onPostStart?.(track);
   return { started: true, cancelled: false };
+};
+
+/**
+ * A startup was cancelled after the native playlist was touched. Drop this
+ * startup's listeners. If no newer startup owns the native playlist, stop it
+ * so nothing keeps playing untracked.
+ */
+const abortStartup = (instance, sessionId) => {
+  detachInstanceListeners(instance);
+  if (currentInstance === instance) currentInstance = null;
+  if (sessionId === activeAudioSessionId) {
+    teardownSharedPlaylist();
+  }
 };

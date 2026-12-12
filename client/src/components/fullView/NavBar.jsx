@@ -169,6 +169,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: NAVBAR_PADDING_X,
     paddingBottom: 4,
+    
   },
   left: {
     flex: 1,

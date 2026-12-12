@@ -375,7 +375,7 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
 
   const barScale = useSharedValue(1);
   const badgeScale = useSharedValue(1);
-  const entryScale = useSharedValue(0.35);
+  const entryScale = useSharedValue(0.65);
 
   const barAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: entryScale.value * barScale.value }],
@@ -405,8 +405,8 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
 
   useEffect(() => {
     if (barTrack)
-      entryScale.value = withSpring(1, { damping: 14, stiffness: 180 });
-    else entryScale.value = 0.35;
+      entryScale.value = withSpring(1, { damping: 20, stiffness: 180 });
+    else entryScale.value = 0.65;
   }, [barTrack, entryScale]);
 
   const showInlineSheetFeedback = (text) => {

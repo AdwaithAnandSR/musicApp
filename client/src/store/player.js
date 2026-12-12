@@ -6,6 +6,7 @@ import {
 } from "@services/storage.js";
 import { useStatus } from "@store/appState.store.js";
 import {
+  detachPlaylistPlayer,
   activateLockScreenOnce,
   computeStatusDeltas,
   destroyAllPlaylistPlayers,
@@ -249,12 +250,9 @@ export const usePlayer = create((set, get) => {
     peekNext: () => peekNextTrack(get()),
 
     playPlayNextTrack: async (track) => {
-      const { player, playbackListener, trackChangedListener } = get();
-      destroyPlaylistPlayer({
-        player,
-        playbackListener,
-        trackChangedListener,
-      });
+      const { playbackListener, trackChangedListener } = get();
+
+      detachPlaylistPlayer({ playbackListener, trackChangedListener });
 
       const seqId = get()._playSeqId + 1;
       const trackId = getTrackId(track);
@@ -418,11 +416,8 @@ export const usePlayer = create((set, get) => {
       }
 
       if (player) {
-        destroyPlaylistPlayer({
-          player,
-          playbackListener,
-          trackChangedListener,
-        });
+        // Keep the native playlist (and lock screen service) alive; it is re-used.
+        detachPlaylistPlayer({ playbackListener, trackChangedListener });
       }
 
       const seqId = get()._playSeqId + 1;

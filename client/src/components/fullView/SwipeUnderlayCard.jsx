@@ -133,13 +133,16 @@ const SwipeUnderlayCard = ({
       style={[styles.underlayContainer, underlayAnimatedStyle]}
     >
       <View collapsable={false} style={styles.swipeBacking} />
-      
+      {
+        showPreview &&
+        
         <FullViewCardPreview
           track={previewTrack}
           colors={previewColors}
           repeatMode={repeatMode}
           cardAngle={cardAngle}
         />
+      }
       
     </Animated.View>
   );
