@@ -129,61 +129,133 @@ const VIBE_KEYWORDS = new Set([
   "prayer",
   "worship",
   "mantra",
+  "mantras",
   "bhajan",
+  "bhajans",
+  "aarti",
+  "keerthanam",
+  "ayyappa",
+  "mappila",
+  "gospel",
   // Moods & activities
   "driving",
   "drive",
   "roadtrip",
   "commute",
+  "highway",
+  "car",
+  "cruise",
+  "cruising",
+  "travel",
+  "journey",
   "sleeping",
   "sleep",
   "bedtime",
   "lullaby",
+  "nap",
+  "insomnia",
+  "slumber",
   "night",
   "midnight",
+  "nocturnal",
+  "nighttime",
   "morning",
+  "sunrise",
+  "dawn",
+  "breakfast",
   "evening",
+  "sunset",
+  "dusk",
+  "twilight",
   "afternoon",
+  "noon",
+  "daytime",
   "romantic",
   "romance",
   "love",
+  "crush",
+  "intimate",
+  "valentine",
   "sad",
   "heartbreak",
   "breakup",
+  "cry",
+  "crying",
+  "lonely",
   "melancholy",
+  "melancholic",
   "emotional",
+  "sorrow",
+  "grief",
+  "pain",
   "happy",
+  "joy",
+  "joyful",
   "cheerful",
   "uplifting",
+  "positive",
+  "bright",
+  "sunny",
+  "upbeat",
   "chill",
+  "chilling",
   "relax",
   "relaxing",
   "calm",
   "peaceful",
   "soothing",
+  "mellow",
+  "unwind",
+  "unwinding",
+  "lounge",
   "party",
   "dance",
   "dancing",
   "club",
+  "clubbing",
   "dj",
+  "celebration",
+  "festive",
+  "groove",
+  "groovy",
+  "hype",
+  "mass",
   "workout",
   "gym",
   "exercise",
   "running",
+  "run",
+  "jogging",
   "cardio",
+  "fitness",
+  "training",
+  "pump",
+  "energetic",
   "study",
   "studying",
   "focus",
+  "work",
+  "working",
   "coding",
+  "reading",
+  "concentration",
   "rain",
   "rainy",
   "monsoon",
+  "storm",
   "cozy",
+  "coffee",
+  "cafe",
   "nostalgic",
   "nostalgia",
+  "memories",
+  "bittersweet",
   // Genres / eras / track types
   "lofi",
   "lo-fi",
+  "slowed",
+  "reverb",
+  "chillhop",
   "acoustic",
   "unplugged",
   "remix",
@@ -192,16 +264,21 @@ const VIBE_KEYWORDS = new Set([
   "bgm",
   "karaoke",
   "live",
+  "concert",
   "mashup",
+  "mashups",
   "rap",
   "hiphop",
   "hip-hop",
   "melody",
   "melodies",
+  "melodious",
   "duet",
+  "duets",
   "classical",
   "carnatic",
   "hindustani",
+  "semi-classical",
   "rock",
   "metal",
   "pop",
@@ -211,26 +288,53 @@ const VIBE_KEYWORDS = new Set([
   "naadan",
   "kuthu",
   "ghazal",
+  "ghazals",
   "sufi",
   "qawwali",
   "edm",
   "electronic",
+  "synth",
+  "techno",
   "indie",
   "classic",
   "classics",
   "retro",
   "vintage",
   "evergreen",
+  "golden",
   "oldies",
   "old",
   "latest",
   "new",
+  "recent",
+  "modern",
   "hits",
   "vibe",
   "vibes",
   "mood",
   "radio",
   "mix",
+]);
+
+const VIBE_PHRASE_REGEX =
+  /\b(?:road trip|long drive|car ride|late night|wake up|date night|feel good|laid back|rainy day|slowed reverb|slowed and reverb|lo fi|hip hop|k pop|semi classical)\b/i;
+
+const VIBE_FLUFF_WORDS = new Set([
+  "some",
+  "any",
+  "good",
+  "best",
+  "top",
+  "nice",
+  "song",
+  "songs",
+  "music",
+  "track",
+  "tracks",
+  "tune",
+  "tunes",
+  "hit",
+  "hits",
 ]);
 
 function normalizeText(value: unknown): string {
@@ -240,9 +344,34 @@ function normalizeText(value: unknown): string {
 function normalizeForMatch(value: string): string {
   return value
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function stripVibeConversationalFluff(query: string): string {
+  const tokens = query.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return "";
+
+  const kept: string[] = [];
+  let prevBare = "";
+
+  for (const token of tokens) {
+    const bare = token
+      .toLowerCase()
+      .replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "");
+
+    const isFeelGood = bare === "good" && prevBare === "feel";
+    if (!isFeelGood && bare && VIBE_FLUFF_WORDS.has(bare)) {
+      prevBare = bare;
+      continue;
+    }
+
+    kept.push(token);
+    prevBare = bare;
+  }
+
+  return kept.join(" ").trim();
 }
 
 function stripConversationalFraming(raw: string): string {
@@ -294,7 +423,7 @@ function extractByArtist(query: string): {
 function hasVibeSignal(query: string): boolean {
   const normalized = normalizeForMatch(query);
   if (!normalized) return false;
-  if (/\b(?:19\d0s|20[0-2]0s|80s|90s|2000s)\b/i.test(normalized)) {
+  if (/\b(?:19[5-9]0s|20[0-2]0s|[5-9]0s|(?:00|10|20)s)\b/i.test(normalized)) {
     return true;
   }
   if (
@@ -302,6 +431,9 @@ function hasVibeSignal(query: string): boolean {
       normalized,
     )
   ) {
+    return true;
+  }
+  if (VIBE_PHRASE_REGEX.test(normalized)) {
     return true;
   }
   const tokens = normalized.split(" ");
@@ -415,8 +547,12 @@ export function parseVoiceCommand(
     (focus !== FOCUS_AUDIO && !titleExtra && hasVibeSignal(cleanQuery));
 
   if (isVibe) {
+    const cleanedVibeBase =
+      stripVibeConversationalFluff(cleanQuery || titleExtra) ||
+      cleanQuery ||
+      titleExtra;
     const vibeSearchQuery = mergeUniqueWords([
-      cleanQuery || titleExtra,
+      cleanedVibeBase,
       genreExtra,
       !resolvedTitle ? resolvedArtist : "",
     ]);

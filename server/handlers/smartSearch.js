@@ -29,6 +29,8 @@ const FILLER_WORDS = new Set([
   "collections",
   "number",
   "numbers",
+  "some",
+  "any",
 ]);
 
 const CONNECTOR_WORDS = new Set([
@@ -52,10 +54,14 @@ const CONNECTOR_WORDS = new Set([
   "vibes",
   "mood",
   "moods",
+  "some",
+  "any",
+  "good",
   "best",
   "top",
-  "good",
   "nice",
+  "latest",
+  "new",
   "my",
   "me",
   "listen",
@@ -478,8 +484,30 @@ const INTENT_DEFINITIONS = {
       "meditation",
       "yoga",
       "sacred",
+      "hindu",
+      "bhajan",
+      "aarti",
+      "keerthanam",
+      "mantra",
+      "ayyappa",
+      "christian",
+      "islamic",
+      "mappila",
+      "worship",
+      "gospel",
     ],
-    genres: ["devotional", "spiritual", "sacred", "bhakti"],
+    genres: [
+      "devotional",
+      "spiritual",
+      "sacred",
+      "bhakti",
+      "bhajan",
+      "aarti",
+      "keerthanam",
+      "mantra",
+      "mappila",
+      "gospel",
+    ],
     moods: [
       "devotional",
       "spiritual",
@@ -496,7 +524,15 @@ const INTENT_DEFINITIONS = {
     moods: ["nostalgic", "bittersweet", "sentimental", "warm", "longing", "retro"],
   },
   lofi: {
-    triggers: ["lofi", "lo-fi", "lo fi"],
+    triggers: [
+      "lofi",
+      "lo-fi",
+      "lo fi",
+      "slowed",
+      "reverb",
+      "slowed reverb",
+      "chillhop",
+    ],
     trackTypes: ["Lofi"],
     genres: ["lo-fi", "lofi", "chillhop"],
     moods: ["chill", "mellow", "calm"],
@@ -602,6 +638,9 @@ function applyIntentDefinition(state, key, def, triggerWord) {
   }
   if (triggerWord && !state.primaryIntentWords.includes(triggerWord)) {
     state.primaryIntentWords.push(triggerWord);
+  }
+  if (triggerWord === "slowed reverb") {
+    addUniqueTerms(state.primaryIntentWords, ["slowed", "reverb"]);
   }
   addUniqueTerms(state.moodTerms, def.moods);
   addUniqueTerms(state.activityTerms, def.activities);
@@ -728,7 +767,9 @@ export function parseSmartQuery(rawQuery) {
 
   const rawTokens = raw.split(/\s+/).filter(Boolean);
   const cleanedTokens = rawTokens.filter((token) => {
-    const bare = token.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+    const bare = token
+      .toLowerCase()
+      .replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "");
     return bare && !FILLER_WORDS.has(bare);
   });
 
@@ -764,7 +805,9 @@ export function parseSmartQuery(rawQuery) {
   // Track token positions consumed by multi-word intents, language, era, or single-word intents
   const consumedIndices = new Set();
   const lowerTokens = cleanedTokens.map((t) =>
-    t.toLowerCase().replace(/^[^a-z0-9.\-]+|[^a-z0-9.\-]+$/g, ""),
+    t
+      .toLowerCase()
+      .replace(/^[^\p{L}\p{M}\p{N}.\-]+|[^\p{L}\p{M}\p{N}.\-]+$/gu, ""),
   );
 
   // 1. Multi-word phrase intents
@@ -859,7 +902,7 @@ export function parseSmartQuery(rawQuery) {
 function buildWordsRegex(terms) {
   if (!terms || !terms.length) return "";
   const patterns = terms
-    .map((t) => escapeRegex(t.trim()).replace(/\\ /g, "[\\s\\-_]+"))
+    .map((t) => escapeRegex(t.trim()).replace(/\s+/g, "[\\s\\-_]+"))
     .filter(Boolean);
   if (!patterns.length) return "";
   return `\\b(?:${patterns.join("|")})\\b`;
@@ -884,6 +927,7 @@ function buildDirectTitleArtistMovieMatch(phrase) {
 
 function buildEntityMatchBranch(residualQuery, residualTokens) {
   const pattern = buildEntityRegexPattern(residualQuery);
+  if (!pattern) return null;
   const patternRegex = new RegExp(pattern, "i");
 
   const branches = [
@@ -1062,6 +1106,10 @@ function buildIntentMatchBranches(parsed) {
     const pRegex = new RegExp(primaryWordPattern, "i");
     branches.push(
       { "metadata.semantic_summary": pRegex },
+      { "metadata.genre": pRegex },
+      { "metadata.sub_genres": pRegex },
+      { "metadata.vibe_descriptors": pRegex },
+      { "metadata.lyrical_themes": pRegex },
       { title: pRegex },
       { "metadata.title": pRegex },
     );
@@ -1133,7 +1181,10 @@ function buildEntityScoreExprs(phrase, residualTokens) {
 
   const exactRegex = `^${pattern}$`;
   const prefixRegex = `^${pattern}`;
-  const wordRegex = `(?:^|\\b)${pattern}(?:\\b|$)`;
+  const isAsciiOnly = /^[\x00-\x7F]+$/.test(phrase);
+  const wordRegex = isAsciiOnly
+    ? `(?:^|\\b)${pattern}(?:\\b|$)`
+    : `(?:^|[\\s,.;:!?()\\[\\]"'/-])${pattern}(?:$|[\\s,.;:!?()\\[\\]"'/-])`;
 
   const commaExactRegex = `(?:^|,)\\s*${pattern}\\s*(?:,|$)`;
   const commaPrefixRegex = `(?:^|,)\\s*${pattern}`;
@@ -1471,6 +1522,30 @@ function buildIntentScoreExprs(parsed) {
         0,
       ],
     });
+    const perWordExprs = parsed.primaryIntentWords.slice(0, 6).map((word) => {
+      const wordPat = buildWordsRegex([word]);
+      if (!wordPat) return 0;
+      return {
+        $cond: [
+          {
+            $or: [
+              safeRegexMatchExpr("$title", wordPat),
+              safeRegexMatchExpr("$metadata.title", wordPat),
+              safeRegexMatchExpr("$metadata.genre", wordPat),
+              safeRegexMatchExpr("$metadata.semantic_summary", wordPat),
+              { $gt: [arrayMatchCountExpr("$metadata.sub_genres", wordPat), 0] },
+              { $gt: [arrayMatchCountExpr("$metadata.vibe_descriptors", wordPat), 0] },
+              { $gt: [arrayMatchCountExpr("$metadata.lyrical_themes", wordPat), 0] },
+            ],
+          },
+          12,
+          0,
+        ],
+      };
+    });
+    if (perWordExprs.length) {
+      exprs.push({ $min: [36, { $add: perWordExprs }] });
+    }
   }
 
   if (parsed.timeOfDay.length) {
@@ -1663,11 +1738,23 @@ export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
   }
 
   const intentBranches = buildIntentMatchBranches(parsed);
-
-  if (parsed.residualQuery) {
-    constraints.push(buildEntityMatchBranch(parsed.residualQuery, parsed.residualTokens));
-  } else if (intentBranches.length > 0) {
+  if (intentBranches.length > 0) {
     constraints.push({ $or: intentBranches });
+  }
+
+  const hasLanguageOrIntent =
+    parsed.languages.length > 0 || parsed.matchedIntents.length > 0;
+
+  // Keep strict residual entity gating only when no language/intent modifiers are present.
+  // When modifiers exist, residual tokens contribute optional scoring boosts instead of dropping valid hits.
+  if (parsed.residualQuery && !hasLanguageOrIntent) {
+    const entityBranch = buildEntityMatchBranch(
+      parsed.residualQuery,
+      parsed.residualTokens,
+    );
+    if (entityBranch) {
+      constraints.push(entityBranch);
+    }
   }
 
   if (constraints.length === 0) {
