@@ -42,6 +42,7 @@ const _layout = () => {
             animation: "slide_from_right",
           }}
         />
+        
       </Stack>
       <PopUpOptions />
       <Toast />

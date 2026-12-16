@@ -8,64 +8,64 @@ import queryClient from "@services/queryClient.js";
 
 import checkIsAuth from "@controllers/auth/checkIsAuth";
 import {
-    initWidgetInteractionListener,
-    refreshWidgetFromStorage,
-    updateMusicWidgetSnapshot
+  initWidgetInteractionListener,
+  refreshWidgetFromStorage,
+  updateMusicWidgetSnapshot,
 } from "@services/widgetService";
 import { usePlayer } from "@store/player";
 
 const Layout = () => {
-    const isAuthenticated = useAppStatus(state => state.user?.isVerified);
+  const isAuthenticated = useAppStatus((state) => state.user?.isVerified);
 
-    useEffect(() => {
-        const verify = async () => {
-            await checkIsAuth();
-        };
-        verify();
+  useEffect(() => {
+    const verify = async () => {
+      await checkIsAuth();
+    };
+    verify();
 
-        const widgetSub = initWidgetInteractionListener();
+    const widgetSub = initWidgetInteractionListener();
 
-        // Sync initial widget state without wiping persisted track on cold launch
-        const playerState = usePlayer.getState();
-        if (playerState.currentTrack) {
-            updateMusicWidgetSnapshot(
-                playerState.currentTrack,
-                playerState.isPlaying
-            );
-        } else {
-            refreshWidgetFromStorage();
-        }
+    // Sync initial widget state without wiping persisted track on cold launch
+    const playerState = usePlayer.getState();
+    if (playerState.currentTrack) {
+      updateMusicWidgetSnapshot(
+        playerState.currentTrack,
+        playerState.isPlaying,
+      );
+    } else {
+      refreshWidgetFromStorage();
+    }
 
-        return () => {
-            widgetSub?.remove?.();
-        };
-    }, []);
+    return () => {
+      widgetSub?.remove?.();
+    };
+  }, []);
 
-    return (
-        <GestureHandlerRootView style={{ flex: 1, backgroundColor:"black" }}>
-            <QueryClientProvider client={queryClient}>
-                <Stack screenOptions={{ headerShown: false }}>
-                    {/* Unauthenticated: splash check + login/register */}
-                    <Stack.Protected guard={!isAuthenticated}>
-                        <Stack.Screen name="index" />
-                    </Stack.Protected>
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: "black" }}>
+      <QueryClientProvider client={queryClient}>
+        <Stack screenOptions={{ headerShown: false }}>
+          {/* Unauthenticated: splash check + login/register */}
+          <Stack.Protected guard={!isAuthenticated} redirectTo="secure">
+            <Stack.Screen name="index" />
+          </Stack.Protected>
 
-                    {/* Authenticated: main app */}
-                    <Stack.Protected guard={isAuthenticated}>
-                        <Stack.Screen name="secure" />
-                    </Stack.Protected>
+          {/* Authenticated: main app */}
+          <Stack.Protected guard={isAuthenticated} redirectTo="index">
+            <Stack.Screen name="secure" />
+          </Stack.Protected>
 
-                    {/* Deep-link / Google Assistant voice command router */}
-                    <Stack.Screen
-                        name="play"
-                        options={{
-                            animation: "fade",
-                        }}
-                    />
-                </Stack>
-            </QueryClientProvider>
-        </GestureHandlerRootView>
-    );
+          {/* Deep-link / Google Assistant voice command router */}
+          <Stack.Screen
+            name="play"
+            options={{
+              animation: "fade",
+            }}
+          />
+        </Stack>
+      </QueryClientProvider>
+    </GestureHandlerRootView>
+  );
 };
 
 export default Layout;
