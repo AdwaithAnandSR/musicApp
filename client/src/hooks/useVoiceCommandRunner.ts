@@ -45,6 +45,7 @@ interface VoiceUiState {
   displayLabel: string;
   hints: VoiceHints;
   matchedTrack: MatchedTrackPreview | null;
+  statusNote: string | null;
   isSlowSearch: boolean;
 }
 
@@ -62,6 +63,7 @@ export const useVoiceUiState = create<VoiceUiState>(() => ({
   displayLabel: "",
   hints: EMPTY_HINTS,
   matchedTrack: null,
+  statusNote: null,
   isSlowSearch: false,
 }));
 
@@ -161,6 +163,7 @@ export function useVoiceCommandRunner(
       displayLabel: initialIntent.displayLabel,
       hints: toHints(initialIntent),
       matchedTrack: null,
+      statusNote: null,
       isSlowSearch: false,
     });
     stageEnergySV.set(STAGE_ENERGY.listening);
@@ -180,6 +183,7 @@ export function useVoiceCommandRunner(
       nextStage: VoiceExecutionStage,
       nextIntent: ParsedVoiceCommand,
       matchedTrack: MatchedTrackPreview | null = null,
+      statusNote: string | null = null,
     ) => {
       clearSlowSearchTimer();
 
@@ -198,6 +202,7 @@ export function useVoiceCommandRunner(
         displayLabel: nextIntent.displayLabel,
         hints: toHints(nextIntent),
         ...(matchedTrack !== null ? { matchedTrack } : {}),
+        ...(statusNote !== null ? { statusNote } : {}),
         isSlowSearch: false,
       });
 
@@ -251,7 +256,12 @@ export function useVoiceCommandRunner(
           result.intent.displayLabel,
           result.intent.artistHint,
         );
-        updateStage("starting", result.intent, preview);
+        updateStage(
+          "starting",
+          result.intent,
+          preview,
+          result.statusNote ?? null,
+        );
         void Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success,
         ).catch(() => {});

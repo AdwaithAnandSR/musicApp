@@ -1,6 +1,6 @@
 import searchSongs from "@controllers/search.controller.js";
 import { fetchSongs } from "@controllers/song.controller.js";
-import { fetchPlaylists, getPlaylistSongs } from "@controllers/playlists/fetch";
+import { getPlaylistSongs, searchPlaylists } from "@controllers/playlists/fetch";
 import {
   getDownloadedPlaylists,
   getDownloadedSongs,
@@ -8,7 +8,11 @@ import {
 import queryClient from "@services/queryClient";
 import { saveRecentSearch, storage } from "@services/storage.js";
 import { usePlayer } from "@store/player";
-import { normalizeSongs } from "@utils/playlistUtils.js";
+import {
+  collectDownloadedSongs,
+  filterSongsByQuery,
+  normalizeSongs,
+} from "@utils/playlistUtils.js";
 
 export type VoiceIntentType = "song" | "playlist" | "random" | "vibe";
 
@@ -49,6 +53,7 @@ export type VoiceExecutionResult =
       intent: ParsedVoiceCommand;
       track: Record<string, any>;
       queueLength: number;
+      statusNote?: string;
     }
   | {
       ok: false;
@@ -748,18 +753,9 @@ function registerRemotePlaylistPagination({
 }
 
 async function gatherAllDownloadedSongs(): Promise<Record<string, any>[]> {
-  const playlists = await getDownloadedPlaylists();
-  const byId = new Map<string, Record<string, any>>();
-  for (const pl of playlists) {
-    const songs = await getDownloadedSongs(pl.id || pl._id);
-    for (const s of songs) {
-      const id = String(s.id || s._id || "");
-      if (id && s.localUrl && !byId.has(id)) {
-        byId.set(id, { ...s, id, _id: id, isLocal: true, url: s.localUrl });
-      }
-    }
-  }
-  return Array.from(byId.values());
+  return collectDownloadedSongs(getDownloadedPlaylists, getDownloadedSongs, {
+    markIsLocal: true,
+  });
 }
 
 function scoreSongCandidate(
@@ -840,49 +836,6 @@ function scorePlaylistMatch(
   }
   if (hits === 0) return 0;
   return Math.round((hits / targetTokens.length) * 50);
-}
-
-function filterLocalSongsForQuery(
-  localSongs: Record<string, any>[],
-  query: string,
-): Record<string, any>[] {
-  const normalized = normalizeForMatch(query);
-  if (!normalized) return localSongs;
-  const tokens = normalized.split(" ").filter((t) => t.length >= 2);
-  if (tokens.length === 0) return [];
-
-  const scored: { song: Record<string, any>; score: number }[] = [];
-  for (const song of localSongs) {
-    const haystack = normalizeForMatch(
-      [
-        song.title,
-        song.artist,
-        song.metadata?.title,
-        ...(Array.isArray(song.metadata?.artists) ? song.metadata.artists : []),
-        song.metadata?.album_or_movie,
-        song.metadata?.language,
-        ...(Array.isArray(song.metadata?.genre)
-          ? song.metadata.genre
-          : [song.metadata?.genre]),
-        ...(Array.isArray(song.metadata?.moods) ? song.metadata.moods : []),
-        ...(Array.isArray(song.metadata?.activities)
-          ? song.metadata.activities
-          : []),
-      ]
-        .filter(Boolean)
-        .join(" "),
-    );
-    let hits = 0;
-    for (const token of tokens) {
-      if (haystack.includes(token)) hits += 1;
-    }
-    if (hits > 0) {
-      scored.push({ song, score: hits });
-    }
-  }
-
-  scored.sort((a, b) => b.score - a.score);
-  return scored.map((entry) => entry.song);
 }
 
 async function startQueuePlayback({
@@ -981,6 +934,9 @@ async function handleRandomIntent(
         intent,
         track: chosen,
         queueLength: localSongs.length,
+        ...(intent.prefersLocal
+          ? {}
+          : { statusNote: "Server unreachable — playing from downloads" }),
       };
     }
   }
@@ -1118,22 +1074,28 @@ async function resolveMatchedPlaylist(
     }
   }
 
-  // 3. Fallback to remote pagination only if cache was empty or had no match meeting threshold
+  // 3. Fallback to lightweight GET /playlist/search only if cache missed
   let fetchedPlaylists: Record<string, any>[] = [];
   try {
-    let page = 1;
-    let nextPage: number | null = 1;
-    const fetched: Record<string, any>[] = [];
-    while (nextPage && page <= 3) {
-      const res = await fetchPlaylists({ pageParam: page, abortSignal: signal });
-      throwIfAborted(signal);
-      if (Array.isArray(res?.playlists)) {
-        fetched.push(...res.playlists);
+    const searchTarget = targetName.trim() || normTarget;
+    const res = await searchPlaylists({ query: searchTarget, signal });
+    throwIfAborted(signal);
+    if (Array.isArray(res?.playlists) && res.playlists.length > 0) {
+      fetchedPlaylists = res.playlists;
+    } else if (normTarget) {
+      // Retry once with the longest token so multi-word queries like "chill hits" can match "Chill"
+      const tokens = normTarget
+        .split(" ")
+        .filter((t) => t.length >= 3)
+        .sort((a, b) => b.length - a.length);
+      if (tokens.length > 0) {
+        const retryRes = await searchPlaylists({ query: tokens[0], signal });
+        throwIfAborted(signal);
+        if (Array.isArray(retryRes?.playlists)) {
+          fetchedPlaylists = retryRes.playlists;
+        }
       }
-      nextPage = res?.nextPage ?? null;
-      page += 1;
     }
-    fetchedPlaylists = fetched;
   } catch (err) {
     if (isAbortError(err)) throw err;
   }
@@ -1232,6 +1194,7 @@ async function handlePlaylistIntent(
               intent,
               track: tracks[0],
               queueLength: tracks.length,
+              statusNote: "Server unreachable — playing from downloads",
             };
           }
         }
@@ -1266,6 +1229,7 @@ async function handlePlaylistIntent(
               intent,
               track: tracks[0],
               queueLength: tracks.length,
+              statusNote: "Server unreachable — playing from downloads",
             };
           }
         }
@@ -1398,7 +1362,7 @@ async function handleSearchIntent(
   // Offline / no-remote fallback: check downloaded library
   throwIfAborted(signal);
   const localSongs = await gatherAllDownloadedSongs();
-  const localMatches = filterLocalSongsForQuery(localSongs, query);
+  const localMatches = filterSongsByQuery(localSongs, query);
   if (localMatches.length > 0) {
     const ordered =
       intent.type === "song"
@@ -1421,6 +1385,9 @@ async function handleSearchIntent(
         intent,
         track: ordered[0],
         queueLength: ordered.length,
+        ...(!intent.prefersLocal && networkError
+          ? { statusNote: "Server unreachable — playing from downloads" }
+          : {}),
       };
     }
   }

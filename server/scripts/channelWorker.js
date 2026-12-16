@@ -4,6 +4,7 @@ import path from "path";
 import { spawn } from "child_process";
 import mongoose from "mongoose";
 import musicModel from "../models/musics.js";
+import { buildSongSearchFields } from "../utils/songSearchHelpers.js";
 import { v2 as cloudinary } from "cloudinary";
 import { fileURLToPath } from "url";
 import {
@@ -205,7 +206,8 @@ const downloadAndSaveVideo = async (ytId, videoData, reqId, cookieFile) => {
             duration,
             artist: uploader,
             ytId,
-            stableRandom: Math.random()
+            stableRandom: Math.random(),
+            ...buildSongSearchFields({ title, artist: uploader }),
         });
     }
     console.log(`[SUCCESS] Added "${title}"!`);

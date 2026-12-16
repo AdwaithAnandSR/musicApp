@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import cloudinary from "../../config/cloudinary.js";
 import musicModel from "../../models/musics.js";
+import { buildSongSearchFields } from "../../utils/songSearchHelpers.js";
 import {
     createRequestLog,
     updateRequestLog,
@@ -572,7 +573,8 @@ export const processBackgroundDownload = async (
                     duration,
                     artist: uploader,
                     ytId,
-                    stableRandom: Math.random()
+                    stableRandom: Math.random(),
+                    ...buildSongSearchFields({ title, artist: uploader }),
                 });
 
                 console.log(`[SUCCESS] Added "${title}" to database!`);

@@ -2,7 +2,7 @@ import express from "express";
 const router = express.Router();
 
 import create from "../handlers/playlists/create.playlist.js"
-import getPlaylists from "../handlers/playlists/get.playlist.js"
+import getPlaylists, { searchPlaylists } from "../handlers/playlists/get.playlist.js"
 import getArtists from "../handlers/playlists/get.artists.js"
 import deletePlaylist from "../handlers/playlists/delete.playlist.js"
 import addSongs from "../handlers/playlists/add.playlist.js"
@@ -16,6 +16,7 @@ router.post("/create", create);
 router.post("/toggleFavourite", toggleFavourite);
 
 router.post("/get", getPlaylists);
+router.get("/search", searchPlaylists);
 router.get("/artists", getArtists);
 
 router.post("/delete", deletePlaylist);

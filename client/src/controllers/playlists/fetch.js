@@ -68,6 +68,27 @@ export const getPlaylistSongs = async ({
 };
 
 /**
+ * Lightweight remote playlist search without heavy song/cover joins.
+ * @param {{ query?: string; signal?: AbortSignal }} [options]
+ */
+export const searchPlaylists = async ({ query = "", signal } = {}) => {
+    try {
+        const trimmed = typeof query === "string" ? query.trim() : "";
+        const params = trimmed ? { q: trimmed } : undefined;
+        const res = await axios.get("/playlist/search", {
+            params,
+            signal
+        });
+        return res.data ?? { playlists: [] };
+    } catch (err) {
+        if (err?.name !== "CanceledError" && err?.code !== "ERR_CANCELED") {
+            console.log(err);
+        }
+        throw err;
+    }
+};
+
+/**
  * @param {{ pageParam?: number; search?: string; signal?: AbortSignal }} [options]
  */
 export const fetchArtists = async ({ pageParam = 1, search = "", signal } = {}) => {

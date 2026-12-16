@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 
+import { buildSongSearchFields } from "../utils/songSearchHelpers.js";
+
 const metadataSchema = new mongoose.Schema(
   {
     title: String,
@@ -100,47 +102,127 @@ const musicSchema = mongoose.Schema({
     type: Date,
     default: Date.now,
   },
+  searchNormalizedTitle: String,
+  searchNormalizedArtists: String,
   metadata: {
     type: metadataSchema,
     default: undefined,
   },
 });
 
+const SEARCH_TITLE_KEYS = ["title", "metadata.title", "metadata.original_title", "metadata"];
+const SEARCH_ARTIST_KEYS = ["artist", "metadata.artists", "metadata.composers", "metadata"];
+
+musicSchema.pre("save", function (next) {
+  const shouldUpdateTitle =
+    this.isNew ||
+    !this.searchNormalizedTitle ||
+    SEARCH_TITLE_KEYS.some((key) => this.isModified(key));
+  const shouldUpdateArtists =
+    this.isNew ||
+    !this.searchNormalizedArtists ||
+    SEARCH_ARTIST_KEYS.some((key) => this.isModified(key));
+
+  if (shouldUpdateTitle || shouldUpdateArtists) {
+    const computed = buildSongSearchFields(this);
+    if (shouldUpdateTitle) {
+      this.searchNormalizedTitle = computed.searchNormalizedTitle;
+    }
+    if (shouldUpdateArtists) {
+      this.searchNormalizedArtists = computed.searchNormalizedArtists;
+    }
+  }
+  next();
+});
+
+function hasAnyKey(obj, keys) {
+  if (!obj || typeof obj !== "object") return false;
+  return keys.some((key) => Object.prototype.hasOwnProperty.call(obj, key));
+}
+
+musicSchema.pre("findOneAndUpdate", async function (next) {
+  const update = this.getUpdate();
+  if (!update || Array.isArray(update) || typeof update !== "object") {
+    return next();
+  }
+
+  const setObj = update.$set && typeof update.$set === "object" ? update.$set : {};
+  const allRelevantKeys = Array.from(
+    new Set([...SEARCH_TITLE_KEYS, ...SEARCH_ARTIST_KEYS]),
+  );
+
+  if (
+    !hasAnyKey(update, allRelevantKeys) &&
+    !hasAnyKey(setObj, allRelevantKeys)
+  ) {
+    return next();
+  }
+
+  try {
+    const existing = await this.model
+      .findOne(this.getQuery())
+      .select(
+        "title artist metadata.title metadata.original_title metadata.artists metadata.composers",
+      )
+      .lean();
+
+    const nextMeta = {
+      ...(existing?.metadata && typeof existing.metadata === "object"
+        ? existing.metadata
+        : {}),
+      ...(update.metadata && typeof update.metadata === "object"
+        ? update.metadata
+        : {}),
+      ...(setObj.metadata && typeof setObj.metadata === "object"
+        ? setObj.metadata
+        : {}),
+    };
+
+    for (const metaField of ["title", "original_title", "artists", "composers"]) {
+      const dotted = `metadata.${metaField}`;
+      if (Object.prototype.hasOwnProperty.call(setObj, dotted)) {
+        nextMeta[metaField] = setObj[dotted];
+      } else if (Object.prototype.hasOwnProperty.call(update, dotted)) {
+        nextMeta[metaField] = update[dotted];
+      }
+    }
+
+    const mergedDoc = {
+      title:
+        setObj.title ??
+        update.title ??
+        existing?.title ??
+        "",
+      artist:
+        setObj.artist ??
+        update.artist ??
+        existing?.artist ??
+        "",
+      metadata: nextMeta,
+    };
+
+    const { searchNormalizedTitle, searchNormalizedArtists } =
+      buildSongSearchFields(mergedDoc);
+
+    update.$set = {
+      ...setObj,
+      searchNormalizedTitle,
+      searchNormalizedArtists,
+    };
+    this.setUpdate(update);
+  } catch (err) {
+    return next(err);
+  }
+
+  return next();
+});
+
+// Pruned B-tree indexes strictly for non-$search queries, filters, and cursor sorts.
 musicSchema.index({ createdAt: -1 });
 musicSchema.index({ stableRandom: 1 });
 musicSchema.index({ artist: 1 });
 musicSchema.index({ lang: 1 });
-musicSchema.index({ "metadata.generated_at": 1 });
-musicSchema.index({ "metadata.title": 1 });
-musicSchema.index({ "metadata.original_title": 1 }, { sparse: true });
-musicSchema.index({ "metadata.album_or_movie": 1 });
-musicSchema.index({ "metadata.language": 1, "metadata.release_year": -1 });
-musicSchema.index({ "metadata.release_year": -1 });
-musicSchema.index({ "metadata.decade": 1 });
-musicSchema.index({ "metadata.genre": 1 });
-musicSchema.index({ "metadata.sub_genres": 1 });
-musicSchema.index({ "metadata.moods": 1 });
-musicSchema.index({ "metadata.activities": 1 });
-musicSchema.index({ "metadata.vibe_descriptors": 1 });
-musicSchema.index({ "metadata.lyrical_themes": 1 });
-musicSchema.index({ "metadata.artists": 1 });
-musicSchema.index({ "metadata.composers": 1 });
-musicSchema.index({ "metadata.best_time_of_day": 1 });
-
-musicSchema.index(
-  {
-    title: "text",
-    artist: "text",
-    lyricsAsText: "text",
-  },
-  {
-    weights: {
-      title: 10,
-      artist: 5,
-      lyricsAsText: 1,
-    },
-    name: "music_text_search",
-  },
-);
+musicSchema.index({ "metadata.language": 1 });
+musicSchema.index({ "metadata.track_type": 1 });
 
 export default mongoose.model("music", musicSchema);

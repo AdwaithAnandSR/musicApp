@@ -1,16 +1,37 @@
 import Music from "../../models/musics.js";
+import { escapeRegex } from "../../utils/songSearchHelpers.js";
+import { createTtlLruCache } from "../../utils/ttlLruCache.js";
+
+const artistsCache = createTtlLruCache({
+    maxEntries: 150,
+    ttlMs: 3 * 60 * 1000
+});
 
 const getArtists = async (req, res) => {
     try {
-        const { page = 1, limit = 50, search = "" } = req.query;
-        const skip = (Number(page) - 1) * Number(limit);
+        const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+        const limit = Math.min(
+            Math.max(Number.parseInt(req.query.limit, 10) || 50, 1),
+            100
+        );
+        const rawSearch = typeof req.query.search === "string" ? req.query.search.trim() : "";
+        const cacheKey = `${page}:${limit}:${rawSearch.toLowerCase()}`;
+
+        const cachedPayload = artistsCache.get(cacheKey);
+        if (cachedPayload) {
+            res.set("Cache-Control", "private, max-age=60, stale-while-revalidate=300");
+            return res.json(cachedPayload);
+        }
+
+        const skip = (page - 1) * limit;
 
         const matchInitial = {
             artist: { $exists: true, $ne: "" }
         };
 
-        if (search && search.trim()) {
-            matchInitial.artist = { $regex: search.trim(), $options: "i" };
+        const safeSearch = rawSearch ? escapeRegex(rawSearch) : "";
+        if (safeSearch) {
+            matchInitial.artist = { $regex: safeSearch, $options: "i" };
         }
 
         const pipeline = [
@@ -39,10 +60,10 @@ const getArtists = async (req, res) => {
             }
         ];
 
-        if (search && search.trim()) {
+        if (safeSearch) {
             pipeline.push({
                 $match: {
-                    originalArtist: { $regex: search.trim(), $options: "i" }
+                    originalArtist: { $regex: safeSearch, $options: "i" }
                 }
             });
         }
@@ -72,7 +93,7 @@ const getArtists = async (req, res) => {
                 $skip: skip
             },
             {
-                $limit: Number(limit)
+                $limit: limit
             },
             // 8. Project into final format, set isArtistPlaylist flag
             {
@@ -86,11 +107,14 @@ const getArtists = async (req, res) => {
         );
 
         const artists = await Music.aggregate(pipeline);
-
-        return res.json({
+        const payload = {
             playlists: artists,
-            nextPage: artists.length === Number(limit) ? Number(page) + 1 : null
-        });
+            nextPage: artists.length === limit ? page + 1 : null
+        };
+
+        artistsCache.set(cacheKey, payload);
+        res.set("Cache-Control", "private, max-age=60, stale-while-revalidate=300");
+        return res.json(payload);
 
     } catch (error) {
         console.error("❌ getArtists error:", error);

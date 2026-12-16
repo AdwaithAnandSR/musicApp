@@ -1,4 +1,5 @@
 import musicModel from "../models/musics.js";
+import { buildSongSearchFields } from "../utils/songSearchHelpers.js";
 
 const addSong = async (req, res) => {
     try {
@@ -11,7 +12,8 @@ const addSong = async (req, res) => {
             ytId: id,
             artist,
             duration,
-            stableRandom: Math.random()
+            stableRandom: Math.random(),
+            ...buildSongSearchFields({ title, artist }),
         });
         res.json({success: true})
     } catch (error) {

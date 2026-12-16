@@ -1,7 +1,17 @@
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import User from "../models/users.js";
+import { createTtlLruCache } from "../utils/ttlLruCache.js";
 
 const JWT_SECRET = process.env.JWT_SECRET;
+const authUserCache = createTtlLruCache({
+    maxEntries: 500,
+    ttlMs: 60 * 1000,
+});
+
+function hashToken(token) {
+    return crypto.createHash("sha256").update(token).digest("hex").slice(0, 16);
+}
 
 export const requireAuth = async (req, res, next) => {
     try {
@@ -28,10 +38,17 @@ export const requireAuth = async (req, res, next) => {
                 .json({ success: false, message: "Invalid token" });
         }
 
-        // Single-device check: reject if this is not the device that last logged in
-        const user = await User.findById(decoded.id)
-            .select("activeToken role isVerified")
-            .lean();
+        // Single-device check: reuse warm-instance 60s cache keyed by userId:tokenHash
+        const cacheKey = `${decoded.id}:${hashToken(token)}`;
+        let user = authUserCache.get(cacheKey);
+        if (!user) {
+            user = await User.findById(decoded.id)
+                .select("activeToken role isVerified")
+                .lean();
+            if (user && user.activeToken === token) {
+                authUserCache.set(cacheKey, user);
+            }
+        }
         if (!user || user.activeToken !== token)
             return res.status(401).json({
                 success: false,

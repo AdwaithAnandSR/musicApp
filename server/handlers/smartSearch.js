@@ -5,6 +5,8 @@ import {
   SONG_WORKING_EXCLUDE_PROJECTION,
   arrayMatchCountExpr,
   buildEntityRegexPattern,
+  buildSearchSkeleton,
+  dedupeAndRankSearchSongs,
   escapeRegex,
   isNumberInRangeExpr,
   safeArrayExpr,
@@ -12,6 +14,7 @@ import {
   slugify,
   toTitleCase,
 } from "../utils/songSearchHelpers.js";
+import { createTtlLruCache } from "../utils/ttlLruCache.js";
 
 const FILLER_WORDS = new Set([
   "song",
@@ -1709,24 +1712,488 @@ function buildGroupFilterStage(groupSlug) {
   };
 }
 
+function resolvePipelineOptions(limitOrOptions = 25) {
+  const isNum = typeof limitOrOptions === "number";
+  const limit = Math.min(
+    Math.max(Number(isNum ? limitOrOptions : limitOrOptions?.limit) || 25, 1),
+    100,
+  );
+  const page = Math.max(1, Number(isNum ? 1 : limitOrOptions?.page) || 1);
+  const skip = (page - 1) * limit;
+  const group = isNum ? null : (limitOrOptions?.group ?? null);
+  const groupPoolLimit = isNum ? 0 : (limitOrOptions?.groupPoolLimit ?? 0);
+  const groupStage = buildGroupFilterStage(group);
+
+  let fetchLimit;
+  if (isNum) {
+    fetchLimit = limit;
+  } else if (groupPoolLimit > 0 && page === 1 && !groupStage) {
+    fetchLimit = Math.max(limit + 1, groupPoolLimit + 1);
+  } else {
+    fetchLimit = limit + 1;
+  }
+
+  return { limit, page, skip, groupStage, fetchLimit };
+}
+
+function buildSearchTailStages(skip, fetchLimit) {
+  const tail = [];
+  if (skip > 0) {
+    tail.push({ $skip: skip });
+  }
+  // Keep $limit immediately after $sort/$skip so MongoDB uses a bounded Top-K sort
+  tail.push(
+    { $limit: fetchLimit },
+    { $project: { ...LIGHTWEIGHT_SONG_PROJECT, score: 1 } },
+  );
+  return tail;
+}
+
+function buildAtlasLanguageFilter(languages) {
+  const subShould = [];
+  for (const lang of languages) {
+    subShould.push(
+      { equals: { path: "metadata.language", value: lang.name.toLowerCase() } },
+      { equals: { path: "lang", value: lang.code.toLowerCase() } },
+      { text: { query: lang.aliases, path: "metadata.region_or_scene" } },
+      { text: { query: lang.aliases, path: "title" } },
+    );
+  }
+  return { compound: { should: subShould, minimumShouldMatch: 1 } };
+}
+
+function buildAtlasEraFilter(era) {
+  if (era.type === "classic") {
+    return {
+      compound: {
+        should: [
+          { range: { path: "metadata.release_year", gte: 1900, lte: era.maxYear } },
+          ...era.decades.map((d) => ({
+            equals: { path: "metadata.decade", value: d.toLowerCase() },
+          })),
+          {
+            text: {
+              query: era.tags,
+              path: ["metadata.moods", "metadata.vibe_descriptors", "title"],
+            },
+          },
+        ],
+        minimumShouldMatch: 1,
+      },
+    };
+  }
+
+  if (era.type === "decade") {
+    return {
+      compound: {
+        should: [
+          { equals: { path: "metadata.decade", value: era.decade.toLowerCase() } },
+          {
+            range: {
+              path: "metadata.release_year",
+              gte: era.minYear,
+              lte: era.maxYear,
+            },
+          },
+          { text: { query: [era.decade, era.decade.slice(2)], path: "title" } },
+        ],
+        minimumShouldMatch: 1,
+      },
+    };
+  }
+
+  if (era.type === "year") {
+    return {
+      compound: {
+        should: [
+          { range: { path: "metadata.release_year", gte: era.year, lte: era.year } },
+          { text: { query: String(era.year), path: "title" } },
+        ],
+        minimumShouldMatch: 1,
+      },
+    };
+  }
+
+  return {
+    compound: {
+      should: [
+        { range: { path: "metadata.release_year", gte: era.minYear } },
+        { equals: { path: "metadata.decade", value: "2020s" } },
+        { text: { query: era.tags, path: "title" } },
+      ],
+      minimumShouldMatch: 1,
+    },
+  };
+}
+
+function buildAtlasIntentMustClause(parsed) {
+  const clauses = [];
+  if (parsed.moodTerms.length) {
+    clauses.push({
+      text: {
+        query: parsed.moodTerms,
+        path: ["metadata.moods", "metadata.vibe_descriptors", "metadata.lyrical_themes"],
+        score: { boost: { value: 12 } },
+      },
+    });
+  }
+  if (parsed.activityTerms.length) {
+    clauses.push({
+      text: {
+        query: parsed.activityTerms,
+        path: ["metadata.activities", "metadata.vibe_descriptors"],
+        score: { boost: { value: 12 } },
+      },
+    });
+  }
+  if (parsed.genreTerms.length) {
+    clauses.push({
+      text: {
+        query: parsed.genreTerms,
+        path: ["metadata.genre", "metadata.sub_genres"],
+        score: { boost: { value: 14 } },
+      },
+    });
+  }
+  if (parsed.atmosphereTerms.length) {
+    clauses.push({
+      text: {
+        query: parsed.atmosphereTerms,
+        path: "metadata.weather_or_atmosphere",
+        score: { boost: { value: 10 } },
+      },
+    });
+  }
+  if (parsed.socialContextTerms.length) {
+    clauses.push({
+      text: {
+        query: parsed.socialContextTerms,
+        path: "metadata.social_context",
+        score: { boost: { value: 8 } },
+      },
+    });
+  }
+  if (parsed.trackTypeTerms.length) {
+    clauses.push({
+      text: {
+        query: parsed.trackTypeTerms,
+        path: "metadata.track_type",
+        score: { boost: { value: 14 } },
+      },
+    });
+  }
+  if (parsed.vocalStyleTerms.length) {
+    clauses.push({
+      text: {
+        query: parsed.vocalStyleTerms,
+        path: "metadata.vocal_style",
+        score: { boost: { value: 10 } },
+      },
+    });
+  }
+  if (parsed.productionStyleTerms.length) {
+    clauses.push({
+      text: {
+        query: parsed.productionStyleTerms,
+        path: "metadata.production_style",
+        score: { boost: { value: 10 } },
+      },
+    });
+  }
+  if (parsed.timeOfDay.length) {
+    clauses.push({
+      text: {
+        query: parsed.timeOfDay,
+        path: "metadata.best_time_of_day",
+        score: { boost: { value: 12 } },
+      },
+    });
+  }
+  if (parsed.primaryIntentWords.length) {
+    clauses.push({
+      text: {
+        query: parsed.primaryIntentWords,
+        path: [
+          "title",
+          "metadata.title",
+          "metadata.genre",
+          "metadata.sub_genres",
+          "metadata.vibe_descriptors",
+          "metadata.lyrical_themes",
+          "metadata.semantic_summary",
+        ],
+        score: { boost: { value: 10 } },
+      },
+    });
+  }
+  if (!clauses.length) return null;
+  return { compound: { should: clauses, minimumShouldMatch: 1 } };
+}
+
+function buildAtlasEntityClauses(rawQueryText) {
+  const q = String(rawQueryText || "").trim();
+  if (!q) return [];
+  const skeleton = buildSearchSkeleton(q) || q;
+  const clauses = [
+    { phrase: { query: q, path: "title", score: { boost: { value: 35 } } } },
+    { phrase: { query: q, path: "metadata.title", score: { boost: { value: 35 } } } },
+    { phrase: { query: q, path: "metadata.original_title", score: { boost: { value: 30 } } } },
+    { phrase: { query: skeleton, path: "searchNormalizedTitle", score: { boost: { value: 28 } } } },
+    { phrase: { query: q, path: "artist", score: { boost: { value: 28 } } } },
+    { phrase: { query: q, path: "metadata.artists", score: { boost: { value: 28 } } } },
+    { phrase: { query: skeleton, path: "searchNormalizedArtists", score: { boost: { value: 24 } } } },
+    { phrase: { query: q, path: "metadata.album_or_movie", score: { boost: { value: 26 } } } },
+    { phrase: { query: q, path: "metadata.composers", score: { boost: { value: 24 } } } },
+    {
+      text: {
+        query: skeleton,
+        path: "searchNormalizedTitle",
+        fuzzy: { maxEdits: 1, prefixLength: 2 },
+        score: { boost: { value: 22 } },
+      },
+    },
+    {
+      text: {
+        query: skeleton,
+        path: "searchNormalizedArtists",
+        fuzzy: { maxEdits: 1, prefixLength: 2 },
+        score: { boost: { value: 18 } },
+      },
+    },
+    {
+      text: {
+        query: q,
+        path: ["title", "metadata.title", "metadata.original_title"],
+        fuzzy: { maxEdits: 1, prefixLength: 2 },
+        score: { boost: { value: 18 } },
+      },
+    },
+    {
+      text: {
+        query: q,
+        path: ["artist", "metadata.artists", "metadata.composers", "metadata.album_or_movie"],
+        fuzzy: { maxEdits: 1, prefixLength: 2 },
+        score: { boost: { value: 15 } },
+      },
+    },
+    {
+      text: {
+        query: q,
+        path: [
+          "metadata.moods",
+          "metadata.activities",
+          "metadata.vibe_descriptors",
+          "metadata.lyrical_themes",
+          "metadata.genre",
+          "metadata.sub_genres",
+        ],
+        fuzzy: { maxEdits: 1, prefixLength: 2 },
+        score: { boost: { value: 8 } },
+      },
+    },
+  ];
+
+  if (q.length <= 80 && q.split(/\s+/).length <= 8) {
+    const autoFuzzy = { maxEdits: 1, prefixLength: 2 };
+    clauses.push(
+      { autocomplete: { query: q, path: "title", fuzzy: autoFuzzy, score: { boost: { value: 10 } } } },
+      { autocomplete: { query: q, path: "metadata.title", fuzzy: autoFuzzy, score: { boost: { value: 10 } } } },
+      { autocomplete: { query: q, path: "metadata.original_title", fuzzy: autoFuzzy, score: { boost: { value: 8 } } } },
+      { autocomplete: { query: q, path: "artist", fuzzy: autoFuzzy, score: { boost: { value: 8 } } } },
+      { autocomplete: { query: q, path: "metadata.artists", fuzzy: autoFuzzy, score: { boost: { value: 8 } } } },
+      { autocomplete: { query: q, path: "metadata.album_or_movie", fuzzy: autoFuzzy, score: { boost: { value: 7 } } } },
+    );
+  }
+
+  if (q.length >= 3) {
+    clauses.push({
+      text: {
+        query: q,
+        path: "lyricsAsText",
+        score: { boost: { value: 1.5 } },
+      },
+    });
+  }
+
+  return clauses;
+}
+
 /**
- * Builds the weighted MongoDB aggregation pipeline for a parsed smart search query.
+ * Builds an Atlas `$search` (`index: "text"`) compound aggregation pipeline
+ * with normalized language/era filters, intent constraints, phonetic/fuzzy matching, and pagination.
+ */
+export function buildAtlasSmartSearchPipeline(parsed, limitOrOptions = 25) {
+  if (!parsed?.cleanedQuery) return null;
+
+  const { skip, groupStage, fetchLimit } = resolvePipelineOptions(limitOrOptions);
+  const filter = [];
+  const must = [];
+  const should = [];
+
+  if (parsed.languages.length > 0) {
+    filter.push(buildAtlasLanguageFilter(parsed.languages));
+    for (const lang of parsed.languages) {
+      should.push(
+        {
+          equals: {
+            path: "metadata.language",
+            value: lang.name.toLowerCase(),
+            score: { boost: { value: 16 } },
+          },
+        },
+        {
+          equals: {
+            path: "lang",
+            value: lang.code.toLowerCase(),
+            score: { boost: { value: 12 } },
+          },
+        },
+      );
+    }
+  }
+
+  if (parsed.era) {
+    filter.push(buildAtlasEraFilter(parsed.era));
+    if (parsed.era.type === "decade") {
+      should.push({
+        equals: {
+          path: "metadata.decade",
+          value: parsed.era.decade.toLowerCase(),
+          score: { boost: { value: 10 } },
+        },
+      });
+    } else if (parsed.era.type === "recent") {
+      should.push({
+        equals: {
+          path: "metadata.decade",
+          value: "2020s",
+          score: { boost: { value: 10 } },
+        },
+      });
+    }
+  }
+
+  const intentMust =
+    parsed.matchedIntents.length > 0 ? buildAtlasIntentMustClause(parsed) : null;
+  if (intentMust) {
+    must.push(intentMust);
+  }
+
+  if (parsed.primaryIntentWords.length > 0) {
+    should.push({
+      text: {
+        query: parsed.primaryIntentWords,
+        path: [
+          "title",
+          "metadata.title",
+          "metadata.genre",
+          "metadata.sub_genres",
+          "metadata.vibe_descriptors",
+          "metadata.lyrical_themes",
+          "metadata.semantic_summary",
+        ],
+        fuzzy: { maxEdits: 1, prefixLength: 2 },
+        score: { boost: { value: 16 } },
+      },
+    });
+  }
+
+  const hasLanguageOrIntent =
+    parsed.languages.length > 0 || parsed.matchedIntents.length > 0;
+  const entityText = parsed.residualQuery || (!hasLanguageOrIntent ? parsed.cleanedQuery : "");
+  const entityClauses = entityText ? buildAtlasEntityClauses(entityText) : [];
+
+  if (parsed.residualQuery && !hasLanguageOrIntent && filter.length > 0 && entityClauses.length > 0) {
+    must.push({ compound: { should: entityClauses, minimumShouldMatch: 1 } });
+  } else if (entityClauses.length > 0) {
+    should.push(...entityClauses);
+  }
+
+  // Also boost exact cleanedQuery match in case modifier words appear inside a song/movie title
+  if (parsed.cleanedQuery && (parsed.languages.length > 0 || Boolean(parsed.era) || parsed.matchedIntents.length > 0)) {
+    const cleanedSkeleton = buildSearchSkeleton(parsed.cleanedQuery);
+    should.push(
+      { phrase: { query: parsed.cleanedQuery, path: ["title", "metadata.title", "metadata.album_or_movie"], score: { boost: { value: 40 } } } },
+      ...(cleanedSkeleton
+        ? [{ phrase: { query: cleanedSkeleton, path: "searchNormalizedTitle", score: { boost: { value: 32 } } } }]
+        : []),
+    );
+  }
+
+  if (filter.length === 0 && must.length === 0 && should.length === 0) {
+    return null;
+  }
+
+  const compound = {};
+  if (filter.length > 0) compound.filter = filter;
+  if (must.length > 0) compound.must = must;
+  if (should.length > 0) compound.should = should;
+  if (filter.length === 0 && must.length === 0 && should.length > 0) {
+    compound.minimumShouldMatch = 1;
+  }
+
+  const extraScoreExprs = [];
+  if (parsed.energyRange) {
+    extraScoreExprs.push({
+      $cond: [
+        isNumberInRangeExpr(
+          "$metadata.perceived_energy",
+          parsed.energyRange.min,
+          parsed.energyRange.max,
+        ),
+        2,
+        0,
+      ],
+    });
+  }
+  if (parsed.danceabilityMin !== null) {
+    extraScoreExprs.push({
+      $cond: [
+        isNumberInRangeExpr(
+          "$metadata.danceability_estimate",
+          parsed.danceabilityMin,
+          null,
+        ),
+        2,
+        0,
+      ],
+    });
+  }
+  if (parsed.sentimentRange) {
+    extraScoreExprs.push({
+      $cond: [
+        isNumberInRangeExpr(
+          "$metadata.sentiment_score",
+          parsed.sentimentRange.min,
+          parsed.sentimentRange.max,
+        ),
+        2,
+        0,
+      ],
+    });
+  }
+
+  return [
+    { $search: { index: "text", compound } },
+    ...(groupStage ? [groupStage] : []),
+    { $project: SONG_WORKING_EXCLUDE_PROJECTION },
+    {
+      $addFields: {
+        score: extraScoreExprs.length
+          ? { $add: [{ $meta: "searchScore" }, ...extraScoreExprs] }
+          : { $meta: "searchScore" },
+      },
+    },
+    { $sort: { score: -1, createdAt: -1, _id: 1 } },
+    ...buildSearchTailStages(skip, fetchLimit),
+  ];
+}
+
+/**
+ * Builds the weighted MongoDB regex fallback aggregation pipeline for a parsed smart search query.
  */
 export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
-  const options =
-    typeof limitOrOptions === "number"
-      ? { limit: limitOrOptions, page: 1, group: null, groupPoolLimit: 0 }
-      : {
-          limit: limitOrOptions?.limit ?? 25,
-          page: limitOrOptions?.page ?? 1,
-          group: limitOrOptions?.group ?? null,
-          groupPoolLimit: limitOrOptions?.groupPoolLimit ?? 0,
-        };
-
-  const limit = Math.min(Math.max(Number(options.limit) || 25, 1), 100);
-  const page = Math.max(1, Number(options.page) || 1);
-  const skip = (page - 1) * limit;
-  const groupStage = buildGroupFilterStage(options.group);
+  const { skip, groupStage, fetchLimit } = resolvePipelineOptions(limitOrOptions);
 
   const constraints = [];
 
@@ -1838,26 +2305,7 @@ export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
     { $sort: { score: -1, createdAt: -1, _id: 1 } },
   ];
 
-  const tailStages = [];
-  if (skip > 0) {
-    tailStages.push({ $skip: skip });
-  }
-
-  // Keep $limit immediately after $sort/$skip so MongoDB uses a bounded Top-K sort
-  let fetchLimit;
-  if (typeof limitOrOptions === "number") {
-    fetchLimit = limit;
-  } else if (options.groupPoolLimit > 0 && page === 1 && !groupStage) {
-    fetchLimit = Math.max(limit + 1, options.groupPoolLimit + 1);
-  } else {
-    fetchLimit = limit + 1;
-  }
-  tailStages.push(
-    { $limit: fetchLimit },
-    { $project: { ...LIGHTWEIGHT_SONG_PROJECT, score: 1 } },
-  );
-
-  return [...baseStages, ...tailStages];
+  return [...baseStages, ...buildSearchTailStages(skip, fetchLimit)];
 }
 
 function splitArtistField(artistStr) {
@@ -2098,7 +2546,28 @@ export function buildGroupedPlaylists(songs) {
   return { groupSongs, groupedPlaylists };
 }
 
+function isAtlasSearchUnavailableError(err) {
+  const code = err?.code;
+  const codeName = String(err?.codeName || "");
+  const msg = String(err?.message || "");
+  return (
+    code === 291 ||
+    code === 31082 ||
+    code === 40324 ||
+    code === 6050300 ||
+    codeName === "IndexNotFound" ||
+    /\$search|mongot|index.*not.*(found|ready)|not indexed|autocomplete|token|search index|unrecognized pipeline stage/i.test(
+      msg,
+    )
+  );
+}
+
 export function createSmartSearchHandler({ model = musicModel } = {}) {
+  const searchCache = createTtlLruCache({
+    maxEntries: 150,
+    ttlMs: 3 * 60 * 1000,
+  });
+
   return async (req, res) => {
     try {
       const rawQuery = Array.isArray(req.query.q)
@@ -2121,6 +2590,7 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
       const parsed = parseSmartQuery(rawQuery);
       if (!parsed.cleanedQuery) {
         const emptyGroups = buildGroupedPlaylists([]);
+        res.set("Cache-Control", "private, max-age=60, stale-while-revalidate=300");
         return res.json({
           songs: [],
           hasMore: false,
@@ -2131,20 +2601,78 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
         });
       }
 
+      const startedAt = Date.now();
+      const normalizedCacheQuery = rawQuery.trim().replace(/\s+/g, " ").toLowerCase();
+      const cacheKey = `${normalizedCacheQuery}|p=${page}|l=${limit}|g=${group || ""}`;
+      const cachedResponse = searchCache.get(cacheKey);
+      if (cachedResponse) {
+        const elapsedMs = Date.now() - startedAt;
+        if ((cachedResponse.songs?.length ?? 0) === 0 || elapsedMs > 300) {
+          console.warn(
+            "[smartSearch]",
+            JSON.stringify({
+              q: normalizedCacheQuery,
+              languages: parsed.languages.map((l) => l.name),
+              intents: parsed.matchedIntents,
+              count: cachedResponse.songs?.length ?? 0,
+              ms: elapsedMs,
+            }),
+          );
+        }
+        res.set("Cache-Control", "private, max-age=60, stale-while-revalidate=300");
+        return res.json(cachedResponse);
+      }
+
       const includeGroups = page === 1 && (!group || group === "all");
       const groupPoolLimit = includeGroups ? 100 : 0;
-      const pipeline = buildSmartSearchPipeline(parsed, {
+      const pipelineOptions = {
         limit,
         page,
         group,
         groupPoolLimit,
-      });
+      };
+      const expectedFetchLimit = includeGroups
+        ? Math.max(limit + 1, groupPoolLimit + 1)
+        : limit + 1;
 
-      const rawSongs = pipeline ? await model.aggregate(pipeline) : [];
-      const hasMore = rawSongs.length > limit;
-      const songs = hasMore ? rawSongs.slice(0, limit) : rawSongs;
+      const atlasPipeline = buildAtlasSmartSearchPipeline(parsed, pipelineOptions);
+      let rawSongs = [];
+      if (atlasPipeline) {
+        try {
+          rawSongs = await model.aggregate(atlasPipeline);
+        } catch (atlasErr) {
+          if (!isAtlasSearchUnavailableError(atlasErr)) {
+            throw atlasErr;
+          }
+          console.warn(
+            "Atlas $search unavailable, falling back to regex pipeline:",
+            atlasErr?.message || atlasErr,
+          );
+          const fallbackPipeline = buildSmartSearchPipeline(
+            parsed,
+            pipelineOptions,
+          );
+          rawSongs = fallbackPipeline
+            ? await model.aggregate(fallbackPipeline)
+            : [];
+        }
+      } else {
+        const fallbackPipeline = buildSmartSearchPipeline(
+          parsed,
+          pipelineOptions,
+        );
+        rawSongs = fallbackPipeline
+          ? await model.aggregate(fallbackPipeline)
+          : [];
+      }
+
+      const rankedSongs = dedupeAndRankSearchSongs(rawSongs);
+      const hasMore =
+        rankedSongs.length > limit ||
+        (rawSongs.length >= expectedFetchLimit && rankedSongs.length > 0);
+      const songs = rankedSongs.slice(0, limit);
       const nextPage = hasMore ? page + 1 : null;
-      const groupPool = includeGroups ? rawSongs.slice(0, groupPoolLimit) : [];
+      const groupPool = includeGroups ? rankedSongs.slice(0, groupPoolLimit) : [];
 
       const detectedEntity = includeGroups
         ? detectPrimaryEntity(parsed, groupPool.length ? groupPool : songs)
@@ -2153,14 +2681,32 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
         ? buildGroupedPlaylists(groupPool.length ? groupPool : songs)
         : { groupSongs: [], groupedPlaylists: [] };
 
-      return res.json({
+      const payload = {
         songs,
         hasMore,
         nextPage,
         detectedEntity,
         groupSongs,
         groupedPlaylists,
-      });
+      };
+      searchCache.set(cacheKey, payload);
+
+      const elapsedMs = Date.now() - startedAt;
+      if (songs.length === 0 || elapsedMs > 300) {
+        console.warn(
+          "[smartSearch]",
+          JSON.stringify({
+            q: normalizedCacheQuery,
+            languages: parsed.languages.map((l) => l.name),
+            intents: parsed.matchedIntents,
+            count: songs.length,
+            ms: elapsedMs,
+          }),
+        );
+      }
+
+      res.set("Cache-Control", "private, max-age=60, stale-while-revalidate=300");
+      return res.json(payload);
     } catch (error) {
       console.error("Smart search error:", error);
       return res.status(500).json({ error: "Internal server error" });

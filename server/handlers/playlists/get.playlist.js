@@ -2,6 +2,7 @@ import mongoose from "mongoose"
 import playlistModel from "../../models/playlist.js";
 import PlaylistSong from "../../models/playlistSong.js";
 import Music from "../../models/musics.js";
+import { escapeRegex } from "../../utils/songSearchHelpers.js";
 
 const getPlaylists = async (req, res) => {
     try {
@@ -153,4 +154,33 @@ const getPlaylists = async (req, res) => {
         });
     }
 };
+
+export const searchPlaylists = async (req, res) => {
+    try {
+        const raw = typeof req.query?.q === "string"
+            ? req.query.q
+            : typeof req.query?.search === "string"
+                ? req.query.search
+                : "";
+        const trimmed = raw.trim();
+        const filter = trimmed
+            ? { name: { $regex: escapeRegex(trimmed), $options: "i" } }
+            : {};
+
+        const playlists = await playlistModel
+            .find(filter)
+            .select("_id name cover")
+            .sort({ createdAt: -1 })
+            .limit(15)
+            .lean();
+
+        return res.json({ playlists });
+    } catch (error) {
+        console.log(error);
+        return res.status(500).json({
+            message: "something went wrong"
+        });
+    }
+};
+
 export default getPlaylists;

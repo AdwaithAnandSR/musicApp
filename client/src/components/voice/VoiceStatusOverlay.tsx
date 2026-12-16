@@ -189,43 +189,52 @@ interface VoiceStatusSubtextProps {
 
 function VoiceStatusSubtext({ rawQuery }: VoiceStatusSubtextProps) {
   const matchedTrack = useVoiceUiState((s) => s.matchedTrack);
+  const statusNote = useVoiceUiState((s) => s.statusNote);
   const isSlowSearch = useVoiceUiState((s) => s.isSlowSearch);
 
   if (matchedTrack) {
     return (
-      <Animated.View entering={CARD_ENTERING} style={styles.trackCard}>
-        {matchedTrack.artwork ? (
-          <Image
-            source={{ uri: matchedTrack.artwork }}
-            contentFit="cover"
-            transition={180}
-            style={styles.trackArt}
-          />
-        ) : (
-          <View style={styles.trackArtFallback}>
-            <Ionicons name="musical-notes" size={20} color="#7dd3fc" />
-          </View>
-        )}
+      <View style={styles.subtextStack}>
+        <Animated.View entering={CARD_ENTERING} style={styles.trackCard}>
+          {matchedTrack.artwork ? (
+            <Image
+              source={{ uri: matchedTrack.artwork }}
+              contentFit="cover"
+              transition={180}
+              style={styles.trackArt}
+            />
+          ) : (
+            <View style={styles.trackArtFallback}>
+              <Ionicons name="musical-notes" size={20} color="#7dd3fc" />
+            </View>
+          )}
 
-        <View style={styles.trackMeta}>
-          <Text numberOfLines={1} style={styles.trackTitle}>
-            {matchedTrack.title}
-          </Text>
-          {matchedTrack.subtitle ? (
-            <Text numberOfLines={1} style={styles.trackSubtitle}>
-              {matchedTrack.subtitle}
+          <View style={styles.trackMeta}>
+            <Text numberOfLines={1} style={styles.trackTitle}>
+              {matchedTrack.title}
             </Text>
+            {matchedTrack.subtitle ? (
+              <Text numberOfLines={1} style={styles.trackSubtitle}>
+                {matchedTrack.subtitle}
+              </Text>
+            ) : null}
+          </View>
+
+          {matchedTrack.queueLength > 1 ? (
+            <View style={styles.queueBadge}>
+              <Text style={styles.queueBadgeText}>
+                {matchedTrack.queueLength} queued
+              </Text>
+            </View>
           ) : null}
-        </View>
+        </Animated.View>
 
-        {matchedTrack.queueLength > 1 ? (
-          <View style={styles.queueBadge}>
-            <Text style={styles.queueBadgeText}>
-              {matchedTrack.queueLength} queued
-            </Text>
-          </View>
+        {statusNote ? (
+          <Animated.Text entering={SUBTITLE_ENTERING} style={styles.fallbackNotice}>
+            {statusNote}
+          </Animated.Text>
         ) : null}
-      </Animated.View>
+      </View>
     );
   }
 
@@ -448,6 +457,12 @@ const styles = StyleSheet.create({
     color: "rgba(148, 163, 184, 0.85)",
     fontSize: 12.5,
     fontWeight: "500",
+    textAlign: "center",
+  },
+  fallbackNotice: {
+    color: "#fbbf24",
+    fontSize: 12.5,
+    fontWeight: "600",
     textAlign: "center",
   },
   trackCard: {

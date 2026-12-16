@@ -5,6 +5,7 @@ import path from "path";
 import cloudinary from "../config/cloudinary.js";
 import mongoose from "mongoose";
 import musicModel from "../models/musics.js";
+import { buildSongSearchFields } from "../utils/songSearchHelpers.js";
 import { createRequestLog, updateRequestLog, setRequestCurrentItem, markRequestDone } from "../utils/requestLogger.js";
 import AppDetail from "../models/appDetails.js";
 
@@ -451,7 +452,8 @@ const main = async () => {
                         duration,
                         artist: uploader,
                         ytId,
-                        stableRandom: Math.random()
+                        stableRandom: Math.random(),
+                        ...buildSongSearchFields({ title, artist: uploader }),
                     });
                 }
 

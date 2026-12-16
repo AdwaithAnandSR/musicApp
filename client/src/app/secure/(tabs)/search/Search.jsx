@@ -34,7 +34,16 @@ import {
   saveRecentSearch,
 } from "@services/storage.js";
 import { useAppStatus, useMultiSelect } from "@store/appState.store.js";
-import { usePlayer } from "@store/player.js";
+import { storage } from "@services/storage.js";
+import {
+  getDownloadedPlaylists,
+  getDownloadedSongs,
+} from "@services/downloads/downloadService";
+import {
+  collectDownloadedSongs,
+  filterSongsByQuery,
+  normalizeSong,
+} from "@utils/playlistUtils.js";
 import {
   QUICK_SEARCH_CHIPS,
   assignDistinctGroupCovers,
@@ -47,6 +56,130 @@ const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
 const LIMIT = 25;
 const DEBOUNCE_MS = 350;
 const EMPTY_ARRAY = [];
+const QUICK_CHIP_SNAPSHOTS_KEY = "smart_quick_chip_snapshots_v1";
+const QUICK_CHIP_KEYS = new Set(
+  QUICK_SEARCH_CHIPS.map((chip) => chip.toLowerCase()),
+);
+
+function readQuickChipSnapshot(query) {
+  const key = typeof query === "string" ? query.trim().toLowerCase() : "";
+  if (!key || !QUICK_CHIP_KEYS.has(key)) return undefined;
+
+  try {
+    const raw = storage.getString(QUICK_CHIP_SNAPSHOTS_KEY);
+    if (!raw) return undefined;
+    const all = JSON.parse(raw);
+    const entry = all?.[key];
+    if (!entry || !Array.isArray(entry.songs) || entry.songs.length === 0) {
+      return undefined;
+    }
+
+    const songMap = new Map();
+    const songs = entry.songs
+      .map((s) => {
+        const normalized = normalizeSong(s);
+        const id = normalized?.id || normalized?._id;
+        if (id) songMap.set(String(id), normalized);
+        return normalized;
+      })
+      .filter(Boolean);
+
+    const groupedPlaylists = Array.isArray(entry.groupedPlaylists)
+      ? entry.groupedPlaylists.map((group) => {
+          const resolved = Array.isArray(group?.songIds)
+            ? group.songIds
+                .map((id) => songMap.get(String(id)))
+                .filter(Boolean)
+            : [];
+          return {
+            ...group,
+            count:
+              typeof group?.count === "number" ? group.count : resolved.length,
+            songs: resolved,
+          };
+        })
+      : [];
+
+    return {
+      pages: [
+        {
+          songs,
+          hasMore: Boolean(entry.hasMore),
+          nextPage: entry.nextPage ?? null,
+          detectedEntity: entry.detectedEntity ?? null,
+          groupedPlaylists,
+        },
+      ],
+      pageParams: [1],
+    };
+  } catch (_) {
+    return undefined;
+  }
+}
+
+function saveQuickChipSnapshot(query, firstPage) {
+  const key = typeof query === "string" ? query.trim().toLowerCase() : "";
+  if (
+    !key ||
+    !QUICK_CHIP_KEYS.has(key) ||
+    !Array.isArray(firstPage?.songs) ||
+    firstPage.songs.length === 0
+  ) {
+    return;
+  }
+
+  try {
+    const raw = storage.getString(QUICK_CHIP_SNAPSHOTS_KEY);
+    const existing = raw ? JSON.parse(raw) : {};
+    const snapshotSongs = firstPage.songs.slice(0, 25);
+    const compactGroups = Array.isArray(firstPage.groupedPlaylists)
+      ? firstPage.groupedPlaylists.map((g) => ({
+          id: g.id,
+          label: g.label,
+          count: g.count ?? g.songs?.length ?? 0,
+          cover: g.cover ?? null,
+          songIds: Array.isArray(g.songIds)
+            ? g.songIds.slice(0, 25)
+            : (g.songs || [])
+                .slice(0, 25)
+                .map((s) => s?.id || s?._id)
+                .filter(Boolean),
+        }))
+      : [];
+
+    const next = {
+      ...(existing && typeof existing === "object" ? existing : {}),
+      [key]: {
+        savedAt: Date.now(),
+        songs: snapshotSongs,
+        hasMore: Boolean(firstPage.hasMore),
+        nextPage: firstPage.nextPage ?? null,
+        detectedEntity: firstPage.detectedEntity ?? null,
+        groupedPlaylists: compactGroups,
+      },
+    };
+    storage.set(QUICK_CHIP_SNAPSHOTS_KEY, JSON.stringify(next));
+  } catch (_) {}
+}
+
+function getSearchErrorReason(error) {
+  if (!error) return "Connection failed";
+  const status = error?.response?.status;
+  if (status >= 500) return `Server error (${status})`;
+  if (status) return `Request failed (${status})`;
+  if (
+    error?.code === "ECONNABORTED" ||
+    /timeout/i.test(String(error?.message || ""))
+  ) {
+    return "Request timed out";
+  }
+  if (error?.message === "Network Error" || error?.code === "ERR_NETWORK") {
+    return "No network connection";
+  }
+  return typeof error?.message === "string" && error.message.trim()
+    ? error.message.trim()
+    : "Connection failed";
+}
 
 /**
  * Owns the text being typed, so a keystroke re-renders only this component,
@@ -181,11 +314,19 @@ const Search = () => {
   const hasQuery = trimmedQuery.length >= 2;
   const searchListId = hasQuery ? `SEARCH-${trimmedQuery}` : null;
 
+  const [offlineFallback, setOfflineFallback] = useState({
+    query: "",
+    loading: false,
+    songs: EMPTY_ARRAY,
+  });
+
   const {
     data,
+    error,
     isLoading,
     isFetching,
     isFetchingNextPage,
+    isPlaceholderData,
     fetchNextPage,
     hasNextPage,
     isError,
@@ -202,6 +343,8 @@ const Search = () => {
     initialPageParam: 1,
     getNextPageParam: (lastPage) =>
       lastPage?.hasMore && lastPage?.nextPage ? lastPage.nextPage : undefined,
+    placeholderData: () => readQuickChipSnapshot(trimmedQuery),
+    retry: 1,
     enabled: hasQuery,
   });
 
@@ -221,34 +364,107 @@ const Search = () => {
   }
 
   const firstPage = data?.pages?.[0];
-  const detectedEntity = firstPage?.detectedEntity ?? null;
-  const groupedPlaylists = assignDistinctGroupCovers(
-    firstPage?.groupedPlaylists,
-  );
+  const detectedEntity = isError ? null : (firstPage?.detectedEntity ?? null);
+  const groupedPlaylists = isError
+    ? EMPTY_ARRAY
+    : assignDistinctGroupCovers(firstPage?.groupedPlaylists);
   const entityLabel = formatDetectedEntityLabel(detectedEntity);
+
+  // Offline search fallback whenever /api/search/smart fails
+  useEffect(() => {
+    if (!hasQuery || !isError) return;
+    let cancelled = false;
+    setOfflineFallback({ query: trimmedQuery, loading: true, songs: EMPTY_ARRAY });
+
+    (async () => {
+      try {
+        const downloaded = await collectDownloadedSongs(
+          getDownloadedPlaylists,
+          getDownloadedSongs,
+          { markIsLocal: false },
+        );
+        if (cancelled) return;
+        const matches = filterSongsByQuery(downloaded, trimmedQuery);
+        setOfflineFallback({
+          query: trimmedQuery,
+          loading: false,
+          songs: matches,
+        });
+      } catch (_) {
+        if (!cancelled) {
+          setOfflineFallback({
+            query: trimmedQuery,
+            loading: false,
+            songs: EMPTY_ARRAY,
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasQuery, isError, trimmedQuery]);
+
+  const isOfflineForCurrentQuery = offlineFallback.query === trimmedQuery;
+  const offlineSongs =
+    hasQuery && isError && isOfflineForCurrentQuery
+      ? offlineFallback.songs
+      : EMPTY_ARRAY;
+  const offlineSearching =
+    hasQuery &&
+    isError &&
+    (!isOfflineForCurrentQuery || offlineFallback.loading);
+  const activeSongs = !hasQuery
+    ? EMPTY_ARRAY
+    : isError
+      ? offlineSongs
+      : songs;
+  const errorReason = isError ? getSearchErrorReason(error) : "";
+
+  // Persist MMKV quick-chip snapshot once live page-1 results settle
+  useEffect(() => {
+    if (
+      !hasQuery ||
+      isError ||
+      isPlaceholderData ||
+      !firstPage?.songs?.length
+    ) {
+      return;
+    }
+    saveQuickChipSnapshot(trimmedQuery, firstPage);
+  }, [hasQuery, isError, isPlaceholderData, trimmedQuery, firstPage]);
 
   usePlaylistControllerRegistration(searchListId, {
     fetchNextPage,
-    hasNextPage: Boolean(hasNextPage),
+    hasNextPage: Boolean(!isError && hasNextPage),
     isFetchingNextPage,
   });
 
+  // Sync query cache for track-tap playback without touching the active player queue prematurely.
   useEffect(() => {
-    if (!searchListId || songs.length === 0) return;
+    if (!searchListId || activeSongs.length === 0) return;
     queryClient.setQueryData([searchListId], {
-      pages: [{ musics: songs }],
+      pages: [{ musics: activeSongs }],
       pageParams: [1],
     });
-    usePlayer.getState().appendToQueue(searchListId, songs);
-  }, [songs, searchListId]);
+  }, [activeSongs, searchListId]);
 
   useEffect(() => {
-    if (!hasQuery || isFetching || songs.length === 0) return;
+    if (
+      !hasQuery ||
+      isFetching ||
+      isError ||
+      isPlaceholderData ||
+      songs.length === 0
+    ) {
+      return;
+    }
     const timer = setTimeout(() => {
       setRecentSearches(saveRecentSearch(trimmedQuery));
     }, 1200);
     return () => clearTimeout(timer);
-  }, [hasQuery, isFetching, songs.length, trimmedQuery]);
+  }, [hasQuery, isFetching, isError, isPlaceholderData, songs.length, trimmedQuery]);
 
   const handleQueryChange = (q) => {
     setShowVoiceFallback(false);
@@ -285,6 +501,7 @@ const Search = () => {
   const handleLoadMore = () => {
     if (
       !hasQuery ||
+      isError ||
       !hasNextPage ||
       isFetchingNextPage ||
       isLoading ||
@@ -349,8 +566,8 @@ const Search = () => {
   const renderListHeader = () => {
     if (!hasQuery) return null;
 
-    const showCarousel = groupedPlaylists.length > 1;
-    const showTracksHeading = songs.length > 0;
+    const showCarousel = !isError && groupedPlaylists.length > 1;
+    const showTracksHeading = activeSongs.length > 0;
 
     if (!entityLabel && !showCarousel && !showTracksHeading) {
       return null;
@@ -358,8 +575,9 @@ const Search = () => {
 
     const allGroupCount =
       groupedPlaylists[0]?.count ?? groupedPlaylists[0]?.songs?.length ?? 0;
-    const headerCount =
-      allGroupCount && !hasNextPage
+    const headerCount = isError
+      ? activeSongs.length
+      : allGroupCount && !hasNextPage
         ? Math.max(songs.length, allGroupCount)
         : songs.length;
 
@@ -382,9 +600,11 @@ const Search = () => {
 
         {showTracksHeading && (
           <View style={styles.tracksHeadingRow}>
-            <Text style={styles.tracksHeading}>Songs</Text>
+            <Text style={styles.tracksHeading}>
+              {isError ? "Downloaded Matches" : "Songs"}
+            </Text>
             <Text style={styles.tracksCount}>
-              {hasNextPage
+              {!isError && hasNextPage
                 ? `${headerCount}+ songs`
                 : formatSongCountLabel(headerCount)}
             </Text>
@@ -461,7 +681,7 @@ const Search = () => {
       );
     }
 
-    if (isLoading) {
+    if (isLoading || (isError && offlineSearching)) {
       return (
         <Host matchContents style={{ alignSelf: "center", marginTop: 28 }}>
           <Loader />
@@ -473,7 +693,10 @@ const Search = () => {
       return (
         <View style={styles.feedbackWrap}>
           <Text style={styles.statusText}>
-            Search failed. Please try again.
+            {`Couldn't reach server (${errorReason})`}
+          </Text>
+          <Text style={styles.emptyHint}>
+            No matching downloaded songs found offline.
           </Text>
           <TouchableOpacity
             activeOpacity={0.75}
@@ -529,9 +752,33 @@ const Search = () => {
         </View>
       )}
 
+      {hasQuery && isError && (
+        <View style={styles.offlineErrorBanner}>
+          <Ionicons name="cloud-offline-outline" size={15} color="#fbbf24" />
+          <View style={styles.offlineErrorTextWrap}>
+            <Text numberOfLines={2} style={styles.offlineErrorText}>
+              {offlineSongs.length > 0
+                ? `Offline or server unreachable (${errorReason}) — showing matching downloaded songs`
+                : offlineSearching
+                  ? `Offline or server unreachable (${errorReason}) — checking downloads...`
+                  : `Offline or server unreachable (${errorReason}) — no matching downloaded songs`}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => refetch()}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Retry remote search"
+            style={styles.offlineRetryPill}
+          >
+            <Text style={styles.offlineRetryText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       <AnimatedFlashList
         keyExtractor={(item) => item.id || item._id}
-        data={hasQuery ? songs : EMPTY_ARRAY}
+        data={activeSongs}
         estimatedItemSize={80}
         renderItem={({ item }) => (
           <ListItem ID={searchListId} item={item} text={trimmedQuery} />
@@ -758,6 +1005,39 @@ const styles = StyleSheet.create({
     color: "#cbd5e1",
     fontSize: 12.5,
     fontWeight: "600",
+  },
+  offlineErrorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: "rgba(245, 158, 11, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(251, 191, 36, 0.34)",
+  },
+  offlineErrorTextWrap: {
+    flex: 1,
+  },
+  offlineErrorText: {
+    color: "#fde68a",
+    fontSize: 12,
+    fontWeight: "600",
+    lineHeight: 16,
+  },
+  offlineRetryPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: "rgba(251, 191, 36, 0.22)",
+  },
+  offlineRetryText: {
+    color: "#fef3c7",
+    fontSize: 11.5,
+    fontWeight: "700",
   },
 });
 

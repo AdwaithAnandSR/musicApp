@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
 import musicModel from "../../models/musics.js";
+import { buildSongSearchFields } from "../../utils/songSearchHelpers.js";
 
 const MAX_BATCH_SIZE = 500;
 const UNPROCESSED_FILTER = { "metadata.generated_at": { $exists: false } };
@@ -70,7 +71,7 @@ export const saveSongsMetadata = async (req, res) => {
             });
         }
 
-        const operations = [];
+        const validEntries = [];
         const skipped = [];
 
         for (const item of items) {
@@ -94,28 +95,50 @@ export const saveSongsMetadata = async (req, res) => {
                 continue;
             }
 
-            operations.push({
-                updateOne: {
-                    filter: { _id: item._id },
-                    update: {
-                        $set: {
-                            metadata: {
-                                ...item.metadata,
-                                generated_at: generatedAt
-                            }
-                        }
-                    }
+            validEntries.push({
+                id: String(item._id),
+                metadata: {
+                    ...item.metadata,
+                    generated_at: generatedAt
                 }
             });
         }
 
-        if (operations.length === 0) {
+        if (validEntries.length === 0) {
             return res.status(400).json({
                 success: false,
                 message: "No valid items found to update",
                 skipped
             });
         }
+
+        const existingDocs = await musicModel
+            .find({ _id: { $in: validEntries.map((entry) => entry.id) } })
+            .select("_id title artist")
+            .lean();
+        const existingById = new Map(
+            existingDocs.map((doc) => [String(doc._id), doc]),
+        );
+
+        const operations = validEntries.map(({ id, metadata }) => {
+            const existing = existingById.get(id);
+            const searchFields = buildSongSearchFields({
+                title: existing?.title,
+                artist: existing?.artist,
+                metadata,
+            });
+            return {
+                updateOne: {
+                    filter: { _id: id },
+                    update: {
+                        $set: {
+                            metadata,
+                            ...searchFields,
+                        },
+                    },
+                },
+            };
+        });
 
         const result = await musicModel.bulkWrite(operations, {
             ordered: false
