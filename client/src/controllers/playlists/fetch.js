@@ -67,7 +67,10 @@ export const getPlaylistSongs = async ({
     }
 };
 
-export const fetchArtists = async ({ pageParam = 1, search = "" }) => {
+/**
+ * @param {{ pageParam?: number; search?: string; signal?: AbortSignal }} [options]
+ */
+export const fetchArtists = async ({ pageParam = 1, search = "", signal } = {}) => {
     try {
         const params = {
             page: pageParam,
@@ -77,11 +80,14 @@ export const fetchArtists = async ({ pageParam = 1, search = "" }) => {
             params.search = search.trim();
         }
         const res = await axios.get(`/playlist/artists`, {
-            params
+            params,
+            signal
         });
         return res.data ?? { playlists: [], nextPage: null };
     } catch (err) {
-        console.log(err);
+        if (err?.name !== "CanceledError" && err?.code !== "ERR_CANCELED") {
+            console.log(err);
+        }
         throw err;
     }
 };

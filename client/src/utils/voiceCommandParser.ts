@@ -720,7 +720,18 @@ function registerRemotePlaylistPagination({
           random: isRandom,
           seed: isRandom ? randomSeed : null,
         });
+        const fetchedTracks = filterPlayableSongs(res?.musics);
         nextCursor = res?.nextCursor ?? null;
+        if (fetchedTracks.length > 0) {
+          usePlayer
+            .getState()
+            .appendToQueue(
+              playlistId,
+              fetchedTracks,
+              isRandom,
+              isRandom ? randomSeed : null,
+            );
+        }
       } catch (err) {
         console.warn("Voice playlist pagination failed:", err);
       } finally {
@@ -982,15 +993,66 @@ async function handleRandomIntent(
   };
 }
 
+const PLAYLIST_MATCH_MIN_SCORE = 30;
+
+type PlaylistCandidate = {
+  id: string;
+  name: string;
+  isLocalOnly: boolean;
+};
+
+function toRemotePlaylistCandidates(
+  playlistsList: Record<string, any>[],
+): PlaylistCandidate[] {
+  const seenIds = new Set<string>();
+  const out: PlaylistCandidate[] = [];
+  for (const pl of playlistsList) {
+    const id = String(pl?._id || pl?.id || "");
+    if (!id || id === ARTISTS_PLAYLIST_ID || pl?.isArtistsFolder) continue;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    out.push({
+      id,
+      name: String(pl?.name || ""),
+      isLocalOnly: false,
+    });
+  }
+  return out;
+}
+
+function pickBestPlaylistCandidate(
+  candidates: PlaylistCandidate[],
+  normTarget: string,
+): PlaylistCandidate | null {
+  if (candidates.length === 0) return null;
+
+  if (!normTarget) {
+    return (
+      candidates.find((c) => c.id !== FAVOURITES_PLAYLIST_ID) ||
+      candidates[0] ||
+      null
+    );
+  }
+
+  let best: PlaylistCandidate | null = null;
+  let bestScore = 0;
+
+  for (const candidate of candidates) {
+    const score = scorePlaylistMatch(candidate.name, normTarget);
+    if (score > bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+
+  return bestScore >= PLAYLIST_MATCH_MIN_SCORE ? best : null;
+}
+
 async function resolveMatchedPlaylist(
   targetName: string,
   prefersLocal: boolean,
   signal?: AbortSignal,
-): Promise<{
-  id: string;
-  name: string;
-  isLocalOnly: boolean;
-} | null> {
+): Promise<PlaylistCandidate | null> {
   const normTarget = normalizeForMatch(targetName);
 
   // Built-in virtual playlists
@@ -1011,88 +1073,80 @@ async function resolveMatchedPlaylist(
     };
   }
 
+  // 1. Check local downloaded playlists first
   const localPlaylists = await getDownloadedPlaylists();
   throwIfAborted(signal);
 
-  const candidates: { id: string; name: string; isLocalOnly: boolean }[] =
-    localPlaylists.map((p: Record<string, any>) => ({
+  const localCandidates: PlaylistCandidate[] = localPlaylists.map(
+    (p: Record<string, any>) => ({
       id: String(p.id || p._id),
       name: String(p.name || ""),
       isLocalOnly: true,
-    }));
+    }),
+  );
 
-  if (!prefersLocal) {
-    const cachedRaw = queryClient.getQueryData<{
-      pages?: { playlists?: Record<string, any>[] }[];
-    }>(["playlists"]);
-    const cachedList =
-      cachedRaw?.pages?.flatMap((page) => page.playlists || []) ?? [];
+  if (prefersLocal) {
+    return pickBestPlaylistCandidate(localCandidates, normTarget);
+  }
 
-    let remotePlaylists: Record<string, any>[] = [...cachedList];
-    if (remotePlaylists.length === 0) {
-      try {
-        const storedRaw = storage.getString("playlists");
-        if (storedRaw) {
-          const parsed = JSON.parse(storedRaw);
-          if (Array.isArray(parsed)) remotePlaylists = parsed;
-        }
-      } catch (_) {}
+  // 2. Check TanStack Query ["playlists"] cache + MMKV "playlists" before hitting the network
+  const cachedRaw = queryClient.getQueryData<{
+    pages?: { playlists?: Record<string, any>[] }[];
+  }>(["playlists"]);
+  const cachedList =
+    cachedRaw?.pages?.flatMap((page) => page.playlists || []) ?? [];
+
+  let mmkvList: Record<string, any>[] = [];
+  try {
+    const storedRaw = storage.getString("playlists");
+    if (storedRaw) {
+      const parsed = JSON.parse(storedRaw);
+      if (Array.isArray(parsed)) mmkvList = parsed;
     }
+  } catch (_) {}
 
-    try {
-      let page = 1;
-      let nextPage: number | null = 1;
-      const fetched: Record<string, any>[] = [];
-      while (nextPage && page <= 3) {
-        const res = await fetchPlaylists({ pageParam: page, abortSignal: signal });
-        throwIfAborted(signal);
-        if (Array.isArray(res?.playlists)) {
-          fetched.push(...res.playlists);
-        }
-        nextPage = res?.nextPage ?? null;
-        page += 1;
+  const cachedRemoteCandidates = toRemotePlaylistCandidates([
+    ...cachedList,
+    ...mmkvList,
+  ]);
+  const cachedPool = [...cachedRemoteCandidates, ...localCandidates];
+
+  if (cachedPool.length > 0) {
+    const cachedMatch = pickBestPlaylistCandidate(cachedPool, normTarget);
+    if (cachedMatch) {
+      return cachedMatch;
+    }
+  }
+
+  // 3. Fallback to remote pagination only if cache was empty or had no match meeting threshold
+  let fetchedPlaylists: Record<string, any>[] = [];
+  try {
+    let page = 1;
+    let nextPage: number | null = 1;
+    const fetched: Record<string, any>[] = [];
+    while (nextPage && page <= 3) {
+      const res = await fetchPlaylists({ pageParam: page, abortSignal: signal });
+      throwIfAborted(signal);
+      if (Array.isArray(res?.playlists)) {
+        fetched.push(...res.playlists);
       }
-      if (fetched.length > 0) {
-        remotePlaylists = fetched;
-      }
-    } catch (err) {
-      if (isAbortError(err)) throw err;
+      nextPage = res?.nextPage ?? null;
+      page += 1;
     }
-
-    const seenIds = new Set<string>();
-    for (const pl of remotePlaylists) {
-      const id = String(pl?._id || pl?.id || "");
-      if (!id || id === ARTISTS_PLAYLIST_ID || pl?.isArtistsFolder) continue;
-      if (seenIds.has(id)) continue;
-      seenIds.add(id);
-      candidates.unshift({
-        id,
-        name: String(pl.name || ""),
-        isLocalOnly: false,
-      });
-    }
+    fetchedPlaylists = fetched;
+  } catch (err) {
+    if (isAbortError(err)) throw err;
   }
 
-  if (!normTarget) {
-    return (
-      candidates.find((c) => c.id !== FAVOURITES_PLAYLIST_ID) ||
-      candidates[0] ||
-      null
-    );
+  if (fetchedPlaylists.length === 0) {
+    return null;
   }
 
-  let best: { id: string; name: string; isLocalOnly: boolean } | null = null;
-  let bestScore = 0;
-
-  for (const candidate of candidates) {
-    const score = scorePlaylistMatch(candidate.name, normTarget);
-    if (score > bestScore) {
-      bestScore = score;
-      best = candidate;
-    }
-  }
-
-  return bestScore >= 30 ? best : null;
+  const fetchedRemoteCandidates = toRemotePlaylistCandidates(fetchedPlaylists);
+  return pickBestPlaylistCandidate(
+    [...fetchedRemoteCandidates, ...localCandidates],
+    normTarget,
+  );
 }
 
 async function handlePlaylistIntent(

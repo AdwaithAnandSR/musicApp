@@ -230,6 +230,7 @@ const PlaylistSongsScreen = () => {
       selectedId === computedPlaylistId &&
       Array.isArray(currentSelectedPlaylist?.songs)
     ) {
+      // Shared normalized references from search.controller / Search stay intact without re-cloning.
       virtualBaseSongs = normalizeSongs(currentSelectedPlaylist.songs);
     } else if (typeof songsParam === "string" && songsParam.trim()) {
       try {
@@ -381,9 +382,13 @@ const PlaylistSongsScreen = () => {
     ? filterSongsByQuery(songs, cleanSearch)
     : EMPTY_ARRAY;
 
-  // 2. Only ask the server when nothing loaded matches
+  // 2. Ask the server when nothing loaded matches OR when < 10 local matches exist
+  // and unloaded remote pages (2..N) remain so later pages aren't missed.
   const isSearchingServer = Boolean(
-    !isVirtualPlaylist && cleanSearch && localMatches.length === 0,
+    !isVirtualPlaylist &&
+      cleanSearch &&
+      (localMatches.length === 0 ||
+        (localMatches.length < 10 && hasRemoteNextPage)),
   );
 
   const {
@@ -406,15 +411,28 @@ const PlaylistSongsScreen = () => {
     enabled: isSearchingServer,
   });
 
-  const displayedSongs = !cleanSearch
-    ? songs
-    : localMatches.length > 0
-      ? localMatches
-      : serverSearchResults;
+  let displayedSongs = !cleanSearch ? songs : localMatches;
+  if (cleanSearch && isSearchingServer && serverSearchResults.length > 0) {
+    if (localMatches.length === 0) {
+      displayedSongs = serverSearchResults;
+    } else {
+      const seen = new Set();
+      const merged = [];
+      for (const s of [...localMatches, ...serverSearchResults]) {
+        const id = songKey(s);
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          merged.push(s);
+        }
+      }
+      displayedSongs = merged;
+    }
+  }
 
-  const hasLoadError = isSearchingServer
-    ? isServerSearchError
-    : !isVirtualPlaylist && isRemoteError;
+  const hasLoadError =
+    isSearchingServer && localMatches.length === 0
+      ? isServerSearchError
+      : !isVirtualPlaylist && isRemoteError;
 
   // --- Shuffle ---
   const handleToggleRandom = () => {

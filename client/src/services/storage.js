@@ -118,12 +118,13 @@ export const getLastPlaybackSession = () => {
 };
 
 // ── Storage health ──────────────────────────────────────
+const MMKV_TRIM_THRESHOLD_BYTES = 20 * 1024 * 1024;
 const size = storage.size;
 console.log(
-    `current storage size (mmkv): ${Number(size / 1024).toFixed(2)} mb`
+    `current storage size (mmkv): ${(size / (1024 * 1024)).toFixed(2)} mb`
 );
 
-if (size > 20000) {
+if (size > MMKV_TRIM_THRESHOLD_BYTES) {
     storage.delete("HOME");
     storage.trim();
 }

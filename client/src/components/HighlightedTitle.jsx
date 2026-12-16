@@ -1,9 +1,45 @@
+import { useMemo } from "react";
 import { Text, StyleSheet } from "react-native";
 
 const HighlightedText = ({ title, search = "", isCurrent }) => {
-    const cleanSearch = (search || "").trim();
+    const cleanSearch = typeof search === "string" ? search.trim() : "";
     const titleStr = typeof title === "string" ? title : String(title || "");
-    if (cleanSearch === "")
+
+    const matcher = useMemo(() => {
+        if (!cleanSearch) return null;
+
+        const rawTokens = cleanSearch.split(/\s+/).filter(Boolean);
+        if (rawTokens.length === 0) return null;
+
+        const minLen = rawTokens.length === 1 ? 1 : 2;
+        let filtered = rawTokens.filter((tok) => tok.length >= minLen);
+        if (filtered.length === 0) {
+            filtered = rawTokens;
+        }
+
+        const uniqueMap = new Map();
+        for (const tok of filtered) {
+            const lower = tok.toLowerCase();
+            if (!uniqueMap.has(lower)) {
+                uniqueMap.set(lower, tok);
+            }
+        }
+
+        // Longest tokens first so multi-char matches take precedence over shorter substrings.
+        const uniqueLower = Array.from(uniqueMap.keys()).sort(
+            (a, b) => b.length - a.length,
+        );
+        const escaped = uniqueLower.map((tok) =>
+            tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        );
+
+        return {
+            regex: new RegExp(`(${escaped.join("|")})`, "gi"),
+            tokenSet: new Set(uniqueLower),
+        };
+    }, [cleanSearch]);
+
+    if (!matcher) {
         return (
             <Text
                 numberOfLines={2}
@@ -15,10 +51,9 @@ const HighlightedText = ({ title, search = "", isCurrent }) => {
                 {titleStr}
             </Text>
         );
+    }
 
-    const escaped = cleanSearch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`(${escaped})`, "gi");
-    const parts = titleStr.split(regex);
+    const parts = titleStr.split(matcher.regex);
 
     return (
         <Text
@@ -29,7 +64,7 @@ const HighlightedText = ({ title, search = "", isCurrent }) => {
             ]}
         >
             {parts.map((part, index) =>
-                part.toLowerCase() === cleanSearch.toLowerCase() ? (
+                matcher.tokenSet.has(part.toLowerCase()) ? (
                     <Text
                         key={index}
                         style={[styles.title, { color: "rgb(246,7,135)" }]}

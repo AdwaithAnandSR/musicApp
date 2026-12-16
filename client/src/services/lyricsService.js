@@ -1,8 +1,9 @@
 import api from "./axios.js";
 import { readLocalLyrics } from "./downloads/downloadService.js";
+import { createLruCache } from "./lruCache.js";
 
-// In-memory cache for lyrics: songId -> { lyrics, lyricsAsText, synced }
-const lyricsCache = new Map();
+// Bounded in-memory LRU cache for lyrics: songId -> { lyrics, lyricsAsText, synced }
+const lyricsCache = createLruCache(80);
 
 export const getLyricsForTrack = async (track) => {
     if (!track) return null;
@@ -18,9 +19,10 @@ export const getLyricsForTrack = async (track) => {
         };
     }
 
-    // 2. Check in-memory cache
-    if (lyricsCache.has(songId)) {
-        return lyricsCache.get(songId);
+    // 2. Check in-memory cache (promotes entry to most-recently-used)
+    const cachedLyrics = lyricsCache.get(songId);
+    if (cachedLyrics) {
+        return cachedLyrics;
     }
 
     // 3. If local/downloaded, check local storage

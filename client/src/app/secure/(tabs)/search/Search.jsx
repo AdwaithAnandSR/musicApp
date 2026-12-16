@@ -308,7 +308,8 @@ const Search = () => {
     } catch (_) {}
 
     const isAllGroup = group.id === "all";
-    const allGroupLength = groupedPlaylists[0]?.songs?.length ?? 0;
+    const allGroupLength =
+      groupedPlaylists[0]?.count ?? groupedPlaylists[0]?.songs?.length ?? 0;
     const effectiveGroup =
       isAllGroup && songs.length > group.songs.length
         ? { ...group, songs }
@@ -355,9 +356,11 @@ const Search = () => {
       return null;
     }
 
+    const allGroupCount =
+      groupedPlaylists[0]?.count ?? groupedPlaylists[0]?.songs?.length ?? 0;
     const headerCount =
-      groupedPlaylists[0]?.songs?.length && !hasNextPage
-        ? Math.max(songs.length, groupedPlaylists[0].songs.length)
+      allGroupCount && !hasNextPage
+        ? Math.max(songs.length, allGroupCount)
         : songs.length;
 
     return (

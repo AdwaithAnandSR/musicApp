@@ -38,7 +38,12 @@ const PARALLAX_Y_RANGE = 260; // px of vertical page scroll for the full Y shift
 
 const PlaylistCard = ({ item, index, scrollX, scrollY, onPress }) => {
   const coverUri = getGroupCover(item);
-  const count = Array.isArray(item?.songs) ? item.songs.length : 0;
+  const count =
+    typeof item?.count === "number"
+      ? item.count
+      : Array.isArray(item?.songs)
+        ? item.songs.length
+        : 0;
   const isAll = item?.id === "all";
 
   const cardX = LIST_PADDING + index * CARD_STRIDE;

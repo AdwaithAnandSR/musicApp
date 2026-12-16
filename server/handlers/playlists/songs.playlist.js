@@ -53,7 +53,8 @@ export const getSongs = async (req, res) => {
                 songs = await Music.find(query)
                     .select(MUSIC_SELECT_FIELDS)
                     .sort({ stableRandom: 1 })
-                    .limit(parsedLimit);
+                    .limit(parsedLimit)
+                    .lean();
 
                 // 🔁 AUTO WRAP (no flags needed)
                 if (songs.length < parsedLimit) {
@@ -67,7 +68,8 @@ export const getSongs = async (req, res) => {
                     })
                         .select(MUSIC_SELECT_FIELDS)
                         .sort({ stableRandom: 1 })
-                        .limit(parsedLimit - songs.length);
+                        .limit(parsedLimit - songs.length)
+                        .lean();
 
                     songs = [...songs, ...extra];
                 }
@@ -78,7 +80,8 @@ export const getSongs = async (req, res) => {
                 songs = await Music.find(query)
                     .select(MUSIC_SELECT_FIELDS)
                     .sort({ createdAt: -1 })
-                    .limit(parsedLimit);
+                    .limit(parsedLimit)
+                    .lean();
             }
         }
         // =========================
@@ -95,7 +98,8 @@ export const getSongs = async (req, res) => {
             songs = await Music.find(query)
                 .select(MUSIC_SELECT_FIELDS)
                 .sort({ createdAt: -1 })
-                .limit(parsedLimit);
+                .limit(parsedLimit)
+                .lean();
         }
         // =========================
         // 🎵 FAVOURITES PLAYLIST
@@ -119,7 +123,8 @@ export const getSongs = async (req, res) => {
                 songs = await Music.find(query)
                     .select(MUSIC_SELECT_FIELDS)
                     .sort({ stableRandom: 1 })
-                    .limit(parsedLimit);
+                    .limit(parsedLimit)
+                    .lean();
 
                 // 🔁 AUTO WRAP (no flags needed)
                 if (songs.length < parsedLimit) {
@@ -133,7 +138,8 @@ export const getSongs = async (req, res) => {
                     })
                         .select(MUSIC_SELECT_FIELDS)
                         .sort({ stableRandom: 1 })
-                        .limit(parsedLimit - songs.length);
+                        .limit(parsedLimit - songs.length)
+                        .lean();
 
                     songs = [...songs, ...extra];
                 }
@@ -144,7 +150,8 @@ export const getSongs = async (req, res) => {
                 songs = await Music.find(query)
                     .select(MUSIC_SELECT_FIELDS)
                     .sort({ favAt: -1 })
-                    .limit(parsedLimit);
+                    .limit(parsedLimit)
+                    .lean();
             }
         }
         // =========================
@@ -163,8 +170,10 @@ export const getSongs = async (req, res) => {
 
             // first fetch
             mappings = await PlaylistSong.find(query)
+                .select("songId stableRandom")
                 .sort({ stableRandom: 1 })
-                .limit(parsedLimit);
+                .limit(parsedLimit)
+                .lean();
 
             // 🔁 AUTO WRAP (no flags needed)
             if (mappings.length < parsedLimit) {
@@ -176,8 +185,10 @@ export const getSongs = async (req, res) => {
                     playlistId: playlistObjectId,
                     ...wrapQuery
                 })
+                    .select("songId stableRandom")
                     .sort({ stableRandom: 1 })
-                    .limit(parsedLimit - mappings.length);
+                    .limit(parsedLimit - mappings.length)
+                    .lean();
 
                 mappings = [...mappings, ...extra];
             }
@@ -187,7 +198,9 @@ export const getSongs = async (req, res) => {
 
             const songsRaw = await Music.find({
                 _id: { $in: songIds }
-            }).select(MUSIC_SELECT_FIELDS);
+            })
+                .select(MUSIC_SELECT_FIELDS)
+                .lean();
 
             // preserve order
             const map = new Map(songsRaw.map(s => [s._id.toString(), s]));
@@ -198,7 +211,9 @@ export const getSongs = async (req, res) => {
         // =========================
         else {
             if (searchRegex) {
-                const playlistMappings = await PlaylistSong.find({ playlistId: playlistObjectId }).select("songId");
+                const playlistMappings = await PlaylistSong.find({ playlistId: playlistObjectId })
+                    .select("songId")
+                    .lean();
                 const songIds = playlistMappings.map(m => m.songId);
 
                 songs = await Music.find({
@@ -206,21 +221,26 @@ export const getSongs = async (req, res) => {
                     $or: [{ title: { $regex: searchRegex } }, { artist: { $regex: searchRegex } }]
                 })
                     .select(MUSIC_SELECT_FIELDS)
-                    .limit(parsedLimit);
+                    .limit(parsedLimit)
+                    .lean();
             } else {
                 let query = { playlistId: playlistObjectId };
                 if (cursor) query.order = { $lt: Number(cursor) };
 
                 mappings = await PlaylistSong.find(query)
+                    .select("songId order")
                     .sort({ order: -1 })
-                    .limit(parsedLimit);
+                    .limit(parsedLimit)
+                    .lean();
 
                 // Fetch songs from Music model
                 const songIds = mappings.map(m => m.songId);
 
                 const songsRaw = await Music.find({
                     _id: { $in: songIds }
-                }).select(MUSIC_SELECT_FIELDS);
+                })
+                    .select(MUSIC_SELECT_FIELDS)
+                    .lean();
 
                 // preserve order
                 const map = new Map(songsRaw.map(s => [s._id.toString(), s]));

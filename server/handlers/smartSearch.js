@@ -1989,16 +1989,39 @@ export function detectPrimaryEntity(parsed, songs) {
 }
 
 /**
- * Builds virtual playlists from matched songs: "All" first, then mood/activity groups (>= 2 songs) sorted descending.
+ * Builds deduplicated smart-playlist metadata (`{ id, label, count, cover, songIds }`)
+ * alongside a single deduplicated `groupSongs` pool so JSON responses do not repeat full songs.
  */
 export function buildGroupedPlaylists(songs) {
-  if (!Array.isArray(songs)) {
-    return [{ id: "all", label: "All", songs: [] }];
+  if (!Array.isArray(songs) || songs.length === 0) {
+    return {
+      groupSongs: [],
+      groupedPlaylists: [
+        { id: "all", label: "All", count: 0, cover: null, songIds: [] },
+      ],
+    };
   }
 
+  const groupSongs = [];
+  const seenGroupSongIds = new Set();
   const groupMap = new Map();
+  const allSongIds = [];
+  const coverBySongId = new Map();
 
   for (const song of songs) {
+    const rawId = song?._id ?? song?.id;
+    const songId = rawId != null ? String(rawId) : "";
+    if (!songId) continue;
+
+    if (!seenGroupSongIds.has(songId)) {
+      seenGroupSongIds.add(songId);
+      groupSongs.push(song);
+      allSongIds.push(songId);
+      if (typeof song?.cover === "string" && song.cover.trim()) {
+        coverBySongId.set(songId, song.cover.trim());
+      }
+    }
+
     const moods = Array.isArray(song?.metadata?.moods) ? song.metadata.moods : [];
     const activities = Array.isArray(song?.metadata?.activities)
       ? song.metadata.activities
@@ -2019,31 +2042,60 @@ export function buildGroupedPlaylists(songs) {
         group = {
           id,
           label: toTitleCase(trimmed),
-          songs: [],
+          songIds: [],
         };
         groupMap.set(id, group);
       }
-      group.songs.push(song);
+      group.songIds.push(songId);
     }
   }
 
-  const dynamicGroups = Array.from(groupMap.values())
-    .filter((group) => group.songs.length >= 2)
-    .sort((a, b) => {
-      if (b.songs.length !== a.songs.length) {
-        return b.songs.length - a.songs.length;
-      }
-      return a.label.localeCompare(b.label);
-    });
-
-  return [
+  const rawGroups = [
     {
       id: "all",
       label: "All",
-      songs: [...songs],
+      songIds: allSongIds,
     },
-    ...dynamicGroups,
+    ...Array.from(groupMap.values())
+      .filter((group) => group.songIds.length >= 2)
+      .sort((a, b) => {
+        if (b.songIds.length !== a.songIds.length) {
+          return b.songIds.length - a.songIds.length;
+        }
+        return a.label.localeCompare(b.label);
+      }),
   ];
+
+  const coverUsage = new Map();
+  const groupedPlaylists = rawGroups.map((group) => {
+    let chosenCover = null;
+    let lowestUsage = Infinity;
+
+    for (const songId of group.songIds) {
+      const uri = coverBySongId.get(songId);
+      if (!uri) continue;
+      const usage = coverUsage.get(uri) ?? 0;
+      if (usage < lowestUsage) {
+        lowestUsage = usage;
+        chosenCover = uri;
+        if (usage === 0) break;
+      }
+    }
+
+    if (chosenCover) {
+      coverUsage.set(chosenCover, (coverUsage.get(chosenCover) ?? 0) + 1);
+    }
+
+    return {
+      id: group.id,
+      label: group.label,
+      count: group.songIds.length,
+      cover: chosenCover,
+      songIds: group.songIds,
+    };
+  });
+
+  return { groupSongs, groupedPlaylists };
 }
 
 export function createSmartSearchHandler({ model = musicModel } = {}) {
@@ -2068,12 +2120,14 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
 
       const parsed = parseSmartQuery(rawQuery);
       if (!parsed.cleanedQuery) {
+        const emptyGroups = buildGroupedPlaylists([]);
         return res.json({
           songs: [],
           hasMore: false,
           nextPage: null,
           detectedEntity: null,
-          groupedPlaylists: buildGroupedPlaylists([]),
+          groupSongs: emptyGroups.groupSongs,
+          groupedPlaylists: emptyGroups.groupedPlaylists,
         });
       }
 
@@ -2095,15 +2149,16 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
       const detectedEntity = includeGroups
         ? detectPrimaryEntity(parsed, groupPool.length ? groupPool : songs)
         : null;
-      const groupedPlaylists = includeGroups
+      const { groupSongs, groupedPlaylists } = includeGroups
         ? buildGroupedPlaylists(groupPool.length ? groupPool : songs)
-        : [];
+        : { groupSongs: [], groupedPlaylists: [] };
 
       return res.json({
         songs,
         hasMore,
         nextPage,
         detectedEntity,
+        groupSongs,
         groupedPlaylists,
       });
     } catch (error) {

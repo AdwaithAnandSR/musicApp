@@ -61,7 +61,11 @@ export const assignDistinctGroupCovers = (groupedPlaylists) => {
 
         return {
             ...group,
-            cover: chosenCover,
+            cover:
+                chosenCover ||
+                (typeof group?.cover === "string" && group.cover.trim()
+                    ? group.cover.trim()
+                    : null),
         };
     });
 };

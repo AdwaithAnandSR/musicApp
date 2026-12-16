@@ -3,8 +3,9 @@ import { getColors } from "react-native-image-colors";
 
 import { isDarkColor, makeLightColor } from "@services/colors";
 import { usePlayer } from "@store/player.js";
+import { createLruCache } from "./lruCache.js";
 
-const trackColorCache = new Map();
+const trackColorCache = createLruCache(120);
 const inFlightColorLookups = new Map();
 
 export const getTrackId = (track) => track?._id || track?.id;
@@ -17,8 +18,8 @@ export const getCachedTrackColors = (track) => {
         return track.colors;
     }
     const id = getTrackId(track);
-    if (id && trackColorCache.has(id)) {
-        return trackColorCache.get(id);
+    if (id) {
+        return trackColorCache.get(id) ?? null;
     }
     return null;
 };

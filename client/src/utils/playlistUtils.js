@@ -1,7 +1,15 @@
 export const normalizeSong = (song) => {
-    if (!song) return song;
+    if (!song || typeof song !== "object") return song;
     const songId = song._id || song.id;
     const artwork = song.cover || song.artwork;
+    if (
+        song.id === songId &&
+        song._id === songId &&
+        song.artwork === artwork &&
+        song.cover === artwork
+    ) {
+        return song;
+    }
     return {
         ...song,
         id: songId,

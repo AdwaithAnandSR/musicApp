@@ -33,8 +33,14 @@ export const LIGHTWEIGHT_SONG_FIELDS = [
 
 export const LIGHTWEIGHT_SONG_SELECT = LIGHTWEIGHT_SONG_FIELDS.join(" ");
 
+// Search rows & carousels do not consume the 12-key `colors` map;
+// Now Playing resolves colors lazily via `useTrackTheme` for the active track only.
+export const SEARCH_SONG_FIELDS = LIGHTWEIGHT_SONG_FIELDS.filter(
+  (field) => field !== "colors",
+);
+
 export const LIGHTWEIGHT_SONG_PROJECT = Object.fromEntries(
-  LIGHTWEIGHT_SONG_FIELDS.map((field) => [field, 1]),
+  SEARCH_SONG_FIELDS.map((field) => [field, 1]),
 );
 
 export const SONG_EXCLUDE_PROJECTION = {
@@ -45,6 +51,7 @@ export const SONG_EXCLUDE_PROJECTION = {
 export const SONG_WORKING_EXCLUDE_PROJECTION = {
   lyrics: 0,
   lyricsAsText: 0,
+  colors: 0,
   "metadata.similar_tracks": 0,
   "metadata.similarTracks": 0,
   "metadata.similar_artists": 0,

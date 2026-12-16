@@ -101,8 +101,8 @@ const ArtistsPlaylists = () => {
     isFetching,
   } = useInfiniteQuery({
     queryKey: ["artists_playlists", debouncedSearch],
-    queryFn: ({ pageParam = 1 }) =>
-      fetchArtists({ pageParam, search: debouncedSearch }),
+    queryFn: ({ pageParam = 1, signal }) =>
+      fetchArtists({ pageParam, search: debouncedSearch, signal }),
     getNextPageParam: (lastPage, allPages) => {
       // Fewer than a full page → no more pages
       if (!lastPage?.playlists || lastPage.playlists.length < PAGE_SIZE) {

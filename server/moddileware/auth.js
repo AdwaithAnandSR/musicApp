@@ -29,9 +29,9 @@ export const requireAuth = async (req, res, next) => {
         }
 
         // Single-device check: reject if this is not the device that last logged in
-        const user = await User.findById(decoded.id).select(
-            "activeToken role isVerified"
-        );
+        const user = await User.findById(decoded.id)
+            .select("activeToken role isVerified")
+            .lean();
         if (!user || user.activeToken !== token)
             return res.status(401).json({
                 success: false,
