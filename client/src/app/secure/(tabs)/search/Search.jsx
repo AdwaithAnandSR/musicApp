@@ -95,6 +95,9 @@ function readQuickChipSnapshot(query) {
             ...group,
             count:
               typeof group?.count === "number" ? group.count : resolved.length,
+            hasMore: Boolean(group?.hasMore),
+            nextOffset:
+              typeof group?.nextOffset === "number" ? group.nextOffset : null,
             songs: resolved,
           };
         })
@@ -106,6 +109,10 @@ function readQuickChipSnapshot(query) {
           songs,
           hasMore: Boolean(entry.hasMore),
           nextPage: entry.nextPage ?? null,
+          nextOffset:
+            typeof entry.nextOffset === "number" ? entry.nextOffset : null,
+          totalCount:
+            typeof entry.totalCount === "number" ? entry.totalCount : null,
           detectedEntity: entry.detectedEntity ?? null,
           groupedPlaylists,
         },
@@ -137,6 +144,8 @@ function saveQuickChipSnapshot(query, firstPage) {
           id: g.id,
           label: g.label,
           count: g.count ?? g.songs?.length ?? 0,
+          hasMore: Boolean(g.hasMore),
+          nextOffset: typeof g.nextOffset === "number" ? g.nextOffset : null,
           cover: g.cover ?? null,
           songIds: Array.isArray(g.songIds)
             ? g.songIds.slice(0, 25)
@@ -154,6 +163,14 @@ function saveQuickChipSnapshot(query, firstPage) {
         songs: snapshotSongs,
         hasMore: Boolean(firstPage.hasMore),
         nextPage: firstPage.nextPage ?? null,
+        nextOffset:
+          typeof firstPage.nextOffset === "number"
+            ? firstPage.nextOffset
+            : null,
+        totalCount:
+          typeof firstPage.totalCount === "number"
+            ? firstPage.totalCount
+            : null,
         detectedEntity: firstPage.detectedEntity ?? null,
         groupedPlaylists: compactGroups,
       },
@@ -525,23 +542,52 @@ const Search = () => {
     } catch (_) {}
 
     const isAllGroup = group.id === "all";
-    const allGroupLength =
-      groupedPlaylists[0]?.count ?? groupedPlaylists[0]?.songs?.length ?? 0;
-    const effectiveGroup =
-      isAllGroup && songs.length > group.songs.length
-        ? { ...group, songs }
-        : group;
+    const lastLoadedPage = data?.pages?.[data.pages.length - 1];
+    const allTotalCount =
+      firstPage?.totalCount ??
+      groupedPlaylists[0]?.count ??
+      groupedPlaylists[0]?.songs?.length ??
+      null;
+    const useAccumulatedSearchSongs =
+      isAllGroup && songs.length > group.songs.length;
+    const effectiveGroup = useAccumulatedSearchSongs
+      ? {
+          ...group,
+          songs,
+          count: allTotalCount ?? songs.length,
+        }
+      : group;
+
     const smartHasMore = isAllGroup
-      ? songs.length > group.songs.length
+      ? useAccumulatedSearchSongs
         ? Boolean(hasNextPage)
-        : group.songs.length >= 100
-      : allGroupLength >= 100;
+        : typeof group.hasMore === "boolean"
+          ? group.hasMore
+          : typeof group.count === "number"
+            ? group.count > group.songs.length
+            : Boolean(hasNextPage)
+      : typeof group.hasMore === "boolean"
+        ? group.hasMore
+        : Boolean(
+            groupedPlaylists[0]?.hasMore ||
+              (typeof allTotalCount === "number" &&
+                allTotalCount > (groupedPlaylists[0]?.songs?.length ?? 0)),
+          );
+
+    const smartNextOffset = !smartHasMore
+      ? null
+      : isAllGroup
+        ? useAccumulatedSearchSongs
+          ? (lastLoadedPage?.nextOffset ?? data.pages.length * LIMIT)
+          : (group.nextOffset ?? group.songs.length)
+        : (group.nextOffset ?? group.songs.length);
 
     const virtualPlaylist = buildVirtualPlaylistPayload({
       group: effectiveGroup,
       query: trimmedQuery,
       detectedEntity,
       smartHasMore,
+      smartNextOffset,
     });
 
     useAppStatus.getState().setCurrentSelectedPlaylist(virtualPlaylist);
@@ -559,6 +605,12 @@ const Search = () => {
         smartQuery: trimmedQuery,
         smartGroupId: group.id,
         smartHasMore: smartHasMore ? "true" : "false",
+        smartNextOffset:
+          typeof smartNextOffset === "number" ? String(smartNextOffset) : "",
+        smartTotalCount:
+          typeof virtualPlaylist.smartTotalCount === "number"
+            ? String(virtualPlaylist.smartTotalCount)
+            : "",
       },
     });
   };

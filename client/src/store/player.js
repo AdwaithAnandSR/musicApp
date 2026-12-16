@@ -12,6 +12,7 @@ import {
   destroyAllPlaylistPlayers,
   destroyPlaylistPlayer,
   ensureBackgroundAudioMode,
+  getLastNativeSourceCount,
   pause as nativePause,
   play as nativePlay,
   resetLockScreenTracking,
@@ -381,7 +382,8 @@ export const usePlayer = create((set, get) => {
     },
 
     playByIndex: async (index) => {
-      set({ _buildSeqId: (get()._buildSeqId ?? 0) + 1 });
+      const buildSeqId = (get()._buildSeqId ?? 0) + 1;
+      set({ _buildSeqId: buildSeqId });
 
       const {
         queue,
@@ -393,30 +395,45 @@ export const usePlayer = create((set, get) => {
         isPlayingFromPlayNext,
         _isPlayNextNativePlayer,
       } = get();
-      if (index < 0 || index >= queue.length) return;
-      const track = queue[index];
+      if (typeof index !== "number" || !Number.isFinite(index)) return;
+      const targetIndex = Math.trunc(index);
+      if (targetIndex < 0 || targetIndex >= queue.length) return;
+      const track = queue[targetIndex];
       if (!track) return;
 
-      if (player && !isPlayingFromPlayNext && !_isPlayNextNativePlayer) {
-        if (index === currentTrackIndex) {
+      const nativeCount = player ? getLastNativeSourceCount(player) : 0;
+      if (
+        player &&
+        !isPlayingFromPlayNext &&
+        !_isPlayNextNativePlayer &&
+        targetIndex < nativeCount
+      ) {
+        if (targetIndex === currentTrackIndex) {
           if (isPlaying) nativeSeekTo(player, 0);
           nativePlay(player);
           return;
         }
 
+        const seqId = get()._playSeqId;
         set({
-          _explicitSkipToIndex: index,
-          currentTrackIndex: index,
+          _explicitSkipToIndex: targetIndex,
+          currentTrackIndex: targetIndex,
           currentTrack: track,
           currentTrackId: getTrackId(track),
         });
-        nativeSkipTo(player, index);
+        const skipped = await nativeSkipTo(player, targetIndex, {
+          shouldAbort: () =>
+            get()._playSeqId !== seqId ||
+            get()._buildSeqId !== buildSeqId ||
+            get().player !== player,
+        });
+        if (!skipped) return;
         nativePlay(player);
         return;
       }
 
       if (player) {
-        // Keep the native playlist (and lock screen service) alive; it is re-used.
+        // Keep the native playlist (and lock screen service) alive unless recreate is needed.
         detachPlaylistPlayer({ playbackListener, trackChangedListener });
       }
 
@@ -440,7 +457,7 @@ export const usePlayer = create((set, get) => {
         smartSuggestions: [],
         smartSuggestionsSeedId: null,
         _explicitSkipToIndex: null,
-        currentTrackIndex: index,
+        currentTrackIndex: targetIndex,
         currentTrackId: trackId,
         currentTrack: track,
         isPlaying: true,
@@ -449,7 +466,7 @@ export const usePlayer = create((set, get) => {
         isActiveForLockScreen: false,
       });
       try {
-        const res = await startPlaylistInstance(queue, index, track, {
+        const res = await startPlaylistInstance(queue, targetIndex, track, {
           isPlayNextPlayer: false,
           expectedSeqId: seqId,
         });

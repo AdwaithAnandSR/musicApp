@@ -91,6 +91,7 @@ export const buildVirtualPlaylistPayload = ({
     query = "",
     detectedEntity = null,
     smartHasMore = false,
+    smartNextOffset = null,
 }) => {
     const songs = normalizeSongs(group?.songs);
     const trimmedQuery = String(query || "").trim();
@@ -107,17 +108,26 @@ export const buildVirtualPlaylistPayload = ({
 
     const virtualId = `VIRTUAL-${trimmedQuery || "search"}-${groupId}`;
     const cover = getGroupCover({ ...group, songs });
+    const totalCount =
+        typeof group?.count === "number" ? group.count : songs.length;
 
     return {
         _id: virtualId,
         id: virtualId,
         name: playlistName,
         cover,
-        desc: formatSongCountLabel(songs.length),
+        desc: formatSongCountLabel(totalCount),
         isVirtualPlaylist: true,
         smartQuery: trimmedQuery,
         smartGroupId: groupId,
         smartHasMore: Boolean(smartHasMore),
+        smartNextOffset:
+            typeof smartNextOffset === "number" &&
+            Number.isFinite(smartNextOffset) &&
+            smartNextOffset >= 0
+                ? Math.floor(smartNextOffset)
+                : null,
+        smartTotalCount: totalCount,
         songs,
     };
 };

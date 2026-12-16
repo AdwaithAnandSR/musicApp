@@ -117,6 +117,8 @@ const PlaylistSongsScreen = () => {
     smartQuery,
     smartGroupId,
     smartHasMore,
+    smartNextOffset,
+    smartTotalCount,
     songs: songsParam,
   } = useLocalSearchParams();
   const computedPlaylistId = artistName ? `artist_${artistName}` : playlistId;
@@ -246,15 +248,39 @@ const PlaylistSongsScreen = () => {
     }
   }
 
+  const parsedParamOffset =
+    typeof smartNextOffset === "string" && smartNextOffset.trim()
+      ? Number.parseInt(smartNextOffset, 10)
+      : NaN;
+  const initialSmartNextOffset =
+    Number.isFinite(parsedParamOffset) && parsedParamOffset >= 0
+      ? parsedParamOffset
+      : typeof currentSelectedPlaylist?.smartNextOffset === "number" &&
+          currentSelectedPlaylist.smartNextOffset >= 0
+        ? currentSelectedPlaylist.smartNextOffset
+        : virtualBaseSongs.length;
+
+  const parsedParamTotal =
+    typeof smartTotalCount === "string" && smartTotalCount.trim()
+      ? Number.parseInt(smartTotalCount, 10)
+      : NaN;
+  const initialSmartTotalCount =
+    Number.isFinite(parsedParamTotal) && parsedParamTotal >= 0
+      ? parsedParamTotal
+      : typeof currentSelectedPlaylist?.smartTotalCount === "number" &&
+          currentSelectedPlaylist.smartTotalCount >= 0
+        ? currentSelectedPlaylist.smartTotalCount
+        : null;
+
   const initialSmartHasMore =
     smartHasMore === "true" ||
     Boolean(currentSelectedPlaylist?.smartHasMore) ||
-    (resolvedSmartGroupId === "all" && virtualBaseSongs.length >= 100);
+    (resolvedSmartGroupId === "all" &&
+      ((initialSmartTotalCount !== null &&
+        initialSmartTotalCount > virtualBaseSongs.length) ||
+        virtualBaseSongs.length >= 100));
 
-  const initialSmartNextPage =
-    resolvedSmartGroupId === "all"
-      ? Math.floor(virtualBaseSongs.length / SMART_PAGE_LIMIT) + 1
-      : 1;
+  const initialSeedSignature = `${virtualBaseSongs.length}:${initialSmartNextOffset}:${initialSmartTotalCount ?? ""}:${initialSmartHasMore ? 1 : 0}`;
 
   const smartVirtualQuery = useInfiniteQuery({
     queryKey: [
@@ -262,30 +288,56 @@ const PlaylistSongsScreen = () => {
       computedPlaylistId,
       resolvedSmartQuery,
       resolvedSmartGroupId,
+      initialSeedSignature,
     ],
-    queryFn: ({ pageParam = 1, signal }) =>
-      searchSongs({
+    queryFn: ({ pageParam, signal }) => {
+      const offset =
+        pageParam &&
+        typeof pageParam === "object" &&
+        typeof pageParam.offset === "number"
+          ? pageParam.offset
+          : initialSmartNextOffset;
+      const page =
+        pageParam &&
+        typeof pageParam === "object" &&
+        typeof pageParam.page === "number"
+          ? pageParam.page
+          : 1;
+      return searchSongs({
         query: resolvedSmartQuery,
-        page: pageParam,
+        page,
+        offset,
         limit: SMART_PAGE_LIMIT,
         group: resolvedSmartGroupId,
         signal,
-      }),
-    initialPageParam: 0,
+      });
+    },
+    initialPageParam: { offset: 0 },
     initialData: isSmartVirtualPlaylist
       ? {
           pages: [
             {
               songs: virtualBaseSongs,
               hasMore: initialSmartHasMore,
-              nextPage: initialSmartHasMore ? initialSmartNextPage : null,
+              nextPage: initialSmartHasMore ? 2 : null,
+              nextOffset: initialSmartHasMore ? initialSmartNextOffset : null,
+              totalCount: initialSmartTotalCount,
             },
           ],
-          pageParams: [0],
+          pageParams: [{ offset: 0 }],
         }
       : undefined,
-    getNextPageParam: (lastPage) =>
-      lastPage?.hasMore && lastPage?.nextPage ? lastPage.nextPage : undefined,
+    getNextPageParam: (lastPage) => {
+      if (!lastPage?.hasMore) return undefined;
+      if (
+        typeof lastPage?.nextOffset === "number" &&
+        Number.isFinite(lastPage.nextOffset) &&
+        lastPage.nextOffset >= 0
+      ) {
+        return { offset: lastPage.nextOffset };
+      }
+      return lastPage?.nextPage ? { page: lastPage.nextPage } : undefined;
+    },
     enabled: isSmartVirtualPlaylist,
     staleTime: Infinity,
     refetchOnMount: false,
@@ -605,12 +657,29 @@ const PlaylistSongsScreen = () => {
     fetchNextPage();
   };
 
+  const resolvedSmartTotalCount = isSmartVirtualPlaylist
+    ? (smartVirtualQuery.data?.pages?.reduce(
+        (latest, p) =>
+          typeof p?.totalCount === "number" ? p.totalCount : latest,
+        initialSmartTotalCount,
+      ) ?? initialSmartTotalCount)
+    : null;
+
+  const headerTotal =
+    isSmartVirtualPlaylist &&
+    !cleanSearch &&
+    hasNextPage &&
+    typeof resolvedSmartTotalCount === "number" &&
+    resolvedSmartTotalCount > displayedSongs.length
+      ? `${displayedSongs.length} / ${resolvedSmartTotalCount} songs`
+      : displayedSongs.length;
+
   return (
     <View style={styles.container}>
       <Header
         title={resolvedPlaylistName}
         HEADER_HEIGHT={HEADER_HEIGHT}
-        total={displayedSongs.length}
+        total={headerTotal}
         scrollY={scrollY}
         scrollToMiddle={scrollToMiddle}
         ID={computedPlaylistId}

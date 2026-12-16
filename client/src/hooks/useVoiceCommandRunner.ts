@@ -113,8 +113,8 @@ function firstParam(value: string | string[] | undefined): string {
 }
 
 const SLOW_SEARCH_MS = 3000;
-const CONFIRMATION_HOLD_MS = 600;
-const EXIT_FADE_MS = 180;
+const CONFIRMATION_HOLD_MS = 1500;
+const EXIT_FADE_MS = 500;
 
 export function useVoiceCommandRunner(
   stageEnergySV: SharedValue<number>,

@@ -16,6 +16,8 @@ import { createAudioPlaylist, setAudioModeAsync } from "expo-audio";
  */
 const SHARED_PLAYLIST_KEY = "__musicSharedPlaylist";
 const ACTIVATED_PLAYLISTS_KEY = "__musicActivatedPlaylists";
+const NATIVE_TIMELINE_STATE_KEY = "__musicNativeTimelineState";
+const TIMELINE_SETTLE_MS = 24;
 
 const getSharedPlaylist = () => globalThis[SHARED_PLAYLIST_KEY] ?? null;
 const setSharedPlaylist = (playlist) => {
@@ -23,6 +25,8 @@ const setSharedPlaylist = (playlist) => {
 };
 const activatedPlaylists = (globalThis[ACTIVATED_PLAYLISTS_KEY] ??=
   new WeakSet());
+const timelineStates = (globalThis[NATIVE_TIMELINE_STATE_KEY] ??=
+  new WeakMap());
 
 let isAudioModeConfigured = false;
 let lastMetadataTrackKey = null;
@@ -56,6 +60,7 @@ const teardownSharedPlaylist = () => {
   setSharedPlaylist(null);
   lastMetadataTrackKey = null;
   if (!playlist) return;
+  stripStaleListeners(playlist);
   try {
     playlist.pause?.();
   } catch (_) {}
@@ -65,6 +70,10 @@ const teardownSharedPlaylist = () => {
   try {
     playlist.destroy?.();
   } catch (_) {}
+  try {
+    playlist.clear?.();
+  } catch (_) {}
+  timelineStates.delete(playlist);
   activatedPlaylists.delete(playlist);
 };
 
@@ -217,30 +226,144 @@ export const resetLockScreenTracking = () => {
 export const isSameMetadataTrackKey = (index, track) =>
   lastMetadataTrackKey === getTrackMetadataKey(index, track);
 
-const readTrackCount = (playlist) =>
-  typeof playlist.trackCount === "number"
-    ? playlist.trackCount
-    : (playlist.sources?.length ?? 0);
+const readTrackCount = (playlist) => {
+  if (!playlist) return 0;
+  if (typeof playlist.trackCount === "number") return playlist.trackCount;
+  return playlist.sources?.length ?? 0;
+};
+
+const syncNativeCountField = (playlist, count) => {
+  try {
+    playlist.lastNativeSourceCount = count;
+  } catch (_) {}
+};
+
+const getPlaylistTimelineState = (playlist) => {
+  if (!playlist) return null;
+  let state = timelineStates.get(playlist);
+  if (!state) {
+    const initialCount = readTrackCount(playlist);
+    state = {
+      lastNativeSourceCount: initialCount,
+      settledCount: initialCount,
+      settleSeq: 0,
+      settlePromise: null,
+    };
+    timelineStates.set(playlist, state);
+    syncNativeCountField(playlist, initialCount);
+  }
+  return state;
+};
+
+export const getLastNativeSourceCount = (playlist) => {
+  const state = getPlaylistTimelineState(playlist);
+  if (!state) return 0;
+  return Math.max(state.lastNativeSourceCount, readTrackCount(playlist));
+};
+
+export const clampPlaylistIndex = (index, count) => {
+  if (typeof index !== "number" || !Number.isFinite(index) || count <= 0) {
+    return -1;
+  }
+  return Math.max(0, Math.min(Math.trunc(index), count - 1));
+};
+
+const isAppInForeground = () => {
+  try {
+    const rn = require("react-native");
+    const appState = rn?.AppState?.currentState;
+    return !appState || appState === "active";
+  } catch (_) {
+    return true;
+  }
+};
+
+const waitForNativeTimelineFrame = (ms = TIMELINE_SETTLE_MS) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const markTimelineDirty = (playlist, nextCount, settledBefore = null) => {
+  const state = getPlaylistTimelineState(playlist);
+  if (!state) return Promise.resolve();
+  const safeCount = Math.max(0, Number.isFinite(nextCount) ? nextCount : 0);
+  const prevSettled =
+    typeof settledBefore === "number" ? settledBefore : state.settledCount;
+  state.settledCount = Math.min(prevSettled, safeCount);
+  state.lastNativeSourceCount = safeCount;
+  syncNativeCountField(playlist, safeCount);
+
+  const seq = ++state.settleSeq;
+  const settlePromise = waitForNativeTimelineFrame(TIMELINE_SETTLE_MS).then(
+    () => {
+      if (state.settleSeq === seq) {
+        state.settledCount = state.lastNativeSourceCount;
+        if (state.settlePromise === settlePromise) {
+          state.settlePromise = null;
+        }
+      }
+    },
+  );
+  state.settlePromise = settlePromise;
+  return settlePromise;
+};
+
+const waitForTimelineSettled = async (playlist) => {
+  const state = getPlaylistTimelineState(playlist);
+  if (!state?.settlePromise) return;
+  await state.settlePromise;
+};
 
 /**
- * Replaces the sources of a live native playlist without ever emptying it, so
- * ExoPlayer keeps a READY item and the foreground service is never demoted:
- *   1. insert the new tracks in front of the old ones
- *   2. skip to the wanted new track (its index is already `initialIndex`)
- *   3. remove the old tracks, which now sit after the new ones
- * Native indices seen while this runs are either >= tracks.length or
- * `initialIndex`, never a plausible wrong queue index.
+ * Replaces the sources of a live native playlist in place without emptying it,
+ * yielding a frame after inserting new tracks whenever `initialIndex >= oldCount`
+ * (or when expanding the timeline) so Media3 commits the new Timeline before
+ * skipping to `initialIndex`.
  */
-const replacePlaylistSources = (playlist, tracks, initialIndex) => {
-  if (!tracks.length) return;
-  const oldCount = readTrackCount(playlist);
-  tracks.forEach((t, i) => playlist.insert({ uri: t.url }, i));
-  if (oldCount > 0 || initialIndex > 0) {
-    playlist.skipTo(Math.max(0, initialIndex));
+const replacePlaylistSources = async (
+  playlist,
+  tracks,
+  initialIndex,
+  { shouldAbort } = {},
+) => {
+  if (!playlist || !tracks?.length) return false;
+  const validTracks = tracks.filter(
+    (t) => typeof t?.url === "string" && t.url.length > 0,
+  );
+  if (!validTracks.length) return false;
+
+  const state = getPlaylistTimelineState(playlist);
+  const prevSettled = state?.settledCount ?? 0;
+  const oldCount = Math.max(readTrackCount(playlist), prevSettled);
+  const safeInitialIndex = clampPlaylistIndex(initialIndex, validTracks.length);
+
+  for (let i = 0; i < validTracks.length; i++) {
+    playlist.insert({ uri: validTracks[i].url }, i);
   }
-  for (let i = 0; i < oldCount; i++) {
-    playlist.remove(tracks.length);
+
+  const combinedCount = readTrackCount(playlist);
+  const settlePromise = markTimelineDirty(playlist, combinedCount, 0);
+  if (safeInitialIndex >= oldCount || oldCount > 0) {
+    await settlePromise;
+    if (shouldAbort?.()) return false;
   }
+
+  const currentCount = readTrackCount(playlist);
+  const clampedTarget = clampPlaylistIndex(
+    Math.min(safeInitialIndex, validTracks.length - 1),
+    currentCount,
+  );
+  if (clampedTarget >= 0 && (oldCount > 0 || clampedTarget > 0)) {
+    playlist.skipTo(clampedTarget);
+  }
+
+  const tailCountToRemove = Math.max(0, readTrackCount(playlist) - validTracks.length);
+  for (let i = tailCountToRemove - 1; i >= 0; i--) {
+    playlist.remove(validTracks.length + i);
+  }
+
+  markTimelineDirty(playlist, readTrackCount(playlist), 0);
+  return true;
 };
 
 const stripStaleListeners = (playlist) => {
@@ -255,9 +378,10 @@ const stripStaleListeners = (playlist) => {
 /**
  * Returns the session's native AudioPlaylist loaded with `tracks`, with fresh
  * playlistStatusUpdate and trackChanged listeners attached.
- * - First call (or after a full stop): creates the native playlist.
- * - Later calls: re-uses it and swaps the sources in place (`reused: true`,
- *   and `initialIndex` is already applied).
+ * - First call, after a full stop, or when `initialIndex >= lastNativeSourceCount` in foreground:
+ *   creates a fresh native playlist with the full timeline upfront so Media3 never merges
+ *   an out-of-range index against the previous shorter timeline.
+ * - Otherwise: re-uses the live playlist and swaps sources safely in place.
  */
 export const createPlaylistPlayer = async ({
   tracks,
@@ -270,6 +394,10 @@ export const createPlaylistPlayer = async ({
 }) => {
   const effectiveSessionId =
     sessionId !== null ? sessionId : ++activeAudioSessionId;
+  const validTracks = Array.isArray(tracks)
+    ? tracks.filter((t) => typeof t?.url === "string" && t.url.length > 0)
+    : [];
+  if (!validTracks.length) return null;
 
   await ensureBackgroundAudioMode(!getSharedPlaylist());
   if (effectiveSessionId !== activeAudioSessionId) {
@@ -280,28 +408,56 @@ export const createPlaylistPlayer = async ({
 
   let playlist = getSharedPlaylist();
   let reused = false;
+  const safeInitialIndex = Math.max(
+    0,
+    clampPlaylistIndex(initialIndex, validTracks.length),
+  );
+
   if (playlist) {
-    try {
-      detachInstanceListeners(currentInstance);
-      currentInstance = null;
-      stripStaleListeners(playlist);
-      replacePlaylistSources(playlist, tracks, initialIndex);
-      playlist.loop = loopMode;
-      reused = true;
-    } catch (err) {
-      console.log("Re-using native playlist failed, recreating:", err);
+    const oldCount = getLastNativeSourceCount(playlist);
+    const shouldRecreate =
+      safeInitialIndex >= oldCount && isAppInForeground();
+
+    if (shouldRecreate) {
       teardownSharedPlaylist();
       playlist = null;
+      await ensureBackgroundAudioMode(true);
+      if (effectiveSessionId !== activeAudioSessionId) {
+        return null;
+      }
+    } else {
+      try {
+        detachInstanceListeners(currentInstance);
+        currentInstance = null;
+        stripStaleListeners(playlist);
+        const replaced = await replacePlaylistSources(
+          playlist,
+          validTracks,
+          safeInitialIndex,
+          { shouldAbort: () => effectiveSessionId !== activeAudioSessionId },
+        );
+        if (!replaced || effectiveSessionId !== activeAudioSessionId) {
+          return null;
+        }
+        playlist.loop = loopMode;
+        reused = true;
+      } catch (err) {
+        console.log("Re-using native playlist failed, recreating:", err);
+        teardownSharedPlaylist();
+        playlist = null;
+      }
     }
   }
 
   if (!playlist) {
     playlist = createAudioPlaylist({
-      sources: tracks.map((t) => ({ uri: t.url })),
+      sources: validTracks.map((t) => ({ uri: t.url })),
       loop: loopMode,
       updateInterval,
     });
     setSharedPlaylist(playlist);
+    const createdCount = readTrackCount(playlist) || validTracks.length;
+    markTimelineDirty(playlist, createdCount, 0);
   }
 
   const instance = {
@@ -359,10 +515,50 @@ export const destroyPlaylistPlayer = ({
 
 export const play = (player) => player?.play();
 export const pause = (player) => player?.pause();
-export const skipTo = (player, index) => player?.skipTo(index);
-export const next = (player) => player?.next();
-export const previous = (player) => player?.previous();
-export const seekTo = (player, seconds) => player?.seekTo(seconds);
+
+export const skipTo = async (player, index, { shouldAbort } = {}) => {
+  if (!player || typeof index !== "number" || !Number.isFinite(index)) {
+    return false;
+  }
+  const state = getPlaylistTimelineState(player);
+  if (
+    state?.settlePromise &&
+    (index >= state.settledCount || state.settledCount <= 0)
+  ) {
+    await waitForTimelineSettled(player);
+    if (shouldAbort?.()) return false;
+  }
+  const trackCount = readTrackCount(player);
+  const safeIndex = clampPlaylistIndex(index, trackCount);
+  if (safeIndex < 0) return false;
+  player.skipTo(safeIndex);
+  return true;
+};
+
+export const next = (player) => {
+  if (!player) return;
+  const state = getPlaylistTimelineState(player);
+  if (state?.settlePromise) {
+    return waitForTimelineSettled(player).then(() => player.next());
+  }
+  return player.next();
+};
+
+export const previous = (player) => {
+  if (!player) return;
+  const state = getPlaylistTimelineState(player);
+  if (state?.settlePromise) {
+    return waitForTimelineSettled(player).then(() => player.previous());
+  }
+  return player.previous();
+};
+
+export const seekTo = (player, seconds) => {
+  if (!player || typeof seconds !== "number" || !Number.isFinite(seconds)) {
+    return;
+  }
+  return player.seekTo(Math.max(0, seconds));
+};
 
 export const setLoopMode = (player, loopMode) => {
   if (player) {
@@ -387,27 +583,48 @@ export const setPlaybackRate = (player, rate = 1.0) => {
 
 export const appendSources = (player, tracks) => {
   if (!player || !tracks?.length) return;
-  for (const t of tracks) {
+  const validTracks = tracks.filter(
+    (t) => typeof t?.url === "string" && t.url.length > 0,
+  );
+  if (!validTracks.length) return;
+
+  const state = getPlaylistTimelineState(player);
+  const prevSettled = state?.settledCount ?? readTrackCount(player);
+  // expo-audio@58.0.12 AudioPlaylist.add(source) only accepts a single AudioSource
+  for (const t of validTracks) {
     player.add({ uri: t.url });
   }
+  markTimelineDirty(player, readTrackCount(player), prevSettled);
 };
 
+export const appendPlaylistSources = appendSources;
+
 export const insertSource = (player, uri, index) => {
-  player?.insert({ uri }, index);
+  if (!player || typeof uri !== "string" || !uri) return;
+  const state = getPlaylistTimelineState(player);
+  const prevSettled = state?.settledCount ?? readTrackCount(player);
+  player.insert({ uri }, index);
+  markTimelineDirty(player, readTrackCount(player), prevSettled);
 };
 
 export const removeSourcesAtIndices = (player, indices) => {
   if (!player || !indices?.length) return;
+  const state = getPlaylistTimelineState(player);
+  const prevSettled = state?.settledCount ?? readTrackCount(player);
   const descending = [...indices].sort((a, b) => b - a);
   for (const index of descending) {
     player.remove(index);
   }
+  markTimelineDirty(player, readTrackCount(player), Math.min(prevSettled, readTrackCount(player)));
 };
 
 export const swapSourceAt = (player, index, uri) => {
-  if (!player) return;
+  if (!player || typeof uri !== "string" || !uri) return;
+  const state = getPlaylistTimelineState(player);
+  const prevSettled = state?.settledCount ?? readTrackCount(player);
   player.insert({ uri }, index);
   player.remove(index + 1);
+  markTimelineDirty(player, readTrackCount(player), prevSettled);
 };
 
 /**
@@ -445,9 +662,12 @@ export const reconcileNativeTail = ({
     return;
   }
 
+  const state = getPlaylistTimelineState(player);
+  const prevSettled = state?.settledCount ?? readTrackCount(player);
   for (let i = queue.length - 1; i > currentIdx; i--) {
     player.remove(i);
   }
+  markTimelineDirty(player, readTrackCount(player), Math.min(prevSettled, currentIdx + 1));
   appendSources(player, resolvedTracks.slice(currentIdx + 1));
 };
 
@@ -569,13 +789,27 @@ export const startPlaylistPlayback = async ({
 
   const { playlist, statusListener, trackListener, instance, reused } = created;
   createdInstance = instance;
+  const safeInitialIndex = Math.max(
+    0,
+    clampPlaylistIndex(initialIndex, tracks.length),
+  );
   strictSettle = reused;
   hasSettledInitialIndex =
-    !strictSettle && (!Number.isFinite(initialIndex) || initialIndex <= 0);
+    !strictSettle && (!Number.isFinite(safeInitialIndex) || safeInitialIndex <= 0);
 
   onCreated?.({ playlist, statusListener, trackListener });
-  if (!reused && initialIndex > 0) {
-    skipTo(playlist, initialIndex);
+  if (!reused && safeInitialIndex > 0) {
+    const skipped = await skipTo(playlist, safeInitialIndex, {
+      shouldAbort: () =>
+        sessionId !== activeAudioSessionId || Boolean(shouldAbort?.()),
+    });
+    if (!skipped || sessionId !== activeAudioSessionId || shouldAbort?.()) {
+      abortStartup(instance, sessionId);
+      return { started: false, cancelled: true };
+    }
+  } else if (sessionId !== activeAudioSessionId || shouldAbort?.()) {
+    abortStartup(instance, sessionId);
+    return { started: false, cancelled: true };
   }
   play(playlist);
 
@@ -584,7 +818,7 @@ export const startPlaylistPlayback = async ({
     return { started: false, cancelled: true };
   }
 
-  if (syncLockScreenForTrack(playlist, initialIndex, track)) {
+  if (syncLockScreenForTrack(playlist, safeInitialIndex, track)) {
     onActivated?.();
   }
   onPostStart?.(track);

@@ -2,12 +2,13 @@ import axios from "@services/axios";
 import { normalizeSong } from "@utils/playlistUtils.js";
 
 /**
- * @param {{ query?: string; text?: string; page?: number; limit?: number; group?: string; signal?: AbortSignal }} [options]
+ * @param {{ query?: string; text?: string; page?: number; offset?: number; limit?: number; group?: string; signal?: AbortSignal }} [options]
  */
 const searchSongs = async ({
     query,
     text,
     page = 1,
+    offset,
     limit = 25,
     group,
     signal,
@@ -20,6 +21,8 @@ const searchSongs = async ({
             songs: [],
             hasMore: false,
             nextPage: null,
+            nextOffset: null,
+            totalCount: 0,
             detectedEntity: null,
             groupedPlaylists: [],
         };
@@ -30,6 +33,9 @@ const searchSongs = async ({
         page,
         limit,
     };
+    if (typeof offset === "number" && Number.isFinite(offset) && offset >= 0) {
+        params.offset = Math.floor(offset);
+    }
     if (typeof group === "string" && group.trim()) {
         params.group = group.trim();
     }
@@ -101,6 +107,10 @@ const searchSongs = async ({
         songs,
         hasMore: Boolean(data.hasMore),
         nextPage: data.nextPage ?? null,
+        nextOffset:
+            typeof data.nextOffset === "number" ? data.nextOffset : null,
+        totalCount:
+            typeof data.totalCount === "number" ? data.totalCount : null,
         detectedEntity: data.detectedEntity ?? null,
         groupedPlaylists,
     };

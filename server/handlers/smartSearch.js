@@ -253,10 +253,30 @@ const INTENT_DEFINITIONS = {
       "romantic",
       "romance",
       "love",
+      "premam",
+      "pranayam",
+      "sneham",
+      "kadhal",
+      "ishq",
+      "pyaar",
+      "mohabbat",
       "crush",
       "intimate",
       "valentine",
       "date night",
+    ],
+    titleKeywords: [
+      "romantic",
+      "romance",
+      "love",
+      "premam",
+      "pranayam",
+      "sneham",
+      "kadhal",
+      "ishq",
+      "pyaar",
+      "mohabbat",
+      "valentine",
     ],
     moods: [
       "romantic",
@@ -645,6 +665,7 @@ function applyIntentDefinition(state, key, def, triggerWord) {
   if (triggerWord === "slowed reverb") {
     addUniqueTerms(state.primaryIntentWords, ["slowed", "reverb"]);
   }
+  addUniqueTerms(state.intentTitleKeywords, def.titleKeywords);
   addUniqueTerms(state.moodTerms, def.moods);
   addUniqueTerms(state.activityTerms, def.activities);
   addUniqueTerms(state.timeOfDay, def.timeOfDay);
@@ -765,6 +786,7 @@ export function parseSmartQuery(rawQuery) {
       sentimentRange: null,
       matchedIntents: [],
       primaryIntentWords: [],
+      intentTitleKeywords: [],
     };
   }
 
@@ -799,6 +821,7 @@ export function parseSmartQuery(rawQuery) {
     sentimentRange: null,
     matchedIntents: [],
     primaryIntentWords: [],
+    intentTitleKeywords: [],
   };
 
   if (!cleanedQuery) {
@@ -1048,6 +1071,10 @@ function buildIntentMatchBranches(parsed) {
   const atmospherePattern = buildWordsRegex(parsed.atmosphereTerms);
   const socialPattern = buildWordsRegex(parsed.socialContextTerms);
   const primaryWordPattern = buildWordsRegex(parsed.primaryIntentWords);
+  const extraTitleKeywords = Array.isArray(parsed.intentTitleKeywords)
+    ? parsed.intentTitleKeywords.filter((w) => !parsed.primaryIntentWords.includes(w))
+    : [];
+  const titleKeywordPattern = buildWordsRegex(extraTitleKeywords);
 
   if (moodPattern) {
     const moodRegex = new RegExp(moodPattern, "i");
@@ -1115,6 +1142,19 @@ function buildIntentMatchBranches(parsed) {
       { "metadata.lyrical_themes": pRegex },
       { title: pRegex },
       { "metadata.title": pRegex },
+    );
+  }
+  if (titleKeywordPattern) {
+    const tkRegex = new RegExp(titleKeywordPattern, "i");
+    branches.push(
+      { title: tkRegex },
+      { "metadata.title": tkRegex },
+      { "metadata.original_title": tkRegex },
+      { "metadata.album_or_movie": tkRegex },
+      { "metadata.moods": tkRegex },
+      { "metadata.vibe_descriptors": tkRegex },
+      { "metadata.lyrical_themes": tkRegex },
+      { "metadata.semantic_summary": tkRegex },
     );
   }
 
@@ -1471,6 +1511,10 @@ function buildIntentScoreExprs(parsed) {
   const atmospherePattern = buildWordsRegex(parsed.atmosphereTerms);
   const socialPattern = buildWordsRegex(parsed.socialContextTerms);
   const primaryPattern = buildWordsRegex(parsed.primaryIntentWords);
+  const extraTitleKeywords = Array.isArray(parsed.intentTitleKeywords)
+    ? parsed.intentTitleKeywords.filter((w) => !parsed.primaryIntentWords.includes(w))
+    : [];
+  const titleKeywordPattern = buildWordsRegex(extraTitleKeywords);
 
   if (moodPattern) {
     exprs.push({
@@ -1549,6 +1593,36 @@ function buildIntentScoreExprs(parsed) {
     if (perWordExprs.length) {
       exprs.push({ $min: [36, { $add: perWordExprs }] });
     }
+  }
+
+  if (titleKeywordPattern) {
+    exprs.push({
+      $cond: [
+        {
+          $or: [
+            safeRegexMatchExpr("$title", titleKeywordPattern),
+            safeRegexMatchExpr("$metadata.title", titleKeywordPattern),
+            safeRegexMatchExpr("$metadata.original_title", titleKeywordPattern),
+            safeRegexMatchExpr("$metadata.album_or_movie", titleKeywordPattern),
+          ],
+        },
+        10,
+        {
+          $cond: [
+            {
+              $or: [
+                { $gt: [arrayMatchCountExpr("$metadata.moods", titleKeywordPattern), 0] },
+                { $gt: [arrayMatchCountExpr("$metadata.vibe_descriptors", titleKeywordPattern), 0] },
+                { $gt: [arrayMatchCountExpr("$metadata.lyrical_themes", titleKeywordPattern), 0] },
+                safeRegexMatchExpr("$metadata.semantic_summary", titleKeywordPattern),
+              ],
+            },
+            6,
+            0,
+          ],
+        },
+      ],
+    });
   }
 
   if (parsed.timeOfDay.length) {
@@ -1719,33 +1793,38 @@ function resolvePipelineOptions(limitOrOptions = 25) {
     100,
   );
   const page = Math.max(1, Number(isNum ? 1 : limitOrOptions?.page) || 1);
-  const skip = (page - 1) * limit;
+  const rawOffset = isNum ? NaN : Number(limitOrOptions?.offset);
+  const skip =
+    Number.isFinite(rawOffset) && rawOffset >= 0
+      ? Math.floor(rawOffset)
+      : (page - 1) * limit;
   const group = isNum ? null : (limitOrOptions?.group ?? null);
   const groupPoolLimit = isNum ? 0 : (limitOrOptions?.groupPoolLimit ?? 0);
+  const includeTotal = !isNum && Boolean(limitOrOptions?.includeTotal);
   const groupStage = buildGroupFilterStage(group);
 
   let fetchLimit;
   if (isNum) {
     fetchLimit = limit;
-  } else if (groupPoolLimit > 0 && page === 1 && !groupStage) {
+  } else if (groupPoolLimit > 0 && skip === 0 && !groupStage) {
     fetchLimit = Math.max(limit + 1, groupPoolLimit + 1);
   } else {
     fetchLimit = limit + 1;
   }
 
-  return { limit, page, skip, groupStage, fetchLimit };
+  return { limit, page, skip, groupStage, fetchLimit, includeTotal };
 }
 
-function buildSearchTailStages(skip, fetchLimit) {
+function buildSearchTailStages(skip, fetchLimit, { includeSearchTotal = false } = {}) {
   const tail = [];
   if (skip > 0) {
     tail.push({ $skip: skip });
   }
+  const projectStage = includeSearchTotal
+    ? { ...LIGHTWEIGHT_SONG_PROJECT, score: 1, _searchTotal: 1 }
+    : { ...LIGHTWEIGHT_SONG_PROJECT, score: 1 };
   // Keep $limit immediately after $sort/$skip so MongoDB uses a bounded Top-K sort
-  tail.push(
-    { $limit: fetchLimit },
-    { $project: { ...LIGHTWEIGHT_SONG_PROJECT, score: 1 } },
-  );
+  tail.push({ $limit: fetchLimit }, { $project: projectStage });
   return tail;
 }
 
@@ -1926,6 +2005,29 @@ function buildAtlasIntentMustClause(parsed) {
       },
     });
   }
+  const extraTitleKeywords = Array.isArray(parsed.intentTitleKeywords)
+    ? parsed.intentTitleKeywords.filter((w) => !parsed.primaryIntentWords.includes(w))
+    : [];
+  if (extraTitleKeywords.length) {
+    clauses.push({
+      text: {
+        query: extraTitleKeywords,
+        path: [
+          "title",
+          "metadata.title",
+          "metadata.original_title",
+          "metadata.album_or_movie",
+          "metadata.moods",
+          "metadata.genre",
+          "metadata.sub_genres",
+          "metadata.vibe_descriptors",
+          "metadata.lyrical_themes",
+          "metadata.semantic_summary",
+        ],
+        score: { boost: { value: 6 } },
+      },
+    });
+  }
   if (!clauses.length) return null;
   return { compound: { should: clauses, minimumShouldMatch: 1 } };
 }
@@ -2025,7 +2127,9 @@ function buildAtlasEntityClauses(rawQueryText) {
 export function buildAtlasSmartSearchPipeline(parsed, limitOrOptions = 25) {
   if (!parsed?.cleanedQuery) return null;
 
-  const { skip, groupStage, fetchLimit } = resolvePipelineOptions(limitOrOptions);
+  const { skip, groupStage, fetchLimit, includeTotal } =
+    resolvePipelineOptions(limitOrOptions);
+  const attachSearchTotal = includeTotal && !groupStage;
   const filter = [];
   const must = [];
   const should = [];
@@ -2174,7 +2278,11 @@ export function buildAtlasSmartSearchPipeline(parsed, limitOrOptions = 25) {
   }
 
   return [
-    { $search: { index: "text", compound } },
+    {
+      $search: attachSearchTotal
+        ? { index: "text", compound, count: { type: "total" } }
+        : { index: "text", compound },
+    },
     ...(groupStage ? [groupStage] : []),
     { $project: SONG_WORKING_EXCLUDE_PROJECTION },
     {
@@ -2182,10 +2290,11 @@ export function buildAtlasSmartSearchPipeline(parsed, limitOrOptions = 25) {
         score: extraScoreExprs.length
           ? { $add: [{ $meta: "searchScore" }, ...extraScoreExprs] }
           : { $meta: "searchScore" },
+        ...(attachSearchTotal ? { _searchTotal: "$$SEARCH_META.count.total" } : {}),
       },
     },
     { $sort: { score: -1, createdAt: -1, _id: 1 } },
-    ...buildSearchTailStages(skip, fetchLimit),
+    ...buildSearchTailStages(skip, fetchLimit, { includeSearchTotal: attachSearchTotal }),
   ];
 }
 
@@ -2193,7 +2302,8 @@ export function buildAtlasSmartSearchPipeline(parsed, limitOrOptions = 25) {
  * Builds the weighted MongoDB regex fallback aggregation pipeline for a parsed smart search query.
  */
 export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
-  const { skip, groupStage, fetchLimit } = resolvePipelineOptions(limitOrOptions);
+  const { skip, groupStage, fetchLimit, includeTotal } =
+    resolvePipelineOptions(limitOrOptions);
 
   const constraints = [];
 
@@ -2290,7 +2400,7 @@ export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
 
   const safeComponents = scoreComponents.length ? scoreComponents : [0];
 
-  const baseStages = [
+  const filteredStages = [
     { $match: matchStage },
     ...(groupStage ? [groupStage] : []),
     // Drop heavy lyrics and similar_tracks/similar_artists before scoring/sorting on Atlas M0
@@ -2302,10 +2412,28 @@ export function buildSmartSearchPipeline(parsed, limitOrOptions = 25) {
       },
     },
     { $match: { score: { $gt: 0 } } },
-    { $sort: { score: -1, createdAt: -1, _id: 1 } },
   ];
 
-  return [...baseStages, ...buildSearchTailStages(skip, fetchLimit)];
+  if (includeTotal) {
+    return [
+      ...filteredStages,
+      {
+        $facet: {
+          docs: [
+            { $sort: { score: -1, createdAt: -1, _id: 1 } },
+            ...buildSearchTailStages(skip, fetchLimit),
+          ],
+          meta: [{ $count: "total" }],
+        },
+      },
+    ];
+  }
+
+  return [
+    ...filteredStages,
+    { $sort: { score: -1, createdAt: -1, _id: 1 } },
+    ...buildSearchTailStages(skip, fetchLimit),
+  ];
 }
 
 function splitArtistField(artistStr) {
@@ -2436,19 +2564,55 @@ export function detectPrimaryEntity(parsed, songs) {
   return null;
 }
 
+function countRawPoolGroups(rawPool) {
+  const counts = new Map();
+  if (!Array.isArray(rawPool) || rawPool.length === 0) return counts;
+
+  for (const song of rawPool) {
+    const moods = Array.isArray(song?.metadata?.moods) ? song.metadata.moods : [];
+    const activities = Array.isArray(song?.metadata?.activities)
+      ? song.metadata.activities
+      : [];
+    const seenSlugs = new Set();
+    for (const rawTag of [...moods, ...activities]) {
+      if (typeof rawTag !== "string") continue;
+      const trimmed = rawTag.trim().replace(/\s+/g, " ");
+      if (!trimmed) continue;
+      const id = slugify(trimmed);
+      if (!id || id === "all" || seenSlugs.has(id)) continue;
+      seenSlugs.add(id);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
 /**
- * Builds deduplicated smart-playlist metadata (`{ id, label, count, cover, songIds }`)
+ * Builds deduplicated smart-playlist metadata (`{ id, label, count, hasMore, nextOffset, cover, songIds }`)
  * alongside a single deduplicated `groupSongs` pool so JSON responses do not repeat full songs.
  */
-export function buildGroupedPlaylists(songs) {
+export function buildGroupedPlaylists(
+  songs,
+  { rawPool = null, allTotalCount = null, allHasMore = false, allNextOffset = null } = {},
+) {
   if (!Array.isArray(songs) || songs.length === 0) {
     return {
       groupSongs: [],
       groupedPlaylists: [
-        { id: "all", label: "All", count: 0, cover: null, songIds: [] },
+        {
+          id: "all",
+          label: "All",
+          count: 0,
+          hasMore: false,
+          nextOffset: null,
+          cover: null,
+          songIds: [],
+        },
       ],
     };
   }
+
+  const rawGroupCounts = countRawPoolGroups(rawPool);
 
   const groupSongs = [];
   const seenGroupSongIds = new Set();
@@ -2534,10 +2698,29 @@ export function buildGroupedPlaylists(songs) {
       coverUsage.set(chosenCover, (coverUsage.get(chosenCover) ?? 0) + 1);
     }
 
+    const isAllGroup = group.id === "all";
+    const groupCount = isAllGroup
+      ? typeof allTotalCount === "number"
+        ? Math.max(allTotalCount, group.songIds.length)
+        : group.songIds.length
+      : group.songIds.length;
+    const groupHasMore = Boolean(allHasMore);
+    const groupNextOffset = groupHasMore
+      ? isAllGroup
+        ? typeof allNextOffset === "number"
+          ? allNextOffset
+          : Array.isArray(rawPool)
+            ? rawPool.length
+            : group.songIds.length
+        : (rawGroupCounts.get(group.id) ?? group.songIds.length)
+      : null;
+
     return {
       id: group.id,
       label: group.label,
-      count: group.songIds.length,
+      count: groupCount,
+      hasMore: groupHasMore,
+      nextOffset: groupNextOffset,
       cover: chosenCover,
       songIds: group.songIds,
     };
@@ -2556,10 +2739,36 @@ function isAtlasSearchUnavailableError(err) {
     code === 40324 ||
     code === 6050300 ||
     codeName === "IndexNotFound" ||
-    /\$search|mongot|index.*not.*(found|ready)|not indexed|autocomplete|token|search index|unrecognized pipeline stage/i.test(
+    /\$search|SEARCH_META|mongot|index.*not.*(found|ready)|not indexed|autocomplete|token|search index|unrecognized pipeline stage/i.test(
       msg,
     )
   );
+}
+
+function logSmartSearchRequest({
+  query,
+  engine,
+  parsed,
+  count,
+  totalCount,
+  ms,
+  cached = false,
+}) {
+  const logPayload = {
+    q: query,
+    engine,
+    languages: parsed.languages.map((l) => l.name),
+    intents: parsed.matchedIntents,
+    count,
+    ...(typeof totalCount === "number" ? { totalCount } : {}),
+    ms,
+    ...(cached ? { cached: true } : {}),
+  };
+  if (count === 0 || ms > 300) {
+    console.warn("[smartSearch]", JSON.stringify(logPayload));
+  } else {
+    console.info("[smartSearch]", JSON.stringify(logPayload));
+  }
 }
 
 export function createSmartSearchHandler({ model = musicModel } = {}) {
@@ -2577,6 +2786,12 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
           : "";
       const requestedPage = Number.parseInt(req.query.page, 10);
       const page = Math.max(1, Number.isFinite(requestedPage) ? requestedPage : 1);
+      const parsedOffset =
+        req.query.offset !== undefined && req.query.offset !== ""
+          ? Number.parseInt(req.query.offset, 10)
+          : NaN;
+      const explicitOffset =
+        Number.isFinite(parsedOffset) && parsedOffset >= 0 ? parsedOffset : null;
       const requestedLimit = Number.parseInt(req.query.limit, 10);
       const limit = Math.min(
         Math.max(Number.isFinite(requestedLimit) ? requestedLimit : 25, 1),
@@ -2595,6 +2810,8 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
           songs: [],
           hasMore: false,
           nextPage: null,
+          nextOffset: null,
+          totalCount: 0,
           detectedEntity: null,
           groupSongs: emptyGroups.groupSongs,
           groupedPlaylists: emptyGroups.groupedPlaylists,
@@ -2603,43 +2820,53 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
 
       const startedAt = Date.now();
       const normalizedCacheQuery = rawQuery.trim().replace(/\s+/g, " ").toLowerCase();
-      const cacheKey = `${normalizedCacheQuery}|p=${page}|l=${limit}|g=${group || ""}`;
-      const cachedResponse = searchCache.get(cacheKey);
-      if (cachedResponse) {
+      const cacheKey = `${normalizedCacheQuery}|p=${page}|o=${explicitOffset ?? ""}|l=${limit}|g=${group || ""}`;
+      const cachedEntry = searchCache.get(cacheKey);
+      if (cachedEntry) {
+        const cachedResponse = cachedEntry.payload ?? cachedEntry;
+        const cachedEngine = cachedEntry.engine ?? "atlas";
         const elapsedMs = Date.now() - startedAt;
-        if ((cachedResponse.songs?.length ?? 0) === 0 || elapsedMs > 300) {
-          console.warn(
-            "[smartSearch]",
-            JSON.stringify({
-              q: normalizedCacheQuery,
-              languages: parsed.languages.map((l) => l.name),
-              intents: parsed.matchedIntents,
-              count: cachedResponse.songs?.length ?? 0,
-              ms: elapsedMs,
-            }),
-          );
-        }
+        logSmartSearchRequest({
+          query: normalizedCacheQuery,
+          engine: cachedEngine,
+          parsed,
+          count: cachedResponse.songs?.length ?? 0,
+          totalCount: cachedResponse.totalCount,
+          ms: elapsedMs,
+          cached: true,
+        });
         res.set("Cache-Control", "private, max-age=60, stale-while-revalidate=300");
         return res.json(cachedResponse);
       }
 
-      const includeGroups = page === 1 && (!group || group === "all");
+      const skip = explicitOffset !== null ? explicitOffset : (page - 1) * limit;
+      const includeGroups = skip === 0 && (!group || group === "all");
       const groupPoolLimit = includeGroups ? 100 : 0;
+      const windowLimit = includeGroups ? Math.max(limit, groupPoolLimit) : limit;
       const pipelineOptions = {
         limit,
         page,
+        offset: skip,
         group,
         groupPoolLimit,
+        includeTotal: true,
       };
-      const expectedFetchLimit = includeGroups
-        ? Math.max(limit + 1, groupPoolLimit + 1)
-        : limit + 1;
 
       const atlasPipeline = buildAtlasSmartSearchPipeline(parsed, pipelineOptions);
+      let engine = "regex";
       let rawSongs = [];
+      let rawTotalCount = null;
+
       if (atlasPipeline) {
         try {
-          rawSongs = await model.aggregate(atlasPipeline);
+          const docs = await model.aggregate(atlasPipeline);
+          engine = "atlas";
+          if (docs.length > 0 && typeof docs[0]?._searchTotal === "number") {
+            rawTotalCount = docs[0]._searchTotal;
+          } else if (docs.length === 0 && skip === 0) {
+            rawTotalCount = 0;
+          }
+          rawSongs = docs.map(({ _searchTotal, ...rest }) => rest);
         } catch (atlasErr) {
           if (!isAtlasSearchUnavailableError(atlasErr)) {
             throw atlasErr;
@@ -2648,62 +2875,77 @@ export function createSmartSearchHandler({ model = musicModel } = {}) {
             "Atlas $search unavailable, falling back to regex pipeline:",
             atlasErr?.message || atlasErr,
           );
-          const fallbackPipeline = buildSmartSearchPipeline(
-            parsed,
-            pipelineOptions,
-          );
-          rawSongs = fallbackPipeline
-            ? await model.aggregate(fallbackPipeline)
-            : [];
         }
-      } else {
-        const fallbackPipeline = buildSmartSearchPipeline(
-          parsed,
-          pipelineOptions,
-        );
-        rawSongs = fallbackPipeline
-          ? await model.aggregate(fallbackPipeline)
-          : [];
       }
 
-      const rankedSongs = dedupeAndRankSearchSongs(rawSongs);
-      const hasMore =
-        rankedSongs.length > limit ||
-        (rawSongs.length >= expectedFetchLimit && rankedSongs.length > 0);
-      const songs = rankedSongs.slice(0, limit);
+      if (engine !== "atlas") {
+        const fallbackPipeline = buildSmartSearchPipeline(parsed, pipelineOptions);
+        if (fallbackPipeline) {
+          const aggResult = await model.aggregate(fallbackPipeline);
+          const facetRow = aggResult?.[0] || {};
+          rawSongs = Array.isArray(facetRow.docs) ? facetRow.docs : [];
+          const metaTotal = facetRow.meta?.[0]?.total;
+          rawTotalCount =
+            typeof metaTotal === "number"
+              ? metaTotal
+              : skip === 0
+                ? rawSongs.length
+                : null;
+        }
+      }
+
+      const hasMoreRaw = rawSongs.length > windowLimit;
+      const windowRaw = hasMoreRaw ? rawSongs.slice(0, windowLimit) : rawSongs;
+      const rankedWindow = dedupeAndRankSearchSongs(windowRaw);
+
+      const songs = rankedWindow.slice(0, limit);
+      const groupPool = includeGroups ? rankedWindow.slice(0, groupPoolLimit) : [];
+      const hasMore = includeGroups
+        ? rankedWindow.length > limit || hasMoreRaw
+        : hasMoreRaw;
       const nextPage = hasMore ? page + 1 : null;
-      const groupPool = includeGroups ? rankedSongs.slice(0, groupPoolLimit) : [];
+      const allHasMore = includeGroups ? hasMoreRaw : hasMore;
+      const nextOffset = allHasMore ? skip + windowRaw.length : null;
+      const totalCount =
+        skip === 0 && !hasMoreRaw
+          ? rankedWindow.length
+          : typeof rawTotalCount === "number" && Number.isFinite(rawTotalCount)
+            ? Math.max(rawTotalCount, rankedWindow.length)
+            : null;
 
       const detectedEntity = includeGroups
         ? detectPrimaryEntity(parsed, groupPool.length ? groupPool : songs)
         : null;
       const { groupSongs, groupedPlaylists } = includeGroups
-        ? buildGroupedPlaylists(groupPool.length ? groupPool : songs)
+        ? buildGroupedPlaylists(groupPool.length ? groupPool : songs, {
+            rawPool: windowRaw,
+            allTotalCount: totalCount,
+            allHasMore,
+            allNextOffset: nextOffset,
+          })
         : { groupSongs: [], groupedPlaylists: [] };
 
       const payload = {
         songs,
         hasMore,
         nextPage,
+        nextOffset,
+        totalCount,
         detectedEntity,
         groupSongs,
         groupedPlaylists,
       };
-      searchCache.set(cacheKey, payload);
+      searchCache.set(cacheKey, { payload, engine });
 
       const elapsedMs = Date.now() - startedAt;
-      if (songs.length === 0 || elapsedMs > 300) {
-        console.warn(
-          "[smartSearch]",
-          JSON.stringify({
-            q: normalizedCacheQuery,
-            languages: parsed.languages.map((l) => l.name),
-            intents: parsed.matchedIntents,
-            count: songs.length,
-            ms: elapsedMs,
-          }),
-        );
-      }
+      logSmartSearchRequest({
+        query: normalizedCacheQuery,
+        engine,
+        parsed,
+        count: songs.length,
+        totalCount,
+        ms: elapsedMs,
+      });
 
       res.set("Cache-Control", "private, max-age=60, stale-while-revalidate=300");
       return res.json(payload);

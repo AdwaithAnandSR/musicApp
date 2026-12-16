@@ -1048,7 +1048,7 @@ export const advanceNextTrack = async ({
     return;
   }
 
-  nativeNext(player);
+  await nativeNext(player);
   prefetchNextPageIfNeeded(getState(), nextIndex, {
     getState,
     setState,
@@ -1116,7 +1116,7 @@ export const advancePrevTrack = async ({
     return;
   }
 
-  nativePrevious(player);
+  await nativePrevious(player);
 };
 
 export const shouldHandleNaturalQueueEnd = (status, state) =>
