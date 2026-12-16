@@ -54,6 +54,14 @@ const Layout = () => {
                     <Stack.Protected guard={isAuthenticated}>
                         <Stack.Screen name="secure" />
                     </Stack.Protected>
+
+                    {/* Deep-link / Google Assistant voice command router */}
+                    <Stack.Screen
+                        name="play"
+                        options={{
+                            animation: "fade",
+                        }}
+                    />
                 </Stack>
             </QueryClientProvider>
         </GestureHandlerRootView>

@@ -1,6 +1,9 @@
 import axios from "@services/axios";
 import { normalizeSongs } from "@utils/playlistUtils.js";
 
+/**
+ * @param {{ query?: string; text?: string; page?: number; limit?: number; group?: string; signal?: AbortSignal }} [options]
+ */
 const searchSongs = async ({
     query,
     text,

@@ -3,12 +3,19 @@ import axios from "@services/axios";
 import { storage } from "@services/storage";
 import { usePlayer } from "@store/player";
 
-export const fetchPlaylists = async ({ pageParam = 1 }) => {
+/**
+ * @param {{ pageParam?: number; abortSignal?: AbortSignal }} [options]
+ */
+export const fetchPlaylists = async ({ pageParam = 1, abortSignal } = {}) => {
     try {
-        const res = await axios.post(`/playlist/get`, {
-            page: pageParam,
-            limit: 20
-        });
+        const res = await axios.post(
+            `/playlist/get`,
+            {
+                page: pageParam,
+                limit: 20
+            },
+            abortSignal ? { signal: abortSignal } : undefined
+        );
 
         if (res.data.playlists && pageParam === 1) {
             storage.set("playlists", JSON.stringify(res.data.playlists?.slice(0, 10)));
@@ -21,6 +28,9 @@ export const fetchPlaylists = async ({ pageParam = 1 }) => {
     }
 };
 
+/**
+ * @param {{ pageParam?: string | number | null; limit?: number; playlistId?: string; artistName?: string; random?: boolean; seed?: number | null; search?: string; signal?: AbortSignal }} options
+ */
 export const getPlaylistSongs = async ({
     pageParam = null,
     limit = 50,

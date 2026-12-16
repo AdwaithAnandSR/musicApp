@@ -14,7 +14,7 @@ import Animated, {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FlashList } from "@shopify/flash-list";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { Host, LoadingIndicator as Loader } from "@expo/ui/jetpack-compose";
@@ -140,10 +140,42 @@ const Search = () => {
   const tabBarScroll = useTabBarScrollHandler();
   const onScroll = useComposedEventHandler([carouselScroll, tabBarScroll]);
 
-  const [debouncedText, setDebouncedText] = useState("");
+  const routeParams = useLocalSearchParams();
+  const routeQuery =
+    typeof routeParams?.q === "string"
+      ? routeParams.q.trim()
+      : Array.isArray(routeParams?.q) && typeof routeParams.q[0] === "string"
+        ? routeParams.q[0].trim()
+        : "";
+  const isVoiceFallbackParam =
+    routeParams?.voiceFallback === "1" ||
+    (Array.isArray(routeParams?.voiceFallback) &&
+      routeParams.voiceFallback[0] === "1");
+
+  const [debouncedText, setDebouncedText] = useState(routeQuery);
+  const [showVoiceFallback, setShowVoiceFallback] = useState(
+    isVoiceFallbackParam,
+  );
+  const appliedRouteKeyRef = useRef(
+    routeQuery || isVoiceFallbackParam
+      ? `${routeQuery}|${isVoiceFallbackParam ? "1" : "0"}`
+      : "",
+  );
   const [recentSearches, setRecentSearches] = useState(() =>
     getRecentSearches(),
   );
+
+  useEffect(() => {
+    const nextKey =
+      routeQuery || isVoiceFallbackParam
+        ? `${routeQuery}|${isVoiceFallbackParam ? "1" : "0"}`
+        : "";
+    if (!nextKey || nextKey === appliedRouteKeyRef.current) return;
+    appliedRouteKeyRef.current = nextKey;
+    useMultiSelect.getState().reset();
+    setDebouncedText(routeQuery);
+    setShowVoiceFallback(isVoiceFallbackParam);
+  }, [routeQuery, isVoiceFallbackParam]);
 
   const trimmedQuery = debouncedText.trim();
   const hasQuery = trimmedQuery.length >= 2;
@@ -219,11 +251,13 @@ const Search = () => {
   }, [hasQuery, isFetching, songs.length, trimmedQuery]);
 
   const handleQueryChange = (q) => {
+    setShowVoiceFallback(false);
     if (!q) useMultiSelect.getState().reset();
     setDebouncedText(q);
   };
 
   const handleSubmit = (q) => {
+    setShowVoiceFallback(false);
     if (q.length >= 2) {
       setRecentSearches(saveRecentSearch(q));
     }
@@ -231,6 +265,7 @@ const Search = () => {
   };
 
   const handleQuickSearch = (chipQuery) => {
+    setShowVoiceFallback(false);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (_) {}
@@ -450,10 +485,13 @@ const Search = () => {
 
     return (
       <View style={styles.feedbackWrap}>
-        <Text style={styles.statusText}>No Songs Found!</Text>
+        <Text style={styles.statusText}>
+          {showVoiceFallback ? "No exact match" : "No Songs Found!"}
+        </Text>
         <Text style={styles.emptyHint}>
-          Try a mood like &quot;Driving&quot;, &quot;Romantic&quot;, or an
-          artist/movie name.
+          {showVoiceFallback
+            ? "Try adjusting your search or picking a mood."
+            : 'Try a mood like "Driving", "Romantic", or an artist/movie name.'}
         </Text>
       </View>
     );
@@ -468,6 +506,25 @@ const Search = () => {
       />
 
       <SearchSelectionBar debouncedText={trimmedQuery} />
+
+      {showVoiceFallback && (
+        <View style={styles.voiceFallbackBanner}>
+          <Ionicons name="mic-outline" size={14} color="#93c5fd" />
+          <Text numberOfLines={1} style={styles.voiceFallbackText}>
+            {trimmedQuery
+              ? `No exact match for "${trimmedQuery}"`
+              : "No exact match for your voice request"}
+          </Text>
+          <TouchableOpacity
+            onPress={() => setShowVoiceFallback(false)}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss voice fallback notice"
+          >
+            <Ionicons name="close" size={15} color="#94a3b8" />
+          </TouchableOpacity>
+        </View>
+      )}
 
       <AnimatedFlashList
         keyExtractor={(item) => item.id || item._id}
@@ -679,6 +736,25 @@ const styles = StyleSheet.create({
     color: "#000000",
     fontWeight: "700",
     fontSize: 13,
+  },
+  voiceFallbackBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: "rgba(59, 130, 246, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(147, 197, 253, 0.25)",
+  },
+  voiceFallbackText: {
+    flex: 1,
+    color: "#cbd5e1",
+    fontSize: 12.5,
+    fontWeight: "600",
   },
 });
 

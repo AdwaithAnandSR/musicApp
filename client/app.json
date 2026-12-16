@@ -79,7 +79,8 @@
           ]
         }
       ],
-      "expo-observe"
+      "expo-observe",
+      "./plugins/withMediaSearchIntent.js"
     ],
     "experiments": {
       "typedRoutes": true,

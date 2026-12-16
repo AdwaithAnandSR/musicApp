@@ -1,0 +1,611 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  BlurMask,
+  Canvas,
+  Circle,
+  Fill,
+  Group,
+  LinearGradient,
+  Path,
+  RadialGradient,
+  SweepGradient,
+} from "@shopify/react-native-skia";
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useDerivedValue,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from "react-native-reanimated";
+import { router, useLocalSearchParams, useRootNavigationState } from "expo-router";
+import Ionicons from "@react-native-vector-icons/ionicons/static";
+
+import checkIsAuth from "@controllers/auth/checkIsAuth";
+import { getToken } from "@services/storage.js";
+import { useAppStatus } from "@store/appState.store.js";
+import { ensureBackgroundAudioMode } from "@store/player";
+import {
+  type ParsedVoiceCommand,
+  type VoiceExecutionStage,
+  type VoiceIntentType,
+  executeVoiceCommand,
+  parseVoiceCommand,
+} from "@utils/voiceCommandParser";
+
+// Symmetric 4-point Gemini sparkle inside a 56x56 coordinate box centered at (28, 28)
+const GEMINI_SPARKLE_PATH =
+  "M 28 2 C 29.5 18 38 26.5 54 28 C 38 29.5 29.5 38 28 54 C 26.5 38 18 29.5 2 28 C 18 26.5 26.5 18 28 2 Z";
+
+const INTENT_BADGE_LABELS: Record<VoiceIntentType, string> = {
+  song: "Song Match",
+  playlist: "Playlist",
+  vibe: "Smart Vibe",
+  random: "Shuffle Mix",
+};
+
+const STAGE_ENERGY: Record<VoiceExecutionStage, number> = {
+  listening: 0.28,
+  understanding: 0.55,
+  searching: 0.85,
+  starting: 1.2,
+};
+
+function firstParam(value: string | string[] | undefined): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
+  return "";
+}
+
+function getStatusHeadline(
+  stage: VoiceExecutionStage,
+  intent: ParsedVoiceCommand,
+): string {
+  switch (stage) {
+    case "listening":
+      return "Listening...";
+    case "understanding":
+      return "Understanding request...";
+    case "searching":
+      if (intent.type === "random" || !intent.displayLabel) {
+        return "Searching for music...";
+      }
+      return `Searching for ${intent.displayLabel}...`;
+    case "starting":
+      return "Starting playback...";
+  }
+}
+
+export default function PlayVoiceScreen() {
+  const { width, height } = useWindowDimensions();
+  const rootNavState = useRootNavigationState();
+  const isNavReady = Boolean(rootNavState?.key);
+
+  const rawParams = useLocalSearchParams();
+  const q = firstParam(rawParams.q);
+  const focus = firstParam(rawParams.focus);
+  const playlist = firstParam(rawParams.playlist);
+  const artist = firstParam(rawParams.artist);
+  const genre = firstParam(rawParams.genre);
+  const title = firstParam(rawParams.title);
+
+  const commandKey = JSON.stringify([q, focus, playlist, artist, genre, title]);
+  const parsedPreview = parseVoiceCommand({
+    q,
+    focus,
+    playlist,
+    artist,
+    genre,
+    title,
+  });
+
+  const [isReady, setIsReady] = useState(false);
+  const [stage, setStage] = useState<VoiceExecutionStage>("listening");
+  const [activeIntent, setActiveIntent] =
+    useState<ParsedVoiceCommand>(parsedPreview);
+
+  const handledKeyRef = useRef<string | null>(null);
+  const didNavigateRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // ── UI-thread Reanimated SharedValues driving Skia ──────────────
+  const driftSV = useSharedValue(0);
+  const rotationSV = useSharedValue(0);
+  const pulseSV = useSharedValue(0);
+  const stageEnergySV = useSharedValue(STAGE_ENERGY.listening);
+
+  useEffect(() => {
+    driftSV.set(
+      withRepeat(
+        withTiming(Math.PI * 2, {
+          duration: 9000,
+          easing: Easing.linear,
+        }),
+        -1,
+        false,
+      ),
+    );
+    rotationSV.set(
+      withRepeat(
+        withTiming(Math.PI * 2, {
+          duration: 6400,
+          easing: Easing.linear,
+        }),
+        -1,
+        false,
+      ),
+    );
+    pulseSV.set(
+      withRepeat(
+        withTiming(1, {
+          duration: 1800,
+          easing: Easing.inOut(Easing.sin),
+        }),
+        -1,
+        true,
+      ),
+    );
+
+    return () => {
+      cancelAnimation(driftSV);
+      cancelAnimation(rotationSV);
+      cancelAnimation(pulseSV);
+      cancelAnimation(stageEnergySV);
+    };
+  }, [driftSV, rotationSV, pulseSV, stageEnergySV]);
+
+  useEffect(() => {
+    stageEnergySV.set(
+      withTiming(STAGE_ENERGY[stage], {
+        duration: 480,
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
+  }, [stage, stageEnergySV]);
+
+  const cx = width / 2;
+  const cy = height * 0.39;
+  const minDim = Math.min(width, height);
+
+  const orb1Center = useDerivedValue(() => {
+    "worklet";
+    const t = driftSV.get();
+    const energy = stageEnergySV.get();
+    return {
+      x: cx + Math.cos(t) * minDim * (0.18 + energy * 0.06),
+      y: cy + Math.sin(t * 1.3) * minDim * 0.16 - minDim * 0.12,
+    };
+  }, [cx, cy, minDim]);
+
+  const orb2Center = useDerivedValue(() => {
+    "worklet";
+    const t = driftSV.get();
+    const energy = stageEnergySV.get();
+    return {
+      x: cx + Math.sin(t + 2.1) * minDim * (0.22 + energy * 0.05),
+      y: cy + Math.cos(t * 0.9 + 1.1) * minDim * 0.18 + minDim * 0.06,
+    };
+  }, [cx, cy, minDim]);
+
+  const orb3Center = useDerivedValue(() => {
+    "worklet";
+    const t = driftSV.get();
+    const energy = stageEnergySV.get();
+    return {
+      x: cx + Math.cos(t * 0.8 + 4.0) * minDim * 0.19,
+      y: cy + Math.sin(t + 3.4) * minDim * (0.15 + energy * 0.05) + minDim * 0.16,
+    };
+  }, [cx, cy, minDim]);
+
+  const orb1Radius = useDerivedValue(() => {
+    "worklet";
+    const p = pulseSV.get();
+    const energy = stageEnergySV.get();
+    return minDim * (0.44 + p * 0.08 + energy * 0.08);
+  }, [minDim]);
+
+  const orb2Radius = useDerivedValue(() => {
+    "worklet";
+    const p = pulseSV.get();
+    const energy = stageEnergySV.get();
+    return minDim * (0.4 + (1 - p) * 0.08 + energy * 0.07);
+  }, [minDim]);
+
+  const orb3Radius = useDerivedValue(() => {
+    "worklet";
+    const p = pulseSV.get();
+    const energy = stageEnergySV.get();
+    return minDim * (0.36 + p * 0.07 + energy * 0.06);
+  }, [minDim]);
+
+  const haloRadius = useDerivedValue(() => {
+    "worklet";
+    const p = pulseSV.get();
+    const energy = stageEnergySV.get();
+    return minDim * (0.24 + p * 0.045 + energy * 0.055);
+  }, [minDim]);
+
+  const haloTransform = useDerivedValue(() => {
+    "worklet";
+    const rot = rotationSV.get();
+    const p = pulseSV.get();
+    const energy = stageEnergySV.get();
+    const s = 0.94 + p * 0.1 + energy * 0.08;
+    return [
+      { translateX: cx },
+      { translateY: cy },
+      { rotate: rot },
+      { scale: s },
+      { translateX: -cx },
+      { translateY: -cy },
+    ];
+  }, [cx, cy]);
+
+  const sparkleTransform = useDerivedValue(() => {
+    "worklet";
+    const rot = rotationSV.get();
+    const p = pulseSV.get();
+    const energy = stageEnergySV.get();
+    const s = 1.05 + p * 0.18 + energy * 0.18;
+    const tilt = Math.sin(rot) * 0.22;
+    return [
+      { translateX: cx },
+      { translateY: cy },
+      { rotate: tilt },
+      { scale: s },
+      { translateX: -28 },
+      { translateY: -28 },
+    ];
+  }, [cx, cy]);
+
+  const innerRingRadius = useDerivedValue(() => {
+    "worklet";
+    const p = pulseSV.get();
+    const energy = stageEnergySV.get();
+    return 44 + p * 14 + energy * 10;
+  });
+
+  const textPulseStyle = useAnimatedStyle(() => {
+    "worklet";
+    return {
+      opacity: 0.84 + pulseSV.get() * 0.16,
+      transform: [{ scale: 0.985 + pulseSV.get() * 0.015 }],
+    };
+  });
+
+  // ── Step 1: Wait for navigation mount, audio mode, and auth hydration ──
+  useEffect(() => {
+    if (!isNavReady) return;
+
+    let active = true;
+
+    const prepareAppReadiness = async () => {
+      try {
+        await ensureBackgroundAudioMode();
+
+        const token = getToken();
+        const currentVerified = Boolean(useAppStatus.getState().user?.isVerified);
+
+        if (!currentVerified && token) {
+          await checkIsAuth();
+        }
+
+        if (!active) return;
+
+        const finalVerified = Boolean(useAppStatus.getState().user?.isVerified);
+        if (!finalVerified) {
+          didNavigateRef.current = true;
+          router.replace("/");
+          return;
+        }
+
+        setIsReady(true);
+      } catch (err) {
+        console.warn("Voice screen readiness check failed:", err);
+        if (active && !didNavigateRef.current) {
+          const verified = Boolean(useAppStatus.getState().user?.isVerified);
+          if (!verified) {
+            didNavigateRef.current = true;
+            router.replace("/");
+          } else {
+            setIsReady(true);
+          }
+        }
+      }
+    };
+
+    void prepareAppReadiness();
+
+    return () => {
+      active = false;
+    };
+  }, [isNavReady]);
+
+  // ── Step 2: Execute voice command once ready (guarded by useRef + AbortController) ──
+  useEffect(() => {
+    if (!isReady || didNavigateRef.current) return;
+    if (handledKeyRef.current === commandKey) return;
+
+    handledKeyRef.current = commandKey;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const paramsPayload = { q, focus, playlist, artist, genre, title };
+    setActiveIntent(parseVoiceCommand(paramsPayload));
+    setStage("listening");
+
+    let finishTimeout: ReturnType<typeof setTimeout> | null = null;
+
+    const run = async () => {
+      const result = await executeVoiceCommand({
+        params: paramsPayload,
+        signal: controller.signal,
+        onStageChange: (nextStage, nextIntent) => {
+          if (controller.signal.aborted) return;
+          setActiveIntent(nextIntent);
+          setStage(nextStage);
+        },
+      });
+
+      if (controller.signal.aborted || didNavigateRef.current) return;
+
+      if (result.ok) {
+        setStage("starting");
+        finishTimeout = setTimeout(() => {
+          if (controller.signal.aborted || didNavigateRef.current) return;
+          didNavigateRef.current = true;
+          router.replace("/secure/Home");
+        }, 120);
+        return;
+      }
+
+      if (result.reason === "aborted") {
+        return;
+      }
+
+      didNavigateRef.current = true;
+      router.replace({
+        pathname: "/secure/search/Search",
+        params: {
+          q: result.fallbackQuery,
+          voiceFallback: "1",
+        },
+      });
+    };
+
+    void run();
+
+    return () => {
+      if (finishTimeout) clearTimeout(finishTimeout);
+      controller.abort();
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (!didNavigateRef.current) {
+        handledKeyRef.current = null;
+      }
+    };
+  }, [isReady, commandKey, q, focus, playlist, artist, genre, title]);
+
+  const handleCancel = () => {
+    abortControllerRef.current?.abort();
+    if (didNavigateRef.current) return;
+    didNavigateRef.current = true;
+    const verified = Boolean(useAppStatus.getState().user?.isVerified);
+    router.replace(verified ? "/secure/Home" : "/");
+  };
+
+  const headline = getStatusHeadline(stage, activeIntent);
+  const badgeLabel = INTENT_BADGE_LABELS[activeIntent.type];
+
+  return (
+    <View style={styles.root}>
+      {/* GPU-accelerated Gemini-inspired Skia gradient mesh */}
+      <Canvas style={StyleSheet.absoluteFill}>
+        <Fill color="#050711" />
+
+        {/* Flowing Multi-Orb Radial Mesh */}
+        <Group>
+          <Circle c={orb1Center} r={orb1Radius} opacity={0.55}>
+            <RadialGradient
+              c={orb1Center}
+              r={orb1Radius}
+              colors={["#38BDF8", "#2563EB", "rgba(37, 99, 235, 0)"]}
+              positions={[0, 0.45, 1]}
+            />
+            <BlurMask blur={62} style="normal" />
+          </Circle>
+
+          <Circle c={orb2Center} r={orb2Radius} opacity={0.52}>
+            <RadialGradient
+              c={orb2Center}
+              r={orb2Radius}
+              colors={["#A855F7", "#4F46E5", "rgba(79, 70, 229, 0)"]}
+              positions={[0, 0.48, 1]}
+            />
+            <BlurMask blur={68} style="normal" />
+          </Circle>
+
+          <Circle c={orb3Center} r={orb3Radius} opacity={0.46}>
+            <RadialGradient
+              c={orb3Center}
+              r={orb3Radius}
+              colors={["#22D3EE", "#6366F1", "rgba(99, 102, 241, 0)"]}
+              positions={[0, 0.5, 1]}
+            />
+            <BlurMask blur={64} style="normal" />
+          </Circle>
+        </Group>
+
+        {/* Rotating Gemini Sweep Halo */}
+        <Group transform={haloTransform}>
+          <Circle cx={cx} cy={cy} r={haloRadius} opacity={0.72}>
+            <SweepGradient
+              c={{ x: cx, y: cy }}
+              colors={[
+                "#3B82F6",
+                "#22D3EE",
+                "#A855F7",
+                "#6366F1",
+                "#3B82F6",
+              ]}
+            />
+            <BlurMask blur={42} style="normal" />
+          </Circle>
+        </Group>
+
+        {/* Inner Core Glow */}
+        <Circle cx={cx} cy={cy} r={innerRingRadius} opacity={0.9}>
+          <RadialGradient
+            c={{ x: cx, y: cy }}
+            r={innerRingRadius}
+            colors={[
+              "rgba(255, 255, 255, 0.42)",
+              "rgba(96, 165, 250, 0.22)",
+              "rgba(99, 102, 241, 0)",
+            ]}
+            positions={[0, 0.48, 1]}
+          />
+        </Circle>
+
+        {/* Gemini 4-Point Sparkle */}
+        <Group transform={sparkleTransform}>
+          <Path path={GEMINI_SPARKLE_PATH}>
+            <LinearGradient
+              start={{ x: 0, y: 0 }}
+              end={{ x: 56, y: 56 }}
+              colors={["#E0F2FE", "#60A5FA", "#818CF8", "#C084FC"]}
+            />
+            <BlurMask blur={4} style="solid" />
+          </Path>
+        </Group>
+      </Canvas>
+
+      {/* Foreground Status Overlay */}
+      <SafeAreaView style={styles.overlay}>
+        <View style={styles.topRow}>
+          <View style={styles.geminiBadge}>
+            <Ionicons name="sparkles" size={13} color="#7dd3fc" />
+            <Text style={styles.geminiBadgeText}>{badgeLabel}</Text>
+          </View>
+        </View>
+
+        <View style={styles.bottomCluster}>
+          <View style={styles.statusBlock}>
+            <Animated.Text style={[styles.statusHeadline, textPulseStyle]}>
+              {headline}
+            </Animated.Text>
+
+            {activeIntent.rawQuery ? (
+              <Text numberOfLines={2} style={styles.querySubtitle}>
+                &ldquo;{activeIntent.rawQuery}&rdquo;
+              </Text>
+            ) : (
+              <Text style={styles.querySubtitle}>
+                Preparing your personalized queue
+              </Text>
+            )}
+          </View>
+
+          <TouchableOpacity
+            onPress={handleCancel}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel voice request"
+            style={styles.cancelBtn}
+          >
+            <Ionicons name="close" size={16} color="#cbd5e1" />
+            <Text style={styles.cancelText}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: "#050711",
+  },
+  overlay: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+  },
+  topRow: {
+    width: "100%",
+    alignItems: "center",
+    marginTop: 12,
+  },
+  geminiBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 20,
+    backgroundColor: "rgba(15, 23, 42, 0.65)",
+    borderWidth: 1,
+    borderColor: "rgba(125, 211, 252, 0.28)",
+  },
+  geminiBadgeText: {
+    color: "#e0f2fe",
+    fontSize: 12.5,
+    fontWeight: "700",
+    letterSpacing: 0.3,
+  },
+  bottomCluster: {
+    width: "100%",
+    alignItems: "center",
+    gap: 26,
+    marginBottom: 8,
+  },
+  statusBlock: {
+    alignItems: "center",
+    paddingHorizontal: 16,
+    gap: 10,
+  },
+  statusHeadline: {
+    color: "#ffffff",
+    fontSize: 22,
+    fontWeight: "800",
+    textAlign: "center",
+    letterSpacing: -0.3,
+  },
+  querySubtitle: {
+    color: "rgba(203, 213, 225, 0.85)",
+    fontSize: 14.5,
+    fontWeight: "500",
+    textAlign: "center",
+    lineHeight: 20,
+  },
+  cancelBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 22,
+    backgroundColor: "rgba(15, 23, 42, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(148, 163, 184, 0.25)",
+    marginBottom: 12,
+  },
+  cancelText: {
+    color: "#e2e8f0",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+});

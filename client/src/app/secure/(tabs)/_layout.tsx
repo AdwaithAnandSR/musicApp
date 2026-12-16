@@ -160,7 +160,10 @@ function tabProgress(
   return activeIndex === index ? 1 : 0;
 }
 
-const GlassTabButton = React.forwardRef<View, GlassTabButtonProps>(
+const GlassTabButton = React.forwardRef<
+  React.ComponentRef<typeof Pressable>,
+  GlassTabButtonProps
+>(
   (
     {
       icon,
@@ -301,7 +304,7 @@ const Layout = () => {
   const [inBackground, setInBackground] = useState(false);
 
   // Android blur samples whatever is inside this view (the screens).
-  const blurTargetRef = useRef<View | null>(null);
+  const blurTargetRef = useRef<React.ComponentRef<typeof View> | null>(null);
 
   // --- Mini player auto-hide ---
   const [miniHidden, setMiniHidden] = useState(false);
@@ -326,10 +329,15 @@ const Layout = () => {
   // Verify exact filename casing inside client/src/app/secure/(tabs)/
   const tabs: TabConfig[] = [
     { name: "Home", href: "/secure/Home", label: "Home", icon: "music-note" },
-    { name: "Search", href: "/secure/search", label: "Search", icon: "search" },
+    {
+      name: "Search",
+      href: "/secure/search" as Href,
+      label: "Search",
+      icon: "search",
+    },
     {
       name: "playlists",
-      href: "/secure/playlists",
+      href: "/secure/playlists" as Href,
       label: "Library",
       icon: "queue-music",
     },
@@ -742,13 +750,13 @@ const styles = StyleSheet.create({
     borderTopColor: "rgba(255, 255, 255, 0.38)",
   },
   slidingPillBlur: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: PILL_RADIUS,
     overflow: "hidden", // needed for BlurView to respect borderRadius
   },
 
   slidingPillGlass: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: PILL_RADIUS,
   },
   tabRow: {

@@ -1,13 +1,17 @@
 import axios from "@services/axios";
 import { usePlayer } from "@store/player";
 
-export async function fetchSongs({ pageParam }) {
+/**
+ * @param {{ pageParam?: { startAt?: number; cursor?: string | number | null }; abortSignal?: AbortSignal }} [options]
+ */
+export async function fetchSongs({ pageParam, abortSignal } = {}) {
     try {
         const startAt = pageParam?.startAt ?? 0;
         const cursor = pageParam?.cursor ?? startAt;
 
         const { data } = await axios.get(`/getGlobalSongs`, {
-            params: { startAt, cursor }
+            params: { startAt, cursor },
+            ...(abortSignal ? { signal: abortSignal } : {})
         });
 
         const result = {
