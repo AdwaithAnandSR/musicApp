@@ -176,96 +176,117 @@ export default function PlayVoiceScreen() {
   const cy = height * 0.39;
   const minDim = Math.min(width, height);
 
+  const layoutSV = useSharedValue({ cx, cy, minDim });
+
+  useEffect(() => {
+    layoutSV.set({ cx, cy, minDim });
+  }, [cx, cy, minDim, layoutSV]);
+
+  const centerSV = useDerivedValue(() => {
+    "worklet";
+    const layout = layoutSV.get();
+    return { x: layout.cx, y: layout.cy };
+  });
+
   const orb1Center = useDerivedValue(() => {
     "worklet";
     const t = driftSV.get();
     const energy = stageEnergySV.get();
+    const { cx: centerX, cy: centerY, minDim: dim } = layoutSV.get();
     return {
-      x: cx + Math.cos(t) * minDim * (0.18 + energy * 0.06),
-      y: cy + Math.sin(t * 1.3) * minDim * 0.16 - minDim * 0.12,
+      x: centerX + Math.cos(t) * dim * (0.18 + energy * 0.06),
+      y: centerY + Math.sin(t * 1.3) * dim * 0.16 - dim * 0.12,
     };
-  }, [cx, cy, minDim]);
+  });
 
   const orb2Center = useDerivedValue(() => {
     "worklet";
     const t = driftSV.get();
     const energy = stageEnergySV.get();
+    const { cx: centerX, cy: centerY, minDim: dim } = layoutSV.get();
     return {
-      x: cx + Math.sin(t + 2.1) * minDim * (0.22 + energy * 0.05),
-      y: cy + Math.cos(t * 0.9 + 1.1) * minDim * 0.18 + minDim * 0.06,
+      x: centerX + Math.sin(t + 2.1) * dim * (0.22 + energy * 0.05),
+      y: centerY + Math.cos(t * 0.9 + 1.1) * dim * 0.18 + dim * 0.06,
     };
-  }, [cx, cy, minDim]);
+  });
 
   const orb3Center = useDerivedValue(() => {
     "worklet";
     const t = driftSV.get();
     const energy = stageEnergySV.get();
+    const { cx: centerX, cy: centerY, minDim: dim } = layoutSV.get();
     return {
-      x: cx + Math.cos(t * 0.8 + 4.0) * minDim * 0.19,
-      y: cy + Math.sin(t + 3.4) * minDim * (0.15 + energy * 0.05) + minDim * 0.16,
+      x: centerX + Math.cos(t * 0.8 + 4.0) * dim * 0.19,
+      y: centerY + Math.sin(t + 3.4) * dim * (0.15 + energy * 0.05) + dim * 0.16,
     };
-  }, [cx, cy, minDim]);
+  });
 
   const orb1Radius = useDerivedValue(() => {
     "worklet";
     const p = pulseSV.get();
     const energy = stageEnergySV.get();
-    return minDim * (0.44 + p * 0.08 + energy * 0.08);
-  }, [minDim]);
+    const { minDim: dim } = layoutSV.get();
+    return dim * (0.44 + p * 0.08 + energy * 0.08);
+  });
 
   const orb2Radius = useDerivedValue(() => {
     "worklet";
     const p = pulseSV.get();
     const energy = stageEnergySV.get();
-    return minDim * (0.4 + (1 - p) * 0.08 + energy * 0.07);
-  }, [minDim]);
+    const { minDim: dim } = layoutSV.get();
+    return dim * (0.4 + (1 - p) * 0.08 + energy * 0.07);
+  });
 
   const orb3Radius = useDerivedValue(() => {
     "worklet";
     const p = pulseSV.get();
     const energy = stageEnergySV.get();
-    return minDim * (0.36 + p * 0.07 + energy * 0.06);
-  }, [minDim]);
+    const { minDim: dim } = layoutSV.get();
+    return dim * (0.36 + p * 0.07 + energy * 0.06);
+  });
 
   const haloRadius = useDerivedValue(() => {
     "worklet";
     const p = pulseSV.get();
     const energy = stageEnergySV.get();
-    return minDim * (0.24 + p * 0.045 + energy * 0.055);
-  }, [minDim]);
+    const { minDim: dim } = layoutSV.get();
+    return dim * (0.24 + p * 0.045 + energy * 0.055);
+  });
 
   const haloTransform = useDerivedValue(() => {
     "worklet";
     const rot = rotationSV.get();
     const p = pulseSV.get();
     const energy = stageEnergySV.get();
+    const { cx: centerX, cy: centerY } = layoutSV.get();
     const s = 0.94 + p * 0.1 + energy * 0.08;
     return [
-      { translateX: cx },
-      { translateY: cy },
+      { translateX: centerX },
+      { translateY: centerY },
       { rotate: rot },
       { scale: s },
-      { translateX: -cx },
-      { translateY: -cy },
+      { translateX: -centerX },
+      { translateY: -centerY },
     ];
-  }, [cx, cy]);
+  });
 
   const sparkleTransform = useDerivedValue(() => {
     "worklet";
     const rot = rotationSV.get();
     const p = pulseSV.get();
     const energy = stageEnergySV.get();
+    const { cx: centerX, cy: centerY } = layoutSV.get();
     const s = 1.05 + p * 0.18 + energy * 0.18;
     const tilt = Math.sin(rot) * 0.22;
     return [
-      { translateX: cx },
-      { translateY: cy },
+      { translateX: centerX },
+      { translateY: centerY },
       { rotate: tilt },
       { scale: s },
       { translateX: -28 },
       { translateY: -28 },
     ];
-  }, [cx, cy]);
+  });
 
   const innerRingRadius = useDerivedValue(() => {
     "worklet";
@@ -448,9 +469,9 @@ export default function PlayVoiceScreen() {
 
         {/* Rotating Gemini Sweep Halo */}
         <Group transform={haloTransform}>
-          <Circle cx={cx} cy={cy} r={haloRadius} opacity={0.72}>
+          <Circle c={centerSV} r={haloRadius} opacity={0.72}>
             <SweepGradient
-              c={{ x: cx, y: cy }}
+              c={centerSV}
               colors={[
                 "#3B82F6",
                 "#22D3EE",
@@ -464,9 +485,9 @@ export default function PlayVoiceScreen() {
         </Group>
 
         {/* Inner Core Glow */}
-        <Circle cx={cx} cy={cy} r={innerRingRadius} opacity={0.9}>
+        <Circle c={centerSV} r={innerRingRadius} opacity={0.9}>
           <RadialGradient
-            c={{ x: cx, y: cy }}
+            c={centerSV}
             r={innerRingRadius}
             colors={[
               "rgba(255, 255, 255, 0.42)",
