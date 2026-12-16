@@ -22,6 +22,7 @@ import {
 export default function PlayVoiceScreen() {
   const stageEnergySV = useSharedValue(STAGE_ENERGY.listening);
   const pulseSV = useSharedValue(0);
+  const exitSV = useSharedValue(1);
 
   useEffect(() => {
     pulseSV.set(
@@ -38,16 +39,22 @@ export default function PlayVoiceScreen() {
     return () => {
       cancelAnimation(pulseSV);
       cancelAnimation(stageEnergySV);
+      cancelAnimation(exitSV);
     };
-  }, [pulseSV, stageEnergySV]);
+  }, [pulseSV, stageEnergySV, exitSV]);
 
-  const { rawQuery, cancel } = useVoiceCommandRunner(stageEnergySV);
+  const { rawQuery, cancel } = useVoiceCommandRunner(stageEnergySV, exitSV);
 
   return (
     <View style={styles.root}>
-      <GeminiVoiceBackdrop stageEnergySV={stageEnergySV} pulseSV={pulseSV} />
+      <GeminiVoiceBackdrop
+        stageEnergySV={stageEnergySV}
+        pulseSV={pulseSV}
+        exitSV={exitSV}
+      />
       <VoiceStatusOverlay
         pulseSV={pulseSV}
+        exitSV={exitSV}
         rawQuery={rawQuery}
         onCancel={cancel}
       />
