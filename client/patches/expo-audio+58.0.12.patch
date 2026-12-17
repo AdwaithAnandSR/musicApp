@@ -1,3 +1,104 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+index 6c81fce..2449c7d 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+@@ -1093,6 +1093,16 @@ class AudioModule : Module() {
+         }
+       }
+ 
++      Function("replace") { playlist: AudioPlaylist, sources: List<AudioSource>, startIndex: Int? ->
++        runOnMain {
++          playlist.replace(sources, startIndex ?: 0)
++          if (playlist.trackCount == 0) {
++            playlist.isPaused = false
++            releaseAudioFocusIfUnused()
++          }
++        }
++      }
++
+       Function("setActiveForLockScreen") { ref: AudioPlaylist, active: Boolean, metadata: Metadata?, options: AudioLockScreenOptions? ->
+         runOnMain {
+           ref.setActiveForLockScreen(active, metadata, options)
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+index bf3f9c5..7ac7fc5 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+@@ -62,15 +62,26 @@ class AudioPlaylist(
+     this.createMediaItemForSource = creator
+   }
+ 
+-  fun loadInitialPlaylist() {
++  private fun buildValidSourcesAndMediaItems(
++    inputSources: List<AudioSource>
++  ): Pair<MutableList<AudioSource>, MutableList<MediaItem>> {
+     val validSources = mutableListOf<AudioSource>()
+-    sources.forEach { source ->
++    val mediaItems = mutableListOf<MediaItem>()
++    inputSources.forEach { source ->
+       createMediaItemForSource?.invoke(source)?.let { mediaItem ->
+         validSources.add(source)
+-        ref.addMediaItem(mediaItem)
++        mediaItems.add(mediaItem)
+       }
+     }
++    return Pair(validSources, mediaItems)
++  }
++
++  fun loadInitialPlaylist() {
++    val (validSources, mediaItems) = buildValidSourcesAndMediaItems(sources)
+     sources = validSources
++    if (mediaItems.isNotEmpty()) {
++      ref.addMediaItems(mediaItems)
++    }
+     ref.prepare()
+   }
+ 
+@@ -180,6 +191,7 @@ class AudioPlaylist(
+     ref.pause()
+     ref.clearMediaItems()
+     sources.clear()
++    previousMediaItemIndex = 0
+ 
+     sendStatusUpdate(
+       mapOf(
+@@ -190,6 +202,37 @@ class AudioPlaylist(
+     )
+   }
+ 
++  fun replace(newSources: List<AudioSource>, startIndex: Int = 0) {
++    val (validSources, mediaItems) = buildValidSourcesAndMediaItems(newSources)
++    sources = validSources
++
++    if (mediaItems.isEmpty()) {
++      previousMediaItemIndex = 0
++      ref.pause()
++      ref.clearMediaItems()
++      sendStatusUpdate(
++        mapOf(
++          "trackCount" to 0,
++          "currentIndex" to 0,
++          "playing" to false
++        )
++      )
++      return
++    }
++
++    val validIndex = startIndex.coerceIn(0, mediaItems.size - 1)
++    previousMediaItemIndex = validIndex
++    ref.setMediaItems(mediaItems, validIndex, 0L)
++    ref.prepare()
++
++    sendStatusUpdate(
++      mapOf(
++        "trackCount" to mediaItems.size,
++        "currentIndex" to validIndex
++      )
++    )
++  }
++
+   override fun setPlaybackRate(rate: Float) {
+     val boundedRate = rate.coerceIn(0.1f, 2.0f)
+     currentRate = boundedRate
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
 index 18203a3..42d3029 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
@@ -193,3 +294,38 @@ index 18203a3..42d3029 100644
      }
    }
  }
+diff --git a/node_modules/expo-audio/build/AudioModule.types.d.ts b/node_modules/expo-audio/build/AudioModule.types.d.ts
+index 0d63c9b..eae199b 100644
+--- a/node_modules/expo-audio/build/AudioModule.types.d.ts
++++ b/node_modules/expo-audio/build/AudioModule.types.d.ts
+@@ -433,6 +433,12 @@ export declare class AudioPlaylist extends SharedObject<AudioPlaylistEvents> {
+      * Clear all tracks from the playlist.
+      */
+     clear(): void;
++    /**
++     * Atomically replace all tracks in the playlist and seek to the given start index.
++     * @param sources The replacement audio sources.
++     * @param startIndex Optional initial track index to start at.
++     */
++    replace(sources: AudioSource[], startIndex?: number): void;
+     /**
+      * Sets or removes this audio playlist as the active playlist for lock screen controls.
+      * Only one audio player or playlist can control the lock screen at a time.
+diff --git a/node_modules/expo-audio/src/AudioModule.types.ts b/node_modules/expo-audio/src/AudioModule.types.ts
+index 3194a8e..81f8bfc 100644
+--- a/node_modules/expo-audio/src/AudioModule.types.ts
++++ b/node_modules/expo-audio/src/AudioModule.types.ts
+@@ -532,6 +532,13 @@ export declare class AudioPlaylist extends SharedObject<AudioPlaylistEvents> {
+    */
+   clear(): void;
+ 
++  /**
++   * Atomically replace all tracks in the playlist and seek to the given start index.
++   * @param sources The replacement audio sources.
++   * @param startIndex Optional initial track index to start at.
++   */
++  replace(sources: AudioSource[], startIndex?: number): void;
++
+   /**
+    * Sets or removes this audio playlist as the active playlist for lock screen controls.
+    * Only one audio player or playlist can control the lock screen at a time.
