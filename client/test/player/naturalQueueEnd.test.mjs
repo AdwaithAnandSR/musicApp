@@ -9,12 +9,17 @@ const queueManagerPath = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../src/player/queueManager.js",
 );
+const audioEnginePath = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../src/player/audioEngine.js",
+);
 
 const noop = () => {};
 
 const loadQueueManager = async (overrides = {}) => {
   const audioEngine = {
     appendSources: noop,
+    detachPlaylistPlayer: noop,
     destroyPlaylistPlayer: noop,
     isSameMetadataTrackKey: () => false,
     next: noop,
@@ -404,4 +409,307 @@ test("boundary Next shares an in-flight page prefetch", async () => {
   assert.equal(fetchCount, 1);
   assert.equal(fetchOptions.length, 1);
   assert.equal(fetchOptions[0].cancelRefetch, false);
+});
+
+test("repeated native track transitions coalesce while smart suggestions are resolving", async () => {
+  let resolveSuggest;
+  let suggestCalls = 0;
+  const playedSmartTracks = [];
+  let resolvePlayed;
+  const playedDone = new Promise((resolve) => {
+    resolvePlayed = resolve;
+  });
+
+  const fetchSuggestedNext = () => {
+    suggestCalls += 1;
+    return new Promise((resolve) => {
+      resolveSuggest = resolve;
+    });
+  };
+
+  const harness = createHarness({
+    currentTrackIndex: 0,
+    currentTrack: { id: "a", url: "https://example.com/a.mp3" },
+    currentTrackId: "a",
+    queue: [
+      { id: "a", url: "https://example.com/a.mp3" },
+      { id: "b", url: "https://example.com/b.mp3" },
+    ],
+    smartQueueEnabled: true,
+    isPlayingFromPlayNext: false,
+    _playSeqId: 1,
+  });
+
+  const { executeTrackTransition } = await loadQueueManager();
+  const playPlayNextTrack = async (track) => {
+    playedSmartTracks.push(track);
+    resolvePlayed();
+  };
+  const sharedArgs = {
+    currentIndex: 1,
+    getState: harness.getState,
+    setState: harness.setState,
+    setProgress: noop,
+    resetShowLyrics: noop,
+    updateWidget: noop,
+    loadTrackLyrics: noop,
+    playByIndex: harness.playByIndex,
+    playPlayNextTrack,
+    fetchSuggestedNext,
+    getEffectiveLoopModeFn: () => "none",
+  };
+
+  assert.equal(executeTrackTransition(sharedArgs), "intercepted");
+  assert.equal(executeTrackTransition(sharedArgs), "intercepted");
+  assert.equal(suggestCalls, 1);
+
+  resolveSuggest([{ id: "s1", url: "https://example.com/s1.mp3" }]);
+  await playedDone;
+
+  assert.equal(suggestCalls, 1);
+  assert.deepEqual(
+    playedSmartTracks.map((track) => track.id),
+    ["s1"],
+  );
+  assert.equal(harness.getState().currentTrackId, "s1");
+  assert.equal(harness.getState().isPlayingFromPlayNext, true);
+});
+
+test("intercepted natural transition commits native index without calling nativeNext when smart suggestions are empty", async () => {
+  let nativeNextCalls = 0;
+  let resolveSuggest;
+  let resolveCommitted;
+  const committed = new Promise((resolve) => {
+    resolveCommitted = resolve;
+  });
+
+  let fetchCount = 0;
+  const fetchSuggestedNext = () => {
+    fetchCount += 1;
+    if (fetchCount === 1) {
+      return new Promise((resolve) => {
+        resolveSuggest = resolve;
+      });
+    }
+    return Promise.resolve([]);
+  };
+
+  const harness = createHarness({
+    currentTrackIndex: 0,
+    currentTrack: { id: "a", url: "https://example.com/a.mp3" },
+    currentTrackId: "a",
+    queue: [
+      { id: "a", url: "https://example.com/a.mp3" },
+      { id: "b", url: "https://example.com/b.mp3" },
+      { id: "c", url: "https://example.com/c.mp3" },
+    ],
+    smartQueueEnabled: true,
+    isPlayingFromPlayNext: false,
+    _playSeqId: 1,
+  });
+
+  const { executeTrackTransition } = await loadQueueManager({
+    audioEngine: {
+      next: () => {
+        nativeNextCalls += 1;
+      },
+    },
+  });
+
+  const result = executeTrackTransition({
+    currentIndex: 1,
+    getState: harness.getState,
+    setState: harness.setState,
+    setProgress: () => resolveCommitted(),
+    resetShowLyrics: noop,
+    updateWidget: noop,
+    loadTrackLyrics: noop,
+    playByIndex: harness.playByIndex,
+    playPlayNextTrack: noop,
+    fetchSuggestedNext,
+    getEffectiveLoopModeFn: () => "none",
+  });
+
+  assert.equal(result, "intercepted");
+  resolveSuggest([]);
+  await committed;
+
+  assert.equal(nativeNextCalls, 0);
+  assert.equal(harness.getState().currentTrackIndex, 1);
+  assert.equal(harness.getState().currentTrackId, "b");
+});
+
+test("concurrent natural queue end deliveries on a smart track coalesce to a single smart advance", async () => {
+  let resolveSuggest;
+  let suggestCalls = 0;
+  const playedSmartTracks = [];
+  let resolvePlayed;
+  const playedDone = new Promise((resolve) => {
+    resolvePlayed = resolve;
+  });
+
+  const fetchSuggestedNext = () => {
+    suggestCalls += 1;
+    return new Promise((resolve) => {
+      resolveSuggest = resolve;
+    });
+  };
+
+  const harness = createHarness({
+    currentTrackIndex: 0,
+    currentTrack: { id: "s1", url: "https://example.com/s1.mp3" },
+    currentTrackId: "s1",
+    queue: [{ id: "a", url: "https://example.com/a.mp3" }],
+    smartQueueEnabled: true,
+    isPlayingFromPlayNext: true,
+    _playSeqId: 2,
+  });
+
+  const { handleNaturalQueueEnd } = await loadQueueManager();
+  const args = {
+    status: endedStatus,
+    state: harness.getState(),
+    getState: harness.getState,
+    setState: harness.setState,
+    playByIndex: harness.playByIndex,
+    playPlayNextTrack: async (track) => {
+      playedSmartTracks.push(track);
+      resolvePlayed();
+    },
+    fetchSuggestedNext,
+    getEffectiveLoopModeFn: () => "none",
+  };
+
+  const h1 = handleNaturalQueueEnd(args);
+  const h2 = handleNaturalQueueEnd(args);
+
+  resolveSuggest([{ id: "s2", url: "https://example.com/s2.mp3" }]);
+  await Promise.all([h1, h2]);
+  await playedDone;
+
+  assert.equal(suggestCalls, 1);
+  assert.deepEqual(
+    playedSmartTracks.map((track) => track.id),
+    ["s2"],
+  );
+});
+
+test("reused playlist replacement suppresses clear/stale didJustFinish until active playback status confirms new timeline", async () => {
+  const listeners = { playlistStatusUpdate: [], trackChanged: [] };
+  const playlist = {
+    sources: [],
+    loop: "none",
+    get trackCount() {
+      return this.sources.length;
+    },
+    addListener: (event, cb) => {
+      if (!listeners[event]) listeners[event] = [];
+      listeners[event].push(cb);
+      return {
+        remove: () => {
+          listeners[event] = (listeners[event] || []).filter((fn) => fn !== cb);
+        },
+      };
+    },
+    removeAllListeners: (event) => {
+      listeners[event] = [];
+    },
+    emit: (event, payload) => {
+      for (const cb of [...(listeners[event] || [])]) {
+        cb(payload);
+      }
+    },
+    clear: () => {
+      playlist.sources = [];
+    },
+    add: (source) => {
+      playlist.sources.push(source);
+    },
+    play: noop,
+    pause: noop,
+    skipTo: noop,
+    destroy: noop,
+    clearLockScreenControls: noop,
+    setActiveForLockScreen: noop,
+    updateLockScreenMetadata: noop,
+  };
+
+  const audioEngine = await loadPlayerModule(audioEnginePath, {
+    "expo-audio": {
+      createAudioPlaylist: ({ sources, loop }) => {
+        playlist.sources = [...sources];
+        playlist.loop = loop;
+        return playlist;
+      },
+      setAudioModeAsync: async () => {},
+    },
+  });
+
+  await audioEngine.startPlaylistPlayback({
+    tracks: [{ id: "a", url: "https://example.com/a.mp3" }],
+    initialIndex: 0,
+    track: { id: "a", url: "https://example.com/a.mp3" },
+    loopMode: "none",
+  });
+
+  const statusEvents = [];
+  const reusedStart = await audioEngine.startPlaylistPlayback({
+    tracks: [{ id: "s1", url: "https://example.com/s1.mp3" }],
+    initialIndex: 0,
+    track: { id: "s1", url: "https://example.com/s1.mp3" },
+    loopMode: "none",
+    onStatusUpdate: (status) => statusEvents.push(status),
+  });
+  assert.equal(reusedStart.started, true);
+
+  // Stale events from clear() / STATE_ENDED must never forward didJustFinish: true
+  playlist.emit("playlistStatusUpdate", {
+    trackCount: 0,
+    currentIndex: 0,
+    playing: false,
+  });
+  playlist.emit("playlistStatusUpdate", {
+    trackCount: 0,
+    currentIndex: 0,
+    didJustFinish: true,
+    playing: false,
+    loop: "none",
+  });
+  playlist.emit("playlistStatusUpdate", {
+    trackCount: 1,
+    currentIndex: 0,
+    didJustFinish: true,
+    playing: false,
+    loop: "none",
+  });
+  assert.equal(
+    statusEvents.some((status) => status.didJustFinish === true),
+    false,
+  );
+  assert.equal(
+    statusEvents.some((status) => status.trackCount === 0),
+    false,
+  );
+
+  // Active status confirms the new timeline; subsequent natural completion passes through
+  playlist.emit("playlistStatusUpdate", {
+    trackCount: 1,
+    currentIndex: 0,
+    playing: true,
+    didJustFinish: false,
+    loop: "none",
+  });
+  assert.equal(statusEvents.at(-1).playing, true);
+  assert.equal(statusEvents.at(-1).didJustFinish, false);
+
+  playlist.emit("playlistStatusUpdate", {
+    trackCount: 1,
+    currentIndex: 0,
+    playing: false,
+    didJustFinish: true,
+    loop: "none",
+  });
+  assert.equal(statusEvents.at(-1).didJustFinish, true);
+
+  audioEngine.destroyAllPlaylistPlayers({ cancelPending: true });
 });

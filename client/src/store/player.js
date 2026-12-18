@@ -92,7 +92,10 @@ export const usePlayer = create((set, get) => {
             status.currentIndex >= 0 &&
             status.currentIndex < current.queue.length
           ) {
-            get().onTrackTransition(status.currentIndex);
+            const transitionResult = get().onTrackTransition(status.currentIndex);
+            if (transitionResult === "intercepted") {
+              return;
+            }
             current = get();
           } else {
             return;
