@@ -23,6 +23,12 @@ import SelectionActionBar from "@components/listHeader/SelectionActionBar.jsx";
 import { formatHeaderTotalLabel } from "@utils/playlistUtils.js";
 import { useMultiSelect } from "../store/appState.store.js";
 
+const headerFont = matchFont({
+    fontFamily: Platform.select({ ios: "Helvetica", default: "sans-serif" }),
+    fontSize: 50,
+    fontWeight: "bold",
+  });
+
 const HeaderBackButton = () => {
   const insets = useSafeAreaInsets();
   const isSelecting = useMultiSelect((state) => state.selectedSongs.length > 0);
@@ -31,11 +37,7 @@ const HeaderBackButton = () => {
 
   const top = Math.max(insets.top + 8, 36);
 
-  const headerFont = matchFont({
-    fontFamily: Platform.select({ ios: "Helvetica", default: "sans-serif" }),
-    fontSize: 50,
-    fontWeight: "bold",
-  });
+  
 
   const handleBack = () => {
     if (router.canGoBack()) {
