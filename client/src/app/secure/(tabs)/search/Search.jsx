@@ -391,7 +391,6 @@ const Search = () => {
   useEffect(() => {
     if (!hasQuery || !isError) return;
     let cancelled = false;
-    setOfflineFallback({ query: trimmedQuery, loading: true, songs: EMPTY_ARRAY });
 
     (async () => {
       try {

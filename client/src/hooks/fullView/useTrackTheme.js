@@ -33,11 +33,6 @@ export const useTrackTheme = (
         const cached = getCachedTrackColors(currentTrack);
 
         if (cached) {
-            setResolvedEntry((prev) =>
-                prev.trackId === trackId && prev.colors === cached
-                    ? prev
-                    : { trackId: trackId || null, colors: cached },
-            );
             void resolveTrackColors(currentTrack, {
                 syncPlayerTrack: true,
                 fallback,
@@ -50,8 +45,6 @@ export const useTrackTheme = (
                 if (!isCurrent || !colors) return;
                 setResolvedEntry({ trackId, colors });
             });
-        } else {
-            setResolvedEntry({ trackId: trackId || null, colors: null });
         }
 
         return () => {

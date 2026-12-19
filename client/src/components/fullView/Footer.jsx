@@ -79,32 +79,37 @@ const RepeatButton = () => {
 
 const TimerCountdownBadge = () => {
   const timer = usePlayer((state) => state.timer);
-  const [timeLeftStr, setTimeLeftStr] = useState(() =>
-    formatRemainingTimer(timer),
-  );
+  const [tickState, setTickState] = useState(() => ({
+    timer,
+    text: formatRemainingTimer(timer),
+  }));
 
   useEffect(() => {
-    if (!timer) {
-      setTimeLeftStr("");
-      return;
-    }
+    if (!timer) return;
 
     let timeoutId = null;
-    const scheduleTick = () => {
+    const scheduleNext = () => {
       const now = Date.now();
-      setTimeLeftStr(formatRemainingTimer(timer, now));
       const nextMs = getNextTimerTickMs(timer, now);
       if (nextMs != null) {
-        timeoutId = setTimeout(scheduleTick, nextMs);
+        timeoutId = setTimeout(() => {
+          setTickState({ timer, text: formatRemainingTimer(timer) });
+          scheduleNext();
+        }, nextMs);
       }
     };
 
-    scheduleTick();
+    scheduleNext();
     return () => {
       if (timeoutId) clearTimeout(timeoutId);
     };
   }, [timer]);
 
+  const timeLeftStr = !timer
+    ? ""
+    : tickState.timer === timer
+      ? tickState.text
+      : formatRemainingTimer(timer);
   const isTimerActive = Boolean(timeLeftStr);
 
   return (

@@ -128,15 +128,16 @@ const DownloadedPlaylistSongs = () => {
     loadSongs();
   }, [downloadVersion, playlistId]);
 
-  // Songs being downloaded: show additions immediately; on removals (a song
-  // finished), reload first so it doesn't flicker out and back in.
+  // Songs being downloaded: show additions immediately during render; on
+  // removals (a song finished), reload first so it doesn't flicker out and back in.
+  const displayDownloading =
+    downloadingPlaylistSongs.length > syncedDownloading.length
+      ? downloadingPlaylistSongs
+      : syncedDownloading;
+
   useEffect(() => {
     if (downloadingPlaylistSongs === syncedDownloading) return;
-
-    if (downloadingPlaylistSongs.length > syncedDownloading.length) {
-      setSyncedDownloading(downloadingPlaylistSongs);
-      return;
-    }
+    if (downloadingPlaylistSongs.length > syncedDownloading.length) return;
 
     let isMounted = true;
     loadSongs().then(() => {
@@ -152,7 +153,7 @@ const DownloadedPlaylistSongs = () => {
   const downloadedIds = new Set(downloadedSongsState.map(songKey));
   const songs = [
     ...downloadedSongsState,
-    ...syncedDownloading.filter((s) => !downloadedIds.has(songKey(s))),
+    ...displayDownloading.filter((s) => !downloadedIds.has(songKey(s))),
   ];
 
   const cleanSearch = debouncedSearch.toLowerCase();

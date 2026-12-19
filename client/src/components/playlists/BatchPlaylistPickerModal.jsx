@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
     Modal,
     Pressable,
@@ -15,17 +14,14 @@ import queryClient from "@services/queryClient";
 import { useMultiSelect } from "@store/appState.store.js";
 import { filterAddablePlaylists } from "@utils/playlistUtils.js";
 
+const EMPTY_PLAYLISTS = [];
+
 const BatchPlaylistPickerModal = ({
     visible,
     selectedCount = 0,
     onClose,
 }) => {
-    const [playlists, setPlaylists] = useState([]);
-
-    useEffect(() => {
-        if (!visible) return;
-        setPlaylists(filterAddablePlaylists(queryClient));
-    }, [visible]);
+    const playlists = visible ? filterAddablePlaylists(queryClient) : EMPTY_PLAYLISTS;
 
     const handleSelect = (playlist) => {
         const id = playlist?._id || playlist?.id;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import * as Haptics from "expo-haptics";
@@ -50,19 +50,19 @@ const SideSpeedZone = ({
     const activeSpeedNotchSV = useSharedValue(1.0);
     const badgePulseSV = useSharedValue(1);
 
-    const isSpeedHoldingRef = useRef(false);
+    const isHoldingSpeedSV = useSharedValue(false);
 
     useEffect(() => {
         return () => {
-            if (isSpeedHoldingRef.current) {
+            if (isHoldingSpeedSV.get()) {
+                isHoldingSpeedSV.set(false);
                 usePlayer.getState().setRate(1.0);
-                isSpeedHoldingRef.current = false;
             }
         };
-    }, []);
+    }, [isHoldingSpeedSV]);
 
     const startSideSpeed = (sideName, initialRate) => {
-        isSpeedHoldingRef.current = true;
+        isHoldingSpeedSV.set(true);
         setSpeedSide(sideName);
         setDisplaySpeed(initialRate);
         setSpeedOverlayVisible(true);
@@ -81,14 +81,14 @@ const SideSpeedZone = ({
     };
 
     const endSideSpeed = () => {
-        if (isSpeedHoldingRef.current) {
-            isSpeedHoldingRef.current = false;
+        if (isHoldingSpeedSV.get()) {
+            isHoldingSpeedSV.set(false);
             usePlayer.getState().setRate(1.0);
         }
     };
 
     const hideSpeedOverlay = () => {
-        if (!isSpeedHoldingRef.current) {
+        if (!isHoldingSpeedSV.get()) {
             setSpeedOverlayVisible(false);
             setSpeedSide(null);
             setDisplaySpeed(1.0);

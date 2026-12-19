@@ -38,23 +38,24 @@ const ColorExtractor = () => {
         setLogs(prev => [msg, ...prev].slice(0, 50));
     };
 
-    const fetchInitialRemaining = async () => {
-        try {
-            const res = await api.post("/admin/getSongsWithoutColors", {
-                limit: 1
-            });
-            setStats(s => ({
-                ...s,
-                totalRemaining: res.data.totalRemaining ?? "Unknown"
-            }));
-        } catch (error) {
-            log(`Failed to fetch initial count: ${error.message}`);
-            setStats(s => ({ ...s, totalRemaining: "Error" }));
-        }
-    };
-
     useEffect(() => {
-        fetchInitialRemaining();
+        let active = true;
+        api.post("/admin/getSongsWithoutColors", { limit: 1 })
+            .then(res => {
+                if (!active) return;
+                setStats(s => ({
+                    ...s,
+                    totalRemaining: res.data.totalRemaining ?? "Unknown"
+                }));
+            })
+            .catch(error => {
+                if (!active) return;
+                setLogs(prev => [`Failed to fetch initial count: ${error.message}`, ...prev].slice(0, 50));
+                setStats(s => ({ ...s, totalRemaining: "Error" }));
+            });
+        return () => {
+            active = false;
+        };
     }, []);
 
     const processBatch = async () => {

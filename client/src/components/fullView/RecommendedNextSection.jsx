@@ -319,9 +319,16 @@ const RecommendationsModal = ({
 const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
   const [sheetVisible, setSheetVisible] = useState(false);
   const [sheetFeedback, setSheetFeedback] = useState("");
+  const [lastOpenReq, setLastOpenReq] = useState(openRequest);
 
   const feedbackTimerRef = useRef(null);
-  const lastOpenReqRef = useRef(openRequest);
+
+  if (openRequest !== lastOpenReq) {
+    setLastOpenReq(openRequest);
+    if (openRequest > 0) {
+      setSheetVisible(true);
+    }
+  }
 
   const trackId = usePlayer((state) => getTrackId(state.currentTrack));
   const smartQueueEnabled = usePlayer((state) =>
@@ -344,15 +351,6 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
       : null;
 
   useEffect(() => {
-    if (openRequest !== lastOpenReqRef.current) {
-      lastOpenReqRef.current = openRequest;
-      if (openRequest > 0) {
-        setSheetVisible(true);
-      }
-    }
-  }, [openRequest]);
-
-  useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) {
         clearTimeout(feedbackTimerRef.current);
@@ -361,13 +359,11 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
   }, []);
 
   useEffect(() => {
-    if (!trackId) {
-      setSheetVisible(false);
-      return;
-    }
-
+    if (!trackId) return;
     void usePlayer.getState().refreshSmartSuggestions();
   }, [trackId, smartQueueEnabled]);
+
+  const effectiveSheetVisible = Boolean(trackId) && sheetVisible;
 
   const { queuedIdSet, highlightedTrack, isHighlightedQueued } =
     pickHighlightedRecommendation(recommendations, playNextQueue);
@@ -377,19 +373,19 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
   const entryScale = useSharedValue(0.65);
 
   const barAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: entryScale.value * barScale.value }],
+    transform: [{ scale: entryScale.get() * barScale.get() }],
   }));
 
   const badgeAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: badgeScale.value }],
+    transform: [{ scale: badgeScale.get() }],
   }));
 
   const handlePressIn = () => {
-    barScale.value = withSpring(0.97, { damping: 15, stiffness: 300 });
+    barScale.set(withSpring(0.97, { damping: 15, stiffness: 300 }));
   };
 
   const handlePressOut = () => {
-    barScale.value = withSpring(1, { damping: 12, stiffness: 250 });
+    barScale.set(withSpring(1, { damping: 12, stiffness: 250 }));
   };
 
   const hasHighlight = Boolean(highlightedTrack);
@@ -404,8 +400,8 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
 
   useEffect(() => {
     if (barTrack)
-      entryScale.value = withSpring(1, { damping: 20, stiffness: 180 });
-    else entryScale.value = 0.65;
+      entryScale.set(withSpring(1, { damping: 20, stiffness: 180 }));
+    else entryScale.set(0.65);
   }, [barTrack, entryScale]);
 
   const showInlineSheetFeedback = (text) => {
@@ -429,13 +425,15 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
       ? `Playing next: ${title}`
       : "Already queued next";
     if (result?.added) {
-      badgeScale.value = withSequence(
-        withSpring(1.3, { damping: 8, stiffness: 400 }),
-        withSpring(1, { damping: 10, stiffness: 300 }),
+      badgeScale.set(
+        withSequence(
+          withSpring(1.3, { damping: 8, stiffness: 400 }),
+          withSpring(1, { damping: 10, stiffness: 300 }),
+        ),
       );
     }
     Toast.show(msg, result?.added ? "success" : "info");
-    if (sheetVisible) {
+    if (effectiveSheetVisible) {
       showInlineSheetFeedback(msg);
     }
   };
@@ -544,7 +542,7 @@ const RecommendedNextSection = ({ lightColor = null, openRequest = 0 }) => {
       ) : null}
 
       <RecommendationsModal
-        visible={sheetVisible}
+        visible={effectiveSheetVisible}
         onClose={() => setSheetVisible(false)}
         recommendations={recommendations}
         playNextQueue={playNextQueue}

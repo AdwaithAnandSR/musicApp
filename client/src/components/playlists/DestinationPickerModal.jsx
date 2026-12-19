@@ -26,16 +26,27 @@ const DestinationPickerModal = ({
     const [concurrency, setConcurrency] = useState(3);
     const [downloadVideo, setDownloadVideo] = useState(false);
     const [localPlaylists, setLocalPlaylists] = useState([]);
+    const [prevVisible, setPrevVisible] = useState(visible);
+
+    if (visible !== prevVisible) {
+        setPrevVisible(visible);
+        if (visible) {
+            setPlaylistName(defaultName);
+        }
+    }
 
     useEffect(() => {
         if (!visible) return;
-        setPlaylistName(defaultName);
+        let cancelled = false;
         getDownloadedPlaylists()
             .then((playlists) => {
-                setLocalPlaylists(playlists || []);
+                if (!cancelled) setLocalPlaylists(playlists || []);
             })
             .catch(console.error);
-    }, [visible, defaultName]);
+        return () => {
+            cancelled = true;
+        };
+    }, [visible]);
 
     const trimmedName = playlistName.trim();
 
