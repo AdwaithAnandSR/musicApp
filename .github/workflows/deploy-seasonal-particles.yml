@@ -201,4 +201,4 @@ jobs:
         env:
           SAFE_LABEL: ${{ steps.update.outputs.safe_label }}
         run: |
-          eas update --branch production --message "Seasonal Particles: ${SAFE_LABEL}" --non-interactive
+          eas update --branch production --environment production  --message "Seasonal Particles: ${SAFE_LABEL}" --non-interactive
