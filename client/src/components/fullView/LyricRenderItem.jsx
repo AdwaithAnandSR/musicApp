@@ -25,7 +25,7 @@ const LyricRenderItem = ({ item, index, lightVibrant }) => {
             stiffness: 200
         });
         opacity.value = withTiming(isActive ? 1 : 0.6, { duration: 200 });
-    }, [isActive]);
+    }, [isActive, opacity, scale]);
 
     const animatedStyle = useAnimatedStyle(() => ({
         transform: [{ scale: scale.value }],

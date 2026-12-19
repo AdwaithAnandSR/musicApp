@@ -58,7 +58,6 @@ test("TrackControllerMinView isolates progress/controls/playNextQueue into leaf 
     assert.ok(minViewSrc.includes("const MiniProgressBar ="));
     assert.ok(minViewSrc.includes("const MiniPlayNextBadge ="));
     assert.ok(minViewSrc.includes("const MiniTransportControls ="));
-    assert.ok(minViewSrc.includes("useSafeAreaInsets"));
     // Outer TrackControllerMinView body does not subscribe directly to progress or playNextQueue
     const outerStart = minViewSrc.indexOf("const TrackControllerMinView =");
     const outerBody = minViewSrc.slice(outerStart);

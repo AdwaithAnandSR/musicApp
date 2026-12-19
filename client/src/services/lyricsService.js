@@ -44,7 +44,7 @@ export const getLyricsForTrack = async (track) => {
         };
         lyricsCache.set(songId, data);
         return data;
-    } catch (e) {
+    } catch (_e) {
         return {
             lyrics: [],
             lyricsAsText: [],

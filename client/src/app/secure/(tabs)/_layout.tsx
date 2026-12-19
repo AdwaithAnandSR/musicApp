@@ -26,7 +26,6 @@ import MaterialIcons from "@react-native-vector-icons/material-icons/static";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
-  Easing,
   Extrapolation,
   SharedValue,
   interpolate,
@@ -36,7 +35,6 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
-  withTiming,
 } from "react-native-reanimated";
 
 import { useAppStatus } from "@store/appState.store.js";
@@ -99,11 +97,9 @@ const ICON_SIZE_ACTIVE = 30;
 const ICON_IDLE_SCALE = ICON_SIZE_IDLE / ICON_SIZE_ACTIVE;
 const ICON_COLOR_IDLE = "#FFFFFF";
 const ICON_COLOR_ACTIVE = "#ffcc88";
-const PILL_BLUR_INTENSITY = 100;
 
 // Mini player auto-hide
 const MINI_IDLE_MS = 10000; // no touch anywhere in the app for this long → drip away
-const MINI_ANIM_MS = 650; // drip in / out duration
 
 // Scroll-to-hide: extra px pushed past the screen edge so the bar's shadow /
 // glass edge is fully gone, and how far the mini player follows it down

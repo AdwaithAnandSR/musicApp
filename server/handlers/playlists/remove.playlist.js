@@ -1,8 +1,6 @@
 import PlaylistSong from "../../models/playlistSong.js";
 import musicModel from "../../models/musics.js";
 
-import mongoose from "mongoose";
-
 const SPECIAL_PLAYLIST_ID = "6a3e689cfba948ae55682fe3";
 
 const removeSong = async (req, res) => {

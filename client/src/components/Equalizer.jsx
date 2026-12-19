@@ -44,7 +44,7 @@ const Bar = ({
       cancelAnimation(height);
       height.value = withTiming(minHeight, { duration: 300 });
     }
-  }, [isPlaying]);
+  }, [isPlaying, delay, duration, height, minHeight, peaks]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     height: height.value,

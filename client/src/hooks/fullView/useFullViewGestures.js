@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
     useCompetingGestures,
     useLongPressGesture,
@@ -88,7 +88,7 @@ export const useFullViewGestures = ({
         showLyricsSV.set(showLyrics);
     }, [showLyrics, showLyricsSV]);
 
-    const resetSwipeVisuals = () => {
+    const resetSwipeVisuals = useCallback(() => {
         if (swipeFallbackTimerRef.current) {
             clearTimeout(swipeFallbackTimerRef.current);
             swipeFallbackTimerRef.current = null;
@@ -102,7 +102,15 @@ export const useFullViewGestures = ({
         requestAnimationFrame(() => {
             setSkipCoverTransition(false);
         });
-    };
+    }, [
+        cardAngle,
+        isCommittingSwipe,
+        isDraggingHorizontalSV,
+        pendingSwipeActiveRef,
+        pendingTargetIdRef,
+        resetPreviewRef,
+        setSkipCoverTransition,
+    ]);
 
     useEffect(() => {
         return () => {
@@ -127,7 +135,7 @@ export const useFullViewGestures = ({
                 cancelAnimationFrame(raf2);
             };
         }
-    }, [trackId]);
+    }, [trackId, resetSwipeVisuals]);
 
     const triggerHeavyHaptic = () => {
         try {

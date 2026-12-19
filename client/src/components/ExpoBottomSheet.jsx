@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useMemo, useRef } from "react";
-import BottomSheet from "@expo/ui/community/bottom-sheet";
+import { BottomSheet } from "@expo/ui/community/bottom-sheet";
 
 const DEFAULT_BACKGROUND_COLOR = "rgba(0, 0, 0, 0.8)";
 const CLOSE_FALLBACK_TIMEOUT_MS = 500;

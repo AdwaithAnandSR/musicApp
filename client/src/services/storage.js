@@ -35,7 +35,7 @@ const SMART_QUEUE_STORAGE_KEY = "smart_queue_enabled";
 export const getSmartQueueEnabled = () => {
     try {
         return storage.getBoolean(SMART_QUEUE_STORAGE_KEY) ?? false;
-    } catch (e) {
+    } catch (_e) {
         return false;
     }
 };
@@ -59,7 +59,7 @@ export const getRecentSearches = () => {
         return Array.isArray(parsed)
             ? parsed.filter((item) => typeof item === "string" && item.trim().length >= 2)
             : [];
-    } catch (e) {
+    } catch (_e) {
         return [];
     }
 };
@@ -75,7 +75,7 @@ export const saveRecentSearch = (query) => {
         const next = [cleaned, ...existing].slice(0, MAX_RECENT_SEARCHES);
         storage.set(RECENT_SEARCHES_KEY, JSON.stringify(next));
         return next;
-    } catch (e) {
+    } catch (_e) {
         return [];
     }
 };
@@ -90,7 +90,7 @@ export const removeRecentSearch = (query) => {
         );
         storage.set(RECENT_SEARCHES_KEY, JSON.stringify(next));
         return next;
-    } catch (e) {
+    } catch (_e) {
         return [];
     }
 };
@@ -117,7 +117,7 @@ export const getLastPlaybackSession = () => {
     try {
         const raw = storage.getString("last_playback_session");
         return raw ? JSON.parse(raw) : null;
-    } catch (e) {
+    } catch (_e) {
         return null;
     }
 };

@@ -41,38 +41,38 @@ const Youtube = () => {
     const [cookies, setCookies] = useState("");
     const [isLoading, setIsLoading] = useState(false);
 
-    const handleBackPress = () => {
-        if (isModalVisible) {
-            setModalVisible(false);
-            return true;
-        }
-
-        // Strip domain and query parameters to check the path
-        const strippedUrl = currentUrl.replace(
-            /^https?:\/\/(www\.)?(m\.)?youtube\.com/,
-            ""
-        );
-        const path = strippedUrl.split("?")[0];
-        const isHome = path === "/" || path === "";
-
-        if (isHome || !canGoBack) {
-            Alert.alert("Exit YouTube", "Do you want to exit YouTube?", [
-                { text: "Cancel", style: "cancel" },
-                {
-                    text: "Exit",
-                    style: "destructive",
-                    onPress: () => router.back()
-                }
-            ]);
-            return true; // prevent default back action
-        } else {
-            webviewRef.current?.goBack();
-            return true;
-        }
-    };
-
     // Handle physical Android hardware back button
     useEffect(() => {
+        const handleBackPress = () => {
+            if (isModalVisible) {
+                setModalVisible(false);
+                return true;
+            }
+
+            // Strip domain and query parameters to check the path
+            const strippedUrl = currentUrl.replace(
+                /^https?:\/\/(www\.)?(m\.)?youtube\.com/,
+                ""
+            );
+            const path = strippedUrl.split("?")[0];
+            const isHome = path === "/" || path === "";
+
+            if (isHome || !canGoBack) {
+                Alert.alert("Exit YouTube", "Do you want to exit YouTube?", [
+                    { text: "Cancel", style: "cancel" },
+                    {
+                        text: "Exit",
+                        style: "destructive",
+                        onPress: () => router.back()
+                    }
+                ]);
+                return true; // prevent default back action
+            } else {
+                webviewRef.current?.goBack();
+                return true;
+            }
+        };
+
         const backHandler = BackHandler.addEventListener(
             "hardwareBackPress",
             handleBackPress

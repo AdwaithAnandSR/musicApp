@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from "react";
+import { useCallback, useRef, useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Animated, {
   runOnJS,
@@ -103,10 +103,10 @@ const PlaylistSongsScreen = () => {
   const tabBarScroll = useTabBarScrollHandler();
   const onScroll = useComposedEventHandler([listScroll, tabBarScroll]);
 
-  const resetPagingGuards = () => {
+  const resetPagingGuards = useCallback(() => {
     hasUserScrolled.set(false);
     endReachedLocked.set(false);
-  };
+  }, [hasUserScrolled, endReachedLocked]);
 
   const flashListRef = useRef(null);
   const {
@@ -421,7 +421,7 @@ const PlaylistSongsScreen = () => {
 
   useEffect(() => {
     resetPagingGuards();
-  }, [debouncedSearch]);
+  }, [debouncedSearch, resetPagingGuards]);
 
   useEffect(() => {
     if (!isFetchingNextPage) endReachedLocked.set(false);

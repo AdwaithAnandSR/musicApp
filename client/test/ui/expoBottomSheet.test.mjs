@@ -182,6 +182,7 @@ test("ExpoBottomSheet bridges declarative visible state, native close animation,
     "react/compiler-runtime": harness.compilerRuntime,
     "react/jsx-runtime": jsxRuntimeStub,
     "@expo/ui/community/bottom-sheet": {
+      BottomSheet: BottomSheetStub,
       default: BottomSheetStub,
     },
   });
@@ -369,6 +370,7 @@ test("useFullViewGestures opens PlaylistBottomSheet on upward swipe/flick and bl
 
   const mod = await loadPlayerModule(gesturesPath, {
     react: {
+      useCallback: (fn) => fn,
       useEffect: () => {},
       useRef: (initial) => ({ current: initial }),
     },

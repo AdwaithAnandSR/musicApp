@@ -152,7 +152,7 @@ const getMeta = async () => {
                     buildLookupMap(cachedMeta);
                     return cachedMeta;
                 }
-            } catch (e) {}
+            } catch {}
         }
 
         const file = getMetaFile();
@@ -169,7 +169,7 @@ const getMeta = async () => {
             if (repaired) {
                 await file.write(JSON.stringify(cachedMeta));
             }
-        } catch (e) {}
+        } catch {}
         return cachedMeta;
     } catch (e) {
         console.log("Error loading meta from file, attempting MMKV fallback:", e);
@@ -181,7 +181,7 @@ const getMeta = async () => {
                 buildLookupMap(cachedMeta);
                 return cachedMeta;
             }
-        } catch (err) {}
+        } catch {}
         cachedMeta = { playlists: {}, songs: {} };
         return cachedMeta;
     }
@@ -295,7 +295,7 @@ export const deleteDownloadedPlaylist = async playlistId => {
             if (task) {
                 try {
                     await task.cancelAsync();
-                } catch (e) {}
+                } catch {}
             }
             storage.delete(`download_task_${pid}:${songId}`);
         }
@@ -342,22 +342,22 @@ export const deleteDownloadedPlaylist = async playlistId => {
                             new File(targetDir, fileName).delete();
                             const extensions = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
                             for (const ext of extensions) {
-                                try { new File(targetDir, `${songId}_cover.${ext}`).delete(); } catch(e){}
+                                try { new File(targetDir, `${songId}_cover.${ext}`).delete(); } catch {}
                             }
                             const videoExts = ['mp4', 'webm', 'mov'];
                             for (const ext of videoExts) {
-                                try { new File(targetDir, `${songId}_video.${ext}`).delete(); } catch(e){}
+                                try { new File(targetDir, `${songId}_video.${ext}`).delete(); } catch {}
                             }
-                            try { new File(targetDir, `${songId}_lyrics.json`).delete(); } catch(e){}
-                        } catch(e) {}
+                            try { new File(targetDir, `${songId}_lyrics.json`).delete(); } catch {}
+                        } catch {}
                     }
                 }
 
                 if (playlistDirSafeToDelete && playlistDir.exists) {
                     playlistDir.delete();
                 } else if (playlistDir.exists) {
-                    try { new File(playlistDir, 'playlist_cover.jpg').delete(); } catch(e){}
-                    try { new File(playlistDir, 'playlist_cover.png').delete(); } catch(e){}
+                    try { new File(playlistDir, 'playlist_cover.jpg').delete(); } catch {}
+                    try { new File(playlistDir, 'playlist_cover.png').delete(); } catch {}
                 }
 
                 delete meta.playlists[cleanId];
@@ -373,7 +373,7 @@ export const deleteDownloadedPlaylist = async playlistId => {
                     if (usePlayer.getState().onLocalSongDeleted) {
                         usePlayer.getState().onLocalSongDeleted();
                     }
-                } catch (e) {}
+                } catch {}
             } catch (e) {
                 console.log("Failed to clear playlist meta:", e);
             }
@@ -416,15 +416,15 @@ export const deleteDownloadedSong = async (playlistId, songId) => {
             const extensions = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
             for (const ext of extensions) {
                 const coverFile = new File(targetDir, `${songId}_cover.${ext}`);
-                if (coverFile.exists) { try { coverFile.delete(); } catch(e) {} }
+                if (coverFile.exists) { try { coverFile.delete(); } catch {} }
             }
             const videoExtensions = ['mp4', 'webm', 'mov'];
             for (const ext of videoExtensions) {
                 const videoFile = new File(targetDir, `${songId}_video.${ext}`);
-                if (videoFile.exists) { try { videoFile.delete(); } catch(e) {} }
+                if (videoFile.exists) { try { videoFile.delete(); } catch {} }
             }
             const lyricsFile = new File(targetDir, `${songId}_lyrics.json`);
-            if (lyricsFile.exists) { try { lyricsFile.delete(); } catch(e) {} }
+            if (lyricsFile.exists) { try { lyricsFile.delete(); } catch {} }
         }
     } catch (e) {
         console.log("Failed to delete song file or cover:", e);
@@ -459,7 +459,7 @@ export const deleteDownloadedSong = async (playlistId, songId) => {
                     if (usePlayer.getState().onLocalSongDeleted) {
                         usePlayer.getState().onLocalSongDeleted();
                     }
-                } catch (e) {}
+                } catch {}
             } catch (e) {
                 console.log("Failed to delete song meta:", e);
             }
@@ -477,12 +477,10 @@ export const downloadSongToLocal = async (song, playlistId, downloadVideo = fals
         // 1. Check if song already exists in any playlist
         const meta = await getMeta();
         let existingSong = null;
-        let existingPlaylistId = null;
         for (const pId in meta.songs) {
             const found = meta.songs[pId].find(s => (s.id || s._id) === songId);
             if (found && found.localUrl) {
                 existingSong = found;
-                existingPlaylistId = pId;
                 break;
             }
         }
@@ -589,7 +587,7 @@ export const downloadSongToLocal = async (song, playlistId, downloadVideo = fals
             const ext = "mp3";
             const fileName = `${songId}.${ext}`;
             const file = new File(targetPlaylistDir, fileName);
-            if (file.exists) { try { file.delete(); } catch(e) {} }
+            if (file.exists) { try { file.delete(); } catch {} }
 
             const task = File.createDownloadTask(song.url, file, { onProgress: onAudioProgress });
             useDownloadStatus.setState(state => ({ downloadTasks: { ...state.downloadTasks, [taskKey]: task } }));
@@ -601,7 +599,7 @@ export const downloadSongToLocal = async (song, playlistId, downloadVideo = fals
                 localAudioUrl = file.uri;
             } catch (err) {
                 console.log("Task download error:", err);
-                if (file.exists) { try { file.delete(); } catch(e) {} }
+                if (file.exists) { try { file.delete(); } catch {} }
             }
 
             const coverUrl = song.cover || song.artwork;
@@ -615,7 +613,7 @@ export const downloadSongToLocal = async (song, playlistId, downloadVideo = fals
                     }
                     const coverFileName = `${songId}_cover.${coverExt}`;
                     const coverFile = new File(targetPlaylistDir, coverFileName);
-                    if (coverFile.exists) { try { coverFile.delete(); } catch(e) {} }
+                    if (coverFile.exists) { try { coverFile.delete(); } catch {} }
                     const coverTask = File.createDownloadTask(coverUrl, coverFile);
                     await coverTask.downloadAsync();
                     localCoverUrl = coverFile.uri;
@@ -637,7 +635,7 @@ export const downloadSongToLocal = async (song, playlistId, downloadVideo = fals
                 }
                 const videoFileName = `${songId}_video.${videoExt}`;
                 const videoFile = new File(targetPlaylistDir, videoFileName);
-                if (videoFile.exists) { try { videoFile.delete(); } catch(e) {} }
+                if (videoFile.exists) { try { videoFile.delete(); } catch {} }
 
                 const videoTask = File.createDownloadTask(song.videoUrl, videoFile, { onProgress: onVideoProgress });
                 useDownloadStatus.setState(state => ({ downloadTasks: { ...state.downloadTasks, [taskKey]: videoTask } }));
@@ -659,7 +657,7 @@ export const downloadSongToLocal = async (song, playlistId, downloadVideo = fals
                                 }
                             }
                             if (changed) await saveMeta(freshMeta);
-                        } catch(e) {}
+                        } catch {}
                     });
                 }
             } catch (e) {
@@ -689,14 +687,14 @@ export const downloadSongToLocal = async (song, playlistId, downloadVideo = fals
                         try {
                             const { getLyricsForTrack } = require("../lyricsService.js");
                             lyricsData = await getLyricsForTrack(song);
-                        } catch (e) {}
+                        } catch {}
                     }
 
                     if (lyricsData && (lyricsData.lyrics?.length || lyricsData.lyricsAsText?.length)) {
                         await lyricsFile.write(JSON.stringify(lyricsData));
                     }
                 }
-            } catch (e) {}
+            } catch {}
         }
 
         const totalBytes =

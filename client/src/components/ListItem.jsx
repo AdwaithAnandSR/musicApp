@@ -1,11 +1,9 @@
 import {
   View,
-  Text,
   Dimensions,
   TouchableOpacity,
   StyleSheet,
 } from "react-native";
-import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { Image } from "expo-image";
 
 import DownloadProgressText from "@components/listItem/DownloadProgressText.jsx";
@@ -21,25 +19,6 @@ import {
 import { usePlayer } from "../store/player.js";
 
 const { width: vw } = Dimensions.get("window");
-
-// Isolated leaf subscriber: only this button re-renders when selection count toggles.
-const MoreOptionsButton = ({ onOpen }) => {
-  const isSelecting = useMultiSelect((state) => state.selectedSongs.length > 0);
-  if (isSelecting) return null;
-
-  return (
-    <TouchableOpacity
-      onPress={onOpen}
-      activeOpacity={0.6}
-      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-      accessibilityRole="button"
-      accessibilityLabel="Song options"
-      style={styles.moreBtn}
-    >
-      <Ionicons name="ellipsis-vertical" size={18} color="#94a3b8" />
-    </TouchableOpacity>
-  );
-};
 
 const ListItem = ({
   item,

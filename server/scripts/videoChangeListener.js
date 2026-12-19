@@ -1,4 +1,3 @@
-import mongoose from "mongoose";
 import Music from "../models/musics.js";
 import { processVideoDownload } from "../utils/videoDownloader.js";
 import { isVideoDownloadBlocked, logVideoDownload } from "../utils/videoCredits.js";

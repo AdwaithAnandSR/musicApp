@@ -21,13 +21,13 @@ export interface MusicWidgetProps {
   timerLabel?: string;
   randomActiveColor?: string;
   widgetView?: "controls" | "playlists" | "songs";
-  downloadedPlaylists?: Array<{ id: string; name: string }>;
+  downloadedPlaylists?: { id: string; name: string }[];
   selectedPlaylistName?: string;
-  downloadedSongs?: Array<{
+  downloadedSongs?: {
     id: string;
     title: string;
     isPlaying: boolean;
-  }>;
+  }[];
   hasMoreSongs?: boolean;
   isLoadingMore?: boolean;
   isLoadingInitial?: boolean;

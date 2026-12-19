@@ -1059,7 +1059,7 @@ async function resolveMatchedPlaylist(
       const parsed = JSON.parse(storedRaw);
       if (Array.isArray(parsed)) mmkvList = parsed;
     }
-  } catch (_) {}
+  } catch {}
 
   const cachedRemoteCandidates = toRemotePlaylistCandidates([
     ...cachedList,

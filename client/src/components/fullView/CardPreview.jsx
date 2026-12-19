@@ -58,7 +58,6 @@ import {
   TITLE_FONT_SIZE,
   TITLE_LINE_HEIGHT,
   TITLE_ROW_GAP,
-  TITLE_ROW_MARGIN_TOP,
   TITLE_VIDEO_ICON_SIZE,
   TITLE_WRAPPER_HEIGHT,
   formatTrackTime,
@@ -91,7 +90,7 @@ const FullViewCardPreview = ({ track, colors, repeatMode, cardAngle }) => {
     (track?.colors && Object.keys(track.colors).length > 0
       ? track.colors
       : null);
-  const { topColor, lightColor, accentColor, lightVibrant } =
+  const { topColor, lightColor, accentColor } =
     deriveTrackTheme(resolvedColors);
 
   const activeLyricColor = lightColor ?? "rgb(246,7,135)";

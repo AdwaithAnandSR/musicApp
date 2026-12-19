@@ -9,18 +9,4 @@ const queryClient = new QueryClient({
     }
 });
 
-// queryClient.getQueryCache().subscribe(event => {
-//     if (event.type !== "updated") return;
-
-//     const { currentPlaylistId } = usePlayer.getState();
-//     if (event.query.queryKey[0] !== currentPlaylistId) return;
-
-//     const pages = event.query.state.data?.pages;
-//     if (!pages) return;
-
-//     const lastPage = pages[pages.length - 1];
-//     console.log("automatic queue append: ", lastPage);
-//     usePlayer.getState().appendToQueue(lastPage.songs);
-// });
-
 export default queryClient;

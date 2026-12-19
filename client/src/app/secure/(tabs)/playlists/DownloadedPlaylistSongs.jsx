@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { View, StyleSheet, Alert } from "react-native";
 import Animated, {
   useAnimatedScrollHandler,
@@ -81,7 +81,7 @@ const DownloadedPlaylistSongs = () => {
   // De-duplicates concurrent loads for the same playlist. Never rejects:
   // errors are logged here, so callers (effects, focus, refresh) are safe.
   const loadPromiseRef = useRef(null);
-  const loadSongs = () => {
+  const loadSongs = useCallback(() => {
     if (!playlistId) return Promise.resolve();
     if (loadPromiseRef.current?.playlistId === playlistId) {
       return loadPromiseRef.current.promise;
@@ -104,7 +104,7 @@ const DownloadedPlaylistSongs = () => {
     })();
     loadPromiseRef.current = request;
     return request.promise;
-  };
+  }, [playlistId]);
 
   // Load on screen focus. React Compiler keeps this callback stable, so it
   // runs on focus only (no useCallback needed).
@@ -126,7 +126,7 @@ const DownloadedPlaylistSongs = () => {
     }
     lastSyncRef.current = { downloadVersion, playlistId };
     loadSongs();
-  }, [downloadVersion, playlistId]);
+  }, [downloadVersion, playlistId, loadSongs]);
 
   // Songs being downloaded: show additions immediately during render; on
   // removals (a song finished), reload first so it doesn't flicker out and back in.
@@ -146,7 +146,7 @@ const DownloadedPlaylistSongs = () => {
     return () => {
       isMounted = false;
     };
-  }, [downloadingPlaylistSongs, syncedDownloading, playlistId]);
+  }, [downloadingPlaylistSongs, syncedDownloading, playlistId, loadSongs]);
 
   useEffect(() => () => clearTimeout(searchTimeout.current), []);
 

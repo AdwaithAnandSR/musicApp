@@ -71,7 +71,7 @@ const SleepTimerPopup = ({
         } else {
             popupScale.value = withTiming(0, { duration: 100 });
         }
-    }, [visible]);
+    }, [visible, popupScale]);
 
     useEffect(() => {
         if (!visible) return;
@@ -86,7 +86,7 @@ const SleepTimerPopup = ({
             onBackPress
         );
         return () => subscription.remove();
-    }, [visible]);
+    }, [visible, onClose, popupScale]);
 
     const popupAnimatedStyle = useAnimatedStyle(() => {
         "worklet";

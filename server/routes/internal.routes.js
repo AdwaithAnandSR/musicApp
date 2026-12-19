@@ -1,6 +1,5 @@
 import express from "express";
 import fs from "fs";
-import path from "path";
 import musicModel from "../models/musics.js";
 import { logVideoDownload } from "../utils/videoCredits.js";
 

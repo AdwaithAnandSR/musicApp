@@ -1,10 +1,7 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { View } from "react-native";
 import Animated, {
-  Extrapolation,
-  interpolate,
   useAnimatedScrollHandler,
-  useAnimatedStyle,
   useComposedEventHandler,
   useSharedValue,
 } from "react-native-reanimated";

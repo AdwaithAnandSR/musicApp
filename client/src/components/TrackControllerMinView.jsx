@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { Image } from "expo-image";
 
@@ -24,7 +23,6 @@ const { height: vh, width: vw } = Dimensions.get("window");
 
 const IMG_SIZE = Math.max(42, vh * 0.056);
 const IMG_RADIUS = 12;
-const BASE_TAB_BAR_OFFSET = 82;
 
 // Isolated leaf subscriber: only updates at 2Hz progress ticks.
 const MiniProgressBar = ({ barColor }) => {

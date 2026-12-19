@@ -69,7 +69,7 @@ export const downloadSongsToTarget = async ({
             downloadVideo,
         );
         Toast.show("Download Complete!", "success");
-    } catch (e) {
+    } catch (_e) {
         Toast.show("Download Failed", "error");
     }
 };
@@ -132,7 +132,7 @@ export const downloadPendingPlaylistSongs = async ({
             downloadVideo,
         );
         Toast.show("Download Complete!", "success");
-    } catch (error) {
+    } catch (_error) {
         Toast.show("Download Failed", "error");
     }
 };

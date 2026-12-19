@@ -19,8 +19,6 @@ import Animated, {
   withSequence,
 } from "react-native-reanimated";
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
 import ExpoBottomSheet from "@components/ExpoBottomSheet.jsx";
 import Toast from "@services/Toast.js";
 import { usePlayer } from "@store/player";
@@ -31,6 +29,8 @@ import {
   formatRecommendedArtist,
   pickHighlightedRecommendation,
 } from "./fullViewLayout.js";
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 const EMPTY_ARRAY = [];
 const DEFAULT_ARTWORK = require("@assets/images/images.jpeg");

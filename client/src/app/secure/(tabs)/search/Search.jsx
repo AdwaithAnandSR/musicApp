@@ -32,9 +32,9 @@ import {
   getRecentSearches,
   removeRecentSearch,
   saveRecentSearch,
+  storage,
 } from "@services/storage.js";
 import { useAppStatus, useMultiSelect } from "@store/appState.store.js";
-import { storage } from "@services/storage.js";
 import {
   getDownloadedPlaylists,
   getDownloadedSongs,

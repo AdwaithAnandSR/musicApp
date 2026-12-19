@@ -16,7 +16,7 @@ import {
 import { usePlayer } from "@store/player";
 import { getAdjacentTracks } from "@utils/playlistUtils.js";
 
-const { height: vh, width: vw } = Dimensions.get("window");
+const { height: vh } = Dimensions.get("window");
 
 const SwipeUnderlayCard = ({
   cardAngle,

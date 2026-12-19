@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { View, StyleSheet } from "react-native";
 import Animated, {
   useAnimatedScrollHandler,
@@ -62,10 +62,10 @@ const ArtistsPlaylists = () => {
   const tabBarScroll = useTabBarScrollHandler();
   const onScroll = useComposedEventHandler([listScroll, tabBarScroll]);
 
-  const resetPagingGuards = () => {
+  const resetPagingGuards = useCallback(() => {
     hasUserScrolled.set(false);
     endReachedLocked.set(false);
-  };
+  }, [hasUserScrolled, endReachedLocked]);
 
   // DockedSearchBar is uncontrolled, so the typed text doesn't need to live
   // in state: typing no longer re-renders the screen, only the debounced
@@ -88,7 +88,7 @@ const ArtistsPlaylists = () => {
 
   useEffect(() => {
     resetPagingGuards();
-  }, [debouncedSearch]);
+  }, [debouncedSearch, resetPagingGuards]);
 
   const {
     data,
