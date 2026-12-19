@@ -8,6 +8,12 @@ import Animated, {
   interpolate,
   useAnimatedStyle,
 } from "react-native-reanimated";
+import {
+  Canvas,
+  Text as SkiaText,
+  LinearGradient,
+  vec,
+} from "@shopify/react-native-skia";
 
 import AccountMenuButton from "@components/AccountMenuButton.jsx";
 import PlaylistActionBar from "@components/listHeader/PlaylistActionBar.jsx";
@@ -53,13 +59,15 @@ const HeaderTitle = ({ title, onPress, onLongPress, onLayout }) => (
     onLongPress={onLongPress}
     onLayout={onLayout}
   >
-    <Text
-      numberOfLines={2}
-      adjustsFontSizeToFit
-      style={[styles.headerText, styles.headerTextFlex]}
-    >
-      {title + " "}
-    </Text>
+    <Canvas style={{ flex: 1 }}>
+      <SkiaText text={title} style={[styles.headerText, styles.headerTextFlex]}>
+        <LinearGradient
+          start={vec(0, 0)}
+          end={vec(300, 0)}
+          colors={["#C4B5FD", "#E9E4F5"]}
+        />
+      </SkiaText>
+    </Canvas>
   </TouchableOpacity>
 );
 
