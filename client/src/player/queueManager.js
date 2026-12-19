@@ -24,7 +24,11 @@ import {
 const LOCAL_PAGE_SIZE = 20;
 const SMART_SUGGESTIONS_CACHE_LIMIT = 40;
 const RECENTLY_PLAYED_LIMIT = 150;
+const PREFETCH_RETRY_DELAYS_MS = [2000, 5000, 15000];
+const TRANSITION_SIDE_EFFECT_DEBOUNCE_MS = 180;
 const pendingPageFetches = new WeakMap();
+const prefetchRetryState = new WeakMap();
+const pendingAppendPromises = new Map();
 const pendingPlayNextAdds = new Set();
 const recentlyPlayedIds = [];
 const recentlyPlayedSet = new Set();
@@ -32,6 +36,59 @@ const exhaustedSuggestedSeeds = new Set();
 const smartSuggestionsCache = new Map();
 const pendingSuggestionFetches = new Map();
 let pendingAutoAdvance = null;
+let postAppendSkipTarget = null;
+let pendingTransitionEffectsTimer = null;
+
+const hasPendingQueueAppend = (playlistId) => {
+  if (!playlistId) return false;
+  const pending = pendingAppendPromises.get(playlistId);
+  return Boolean(pending && pending.size > 0);
+};
+
+const trackPendingQueueAppend = (playlistId, promise) => {
+  if (!playlistId || !promise) return;
+  let pending = pendingAppendPromises.get(playlistId);
+  if (!pending) {
+    pending = new Set();
+    pendingAppendPromises.set(playlistId, pending);
+  }
+  pending.add(promise);
+  const cleanup = () => {
+    const current = pendingAppendPromises.get(playlistId);
+    if (!current) return;
+    current.delete(promise);
+    if (current.size === 0) {
+      pendingAppendPromises.delete(playlistId);
+    }
+  };
+  promise.then(cleanup, cleanup);
+};
+
+const waitForPendingQueueAppends = async (playlistId) => {
+  while (hasPendingQueueAppend(playlistId)) {
+    const batch = Array.from(pendingAppendPromises.get(playlistId) || []);
+    if (!batch.length) break;
+    await Promise.allSettled(batch);
+  }
+};
+
+const clearPrefetchRetry = (controller) => {
+  if (!controller) return;
+  const retry = prefetchRetryState.get(controller);
+  if (retry?.timer != null && typeof clearTimeout === "function") {
+    clearTimeout(retry.timer);
+  }
+  prefetchRetryState.delete(controller);
+};
+
+const clearPendingTransitionEffects = () => {
+  if (pendingTransitionEffectsTimer !== null) {
+    if (typeof clearTimeout === "function") {
+      clearTimeout(pendingTransitionEffectsTimer);
+    }
+    pendingTransitionEffectsTimer = null;
+  }
+};
 
 const createAdvanceContext = (state) => ({
   seqId: state?._playSeqId ?? null,
@@ -70,6 +127,8 @@ export const recordRecentlyPlayedId = (trackOrId) => {
 export const getRecentlyPlayedIds = () => [...recentlyPlayedIds];
 
 export const clearSmartQueueTracking = () => {
+  clearPendingTransitionEffects();
+  pendingAppendPromises.clear();
   pendingPlayNextAdds.clear();
   recentlyPlayedIds.length = 0;
   recentlyPlayedSet.clear();
@@ -77,11 +136,14 @@ export const clearSmartQueueTracking = () => {
   smartSuggestionsCache.clear();
   pendingSuggestionFetches.clear();
   pendingAutoAdvance = null;
+  postAppendSkipTarget = null;
 };
 
 export const resetTransientSmartQueueState = () => {
+  clearPendingTransitionEffects();
   exhaustedSuggestedSeeds.clear();
   pendingAutoAdvance = null;
+  postAppendSkipTarget = null;
 };
 
 const hasActivePlaybackSession = (state) => {
@@ -139,6 +201,7 @@ export const getEffectiveLoopMode = ({
   if (repeatMode === "queue") {
     const controller = playlistControllers[currentPlaylistId];
     if (controller && controller.getHasNextPage()) return "none";
+    if (hasPendingQueueAppend(currentPlaylistId)) return "none";
 
     if (isLocalPlaylist && currentPlaylistId) {
       const actualId = String(currentPlaylistId).replace(/^local-/, "");
@@ -783,9 +846,54 @@ export const prefetchNextPageIfNeeded = (
     !controller.getIsFetchingNextPage() &&
     state.queue.length - currentIndex <= 3
   ) {
-    fetchNextPageOnce(controller).catch((e) => {
-      console.error("Pagination prefetch error:", e);
-    });
+    const playlistId = state.currentPlaylistId;
+    const prevRetry = prefetchRetryState.get(controller);
+    if (prevRetry?.timer != null && typeof clearTimeout === "function") {
+      clearTimeout(prevRetry.timer);
+      prevRetry.timer = null;
+    }
+    const attempts = prevRetry?.attempts ?? 0;
+
+    fetchNextPageOnce(controller).then(
+      () => {
+        clearPrefetchRetry(controller);
+      },
+      (e) => {
+        console.error("Pagination prefetch error:", e);
+        const getLatestState = smartQueueHelpers?.getState;
+        if (
+          typeof setTimeout !== "function" ||
+          typeof getLatestState !== "function" ||
+          attempts >= PREFETCH_RETRY_DELAYS_MS.length
+        ) {
+          return;
+        }
+        const delayMs = PREFETCH_RETRY_DELAYS_MS[attempts];
+        const nextEntry = { attempts: attempts + 1, timer: null };
+        prefetchRetryState.set(controller, nextEntry);
+        nextEntry.timer = setTimeout(() => {
+          if (prefetchRetryState.get(controller) !== nextEntry) return;
+          nextEntry.timer = null;
+          const fresh = getLatestState();
+          if (
+            !fresh ||
+            fresh.smartQueueEnabled === true ||
+            fresh.currentPlaylistId !== playlistId ||
+            fresh.playlistControllers?.[playlistId] !== controller ||
+            !controller.getHasNextPage() ||
+            controller.getIsFetchingNextPage() ||
+            fresh.queue.length - fresh.currentTrackIndex > 3
+          ) {
+            return;
+          }
+          prefetchNextPageIfNeeded(
+            fresh,
+            fresh.currentTrackIndex,
+            smartQueueHelpers,
+          );
+        }, delayMs);
+      },
+    );
   }
 };
 
@@ -804,34 +912,75 @@ export const appendTracksToQueue = async ({
   if (isRandom && seed !== randomSeed) return;
   if (!tracks || !tracks.length) return;
 
-  const resolvedNewTracks = await prepareAppendTracks(queue, tracks);
-  if (!resolvedNewTracks.length) return;
+  const runAppend = (async () => {
+    const resolvedNewTracks = await prepareAppendTracks(queue, tracks);
+    if (!resolvedNewTracks.length) return;
 
-  // Re-verify playlist identity and deduplicate against fresh queue after await
-  const fresh = getState();
+    // Re-verify playlist identity and deduplicate against fresh queue after await
+    const fresh = getState();
+    if (
+      fresh.currentPlaylistId !== currentPlaylistId ||
+      fresh.isRandomPlaylist !== isRandomPlaylist ||
+      (isRandom && fresh.randomSeed !== randomSeed)
+    ) {
+      return;
+    }
+    const freshIds = new Set(fresh.queue.map(getTrackId));
+    const uniqueTracks = resolvedNewTracks.filter(
+      (t) => !freshIds.has(getTrackId(t)),
+    );
+    if (!uniqueTracks.length) return;
+
+    exhaustedSuggestedSeeds.clear();
+
+    const boundaryIndex = fresh.queue.length;
+    const wasAtLoadedBoundary =
+      fresh.currentTrackIndex >= 0 &&
+      fresh.currentTrackIndex === boundaryIndex - 1 &&
+      (fresh.hasEnded || !fresh.isPlaying);
+
+    if (fresh.player && !fresh._isPlayNextNativePlayer) {
+      if (wasAtLoadedBoundary) {
+        postAppendSkipTarget = { player: fresh.player, index: boundaryIndex };
+      }
+      appendSources(fresh.player, uniqueTracks);
+    }
+
+    setState((state) => ({
+      queue: [...state.queue, ...uniqueTracks],
+    }));
+  })();
+
+  trackPendingQueueAppend(playlistId, runAppend);
+  try {
+    await runAppend;
+  } finally {
+    const latest = getState();
+    if (
+      latest.player &&
+      !latest._isPlayNextNativePlayer &&
+      latest.currentPlaylistId === currentPlaylistId &&
+      !hasPendingQueueAppend(currentPlaylistId)
+    ) {
+      setLoopMode(latest.player, getEffectiveLoopModeFn());
+    }
+  }
+
+  const latestAfterAppend = getState();
   if (
-    fresh.currentPlaylistId !== currentPlaylistId ||
-    fresh.isRandomPlaylist !== isRandomPlaylist ||
-    (isRandom && fresh.randomSeed !== randomSeed)
+    latestAfterAppend.currentPlaylistId === currentPlaylistId &&
+    !latestAfterAppend.smartQueueEnabled
   ) {
-    return;
+    prefetchNextPageIfNeeded(
+      latestAfterAppend,
+      latestAfterAppend.currentTrackIndex,
+      {
+        getState,
+        setState,
+        getEffectiveLoopModeFn,
+      },
+    );
   }
-  const freshIds = new Set(fresh.queue.map(getTrackId));
-  const uniqueTracks = resolvedNewTracks.filter(
-    (t) => !freshIds.has(getTrackId(t)),
-  );
-  if (!uniqueTracks.length) return;
-
-  exhaustedSuggestedSeeds.clear();
-
-  if (fresh.player && !fresh._isPlayNextNativePlayer) {
-    appendSources(fresh.player, uniqueTracks);
-    setLoopMode(fresh.player, getEffectiveLoopModeFn());
-  }
-
-  setState((state) => ({
-    queue: [...state.queue, ...uniqueTracks],
-  }));
 };
 
 export const advanceNextTrack = async ({
@@ -978,11 +1127,20 @@ export const advanceNextTrack = async ({
     const controller = playlistControllers?.[currentPlaylistId];
 
     if (nextIndex >= queue.length) {
-      if (controller && controller.getHasNextPage()) {
-        try {
-          await fetchNextPageOnce(controller);
-        } catch (e) {
-          console.error("Pagination error:", e);
+      if (
+        (controller && controller.getHasNextPage()) ||
+        hasPendingQueueAppend(currentPlaylistId)
+      ) {
+        if (controller && controller.getHasNextPage()) {
+          try {
+            await fetchNextPageOnce(controller);
+            clearPrefetchRetry(controller);
+          } catch (e) {
+            console.error("Pagination error:", e);
+          }
+        }
+        if (hasPendingQueueAppend(currentPlaylistId)) {
+          await waitForPendingQueueAppends(currentPlaylistId);
         }
         const fresh = getState();
 
@@ -1092,6 +1250,22 @@ export const advanceNextTrack = async ({
         resetShowLyrics: transitionCallbacks?.resetShowLyrics,
         updateWidget: transitionCallbacks?.updateWidget,
         loadTrackLyrics: transitionCallbacks?.loadTrackLyrics,
+        fetchSuggestedNext,
+        getEffectiveLoopModeFn,
+      });
+      return;
+    }
+
+    if (
+      postAppendSkipTarget &&
+      postAppendSkipTarget.player === player &&
+      postAppendSkipTarget.index === nextIndex
+    ) {
+      postAppendSkipTarget = null;
+      await playByIndex(nextIndex);
+      prefetchNextPageIfNeeded(getState(), nextIndex, {
+        getState,
+        setState,
         fetchSuggestedNext,
         getEffectiveLoopModeFn,
       });
@@ -1229,7 +1403,7 @@ const commitTrackTransition = ({
   getEffectiveLoopModeFn,
 }) => {
   const state = getState();
-  const { queue, currentPlaylistId } = state;
+  const { queue } = state;
   if (currentIndex < 0 || currentIndex >= queue.length) return;
   const nextTrack = queue[currentIndex];
   if (!nextTrack) return;
@@ -1242,6 +1416,14 @@ const commitTrackTransition = ({
     isSameMetadataTrackKey(currentIndex, nextTrack)
   ) {
     return;
+  }
+
+  if (
+    postAppendSkipTarget &&
+    postAppendSkipTarget.player === state.player &&
+    currentIndex >= postAppendSkipTarget.index
+  ) {
+    postAppendSkipTarget = null;
   }
 
   recordRecentlyPlayedId(nextTrackId);
@@ -1263,25 +1445,45 @@ const commitTrackTransition = ({
   });
   resetShowLyrics?.();
 
-  const { activated } = updateLockScreenMetadataIfChanged(
-    getState().player,
-    currentIndex,
-    nextTrack,
-    getState().isActiveForLockScreen,
-  );
-  if (activated) setState({ isActiveForLockScreen: true });
+  const runTransitionSideEffects = () => {
+    const latest = getState();
+    if (!latest?.player || latest.isStopped) return;
+    const latestIndex = latest.currentTrackIndex;
+    const latestTrack = latest.queue?.[latestIndex];
+    if (!latestTrack) return;
+    if (latest.currentTrackId !== getTrackId(latestTrack)) return;
 
-  updateWidget?.(nextTrack, getState().isPlaying);
-  loadTrackLyrics?.(nextTrack);
+    const { activated } = updateLockScreenMetadataIfChanged(
+      latest.player,
+      latestIndex,
+      latestTrack,
+      latest.isActiveForLockScreen,
+    );
+    if (activated) setState({ isActiveForLockScreen: true });
 
-  persistPlaybackSession({
-    playlistId: currentPlaylistId,
-    queue,
-    currentIndex,
-    isRandomPlaylist: getState().isRandomPlaylist,
-    randomSeed: getState().randomSeed,
-    isLocalPlaylist: getState().isLocalPlaylist,
-  });
+    updateWidget?.(latestTrack, latest.isPlaying);
+    loadTrackLyrics?.(latestTrack);
+
+    persistPlaybackSession({
+      playlistId: latest.currentPlaylistId,
+      queue: latest.queue,
+      currentIndex: latestIndex,
+      isRandomPlaylist: latest.isRandomPlaylist,
+      randomSeed: latest.randomSeed,
+      isLocalPlaylist: latest.isLocalPlaylist,
+    });
+  };
+
+  clearPendingTransitionEffects();
+  if (typeof setTimeout === "function") {
+    pendingTransitionEffectsTimer = setTimeout(() => {
+      pendingTransitionEffectsTimer = null;
+      runTransitionSideEffects();
+    }, TRANSITION_SIDE_EFFECT_DEBOUNCE_MS);
+  } else {
+    runTransitionSideEffects();
+  }
+
   prefetchNextPageIfNeeded(getState(), currentIndex, {
     getState,
     setState,

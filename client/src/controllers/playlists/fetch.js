@@ -57,7 +57,9 @@ export const getPlaylistSongs = async ({
 
         if (!search || !search.trim()) {
             const queueId = artistName ? `artist_${artistName}` : playlistId;
-            usePlayer.getState().appendToQueue(queueId, data?.musics ?? [], random, seed);
+            await usePlayer
+                .getState()
+                .appendToQueue(queueId, data?.musics ?? [], random, seed);
         }
 
         return data ?? { musics: [], nextCursor: null };

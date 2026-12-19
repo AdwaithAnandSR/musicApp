@@ -155,3 +155,55 @@ export const shuffleSongsWithSeed = (songs, seed = 0.5) => {
 
     return result;
 };
+
+/**
+ * Derives a deterministic per-page shuffle seed so loading page N never
+ * reshuffles pages 0..N-1. Page 0 preserves the base seed exactly.
+ */
+export const derivePageSeed = (seed = 0.5, pageIndex = 0) => {
+    const numeric = Number(seed);
+    const base = Number.isFinite(numeric) ? numeric : 0.5;
+    if (!pageIndex || pageIndex <= 0) return base;
+    const next = (base + pageIndex * 0.618033988749895) % 1;
+    return next > 0 ? next : 0.5;
+};
+
+/**
+ * Flattens smart-playlist pages, deduplicating globally by ID. When shuffled,
+ * each page's unique slice is shuffled deterministically in isolation so
+ * previously loaded indices remain stable and match queue appends.
+ */
+export const buildSmartVirtualSongs = (
+    pages,
+    fallbackSongs = [],
+    { isRandom = false, seed = 0.5 } = {},
+) => {
+    const sourcePages =
+        Array.isArray(pages) && pages.length > 0
+            ? pages
+            : [{ songs: Array.isArray(fallbackSongs) ? fallbackSongs : [] }];
+
+    const seenIds = new Set();
+    const out = [];
+
+    for (let pageIdx = 0; pageIdx < sourcePages.length; pageIdx += 1) {
+        const pageSongs = sourcePages[pageIdx]?.songs;
+        if (!Array.isArray(pageSongs) || pageSongs.length === 0) continue;
+
+        const pageUnique = [];
+        for (const song of pageSongs) {
+            const id = song?.id || song?._id;
+            if (!id || seenIds.has(id)) continue;
+            seenIds.add(id);
+            pageUnique.push(song);
+        }
+        if (pageUnique.length === 0) continue;
+
+        const orderedPage = isRandom
+            ? shuffleSongsWithSeed(pageUnique, derivePageSeed(seed, pageIdx))
+            : pageUnique;
+        out.push(...orderedPage);
+    }
+
+    return out;
+};

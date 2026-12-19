@@ -32,7 +32,11 @@ import {
   getRecentlyAddedHeaderLabel,
   normalizeSongs,
 } from "@utils/playlistUtils.js";
-import { shuffleSongsWithSeed } from "@utils/smartSearchUtils.js";
+import {
+  buildSmartVirtualSongs,
+  derivePageSeed,
+  shuffleSongsWithSeed,
+} from "@utils/smartSearchUtils.js";
 
 import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/ListItem.jsx";
@@ -282,15 +286,17 @@ const PlaylistSongsScreen = () => {
 
   const initialSeedSignature = `${virtualBaseSongs.length}:${initialSmartNextOffset}:${initialSmartTotalCount ?? ""}:${initialSmartHasMore ? 1 : 0}`;
 
+  const smartQueryKey = [
+    "SMART_VIRTUAL_PLAYLIST",
+    computedPlaylistId,
+    resolvedSmartQuery,
+    resolvedSmartGroupId,
+    initialSeedSignature,
+  ];
+
   const smartVirtualQuery = useInfiniteQuery({
-    queryKey: [
-      "SMART_VIRTUAL_PLAYLIST",
-      computedPlaylistId,
-      resolvedSmartQuery,
-      resolvedSmartGroupId,
-      initialSeedSignature,
-    ],
-    queryFn: ({ pageParam, signal }) => {
+    queryKey: smartQueryKey,
+    queryFn: async ({ pageParam, signal }) => {
       const offset =
         pageParam &&
         typeof pageParam === "object" &&
@@ -303,7 +309,7 @@ const PlaylistSongsScreen = () => {
         typeof pageParam.page === "number"
           ? pageParam.page
           : 1;
-      return searchSongs({
+      const pageData = await searchSongs({
         query: resolvedSmartQuery,
         page,
         offset,
@@ -311,6 +317,48 @@ const PlaylistSongsScreen = () => {
         group: resolvedSmartGroupId,
         signal,
       });
+
+      const queueState = usePlayer.getState();
+      if (
+        queueState.currentPlaylistId === computedPlaylistId &&
+        Array.isArray(pageData?.songs) &&
+        pageData.songs.length > 0
+      ) {
+        const existingPages =
+          queryClient.getQueryData(smartQueryKey)?.pages || [];
+        const seenIds = new Set();
+        for (const existingPage of existingPages) {
+          for (const existingSong of existingPage?.songs || []) {
+            const id = songKey(existingSong);
+            if (id) seenIds.add(id);
+          }
+        }
+        const pageUnique = [];
+        for (const song of pageData.songs) {
+          const id = songKey(song);
+          if (!id || seenIds.has(id)) continue;
+          seenIds.add(id);
+          pageUnique.push(song);
+        }
+        if (pageUnique.length > 0) {
+          const pageRandom = Boolean(queueState.isRandomPlaylist);
+          const pageSeed = pageRandom ? queueState.randomSeed : null;
+          const pageTracks = pageRandom
+            ? shuffleSongsWithSeed(
+                pageUnique,
+                derivePageSeed(pageSeed, existingPages.length),
+              )
+            : pageUnique;
+          await queueState.appendToQueue(
+            computedPlaylistId,
+            pageTracks,
+            pageRandom,
+            pageSeed,
+          );
+        }
+      }
+
+      return pageData;
     },
     initialPageParam: { offset: 0 },
     initialData: isSmartVirtualPlaylist
@@ -344,32 +392,20 @@ const PlaylistSongsScreen = () => {
     refetchOnWindowFocus: false,
   });
 
-  let smartLoadedSongs = EMPTY_ARRAY;
-  if (isSmartVirtualPlaylist) {
-    const pages = smartVirtualQuery.data?.pages;
-    if (!pages) {
-      smartLoadedSongs = virtualBaseSongs;
-    } else {
-      const deduped = new Map();
-      for (const page of pages) {
-        for (const song of page?.songs || []) {
-          const id = songKey(song);
-          if (id && !deduped.has(id)) deduped.set(id, song);
-        }
-      }
-      smartLoadedSongs = Array.from(deduped.values());
-    }
-  }
-
-  const activeVirtualSongs = isSmartVirtualPlaylist
-    ? smartLoadedSongs
-    : virtualBaseSongs;
+  const smartLoadedSongs = isSmartVirtualPlaylist
+    ? buildSmartVirtualSongs(smartVirtualQuery.data?.pages, virtualBaseSongs, {
+        isRandom,
+        seed,
+      })
+    : EMPTY_ARRAY;
 
   const songs = !isVirtualPlaylist
     ? remoteSongs
-    : isRandom
-      ? shuffleSongsWithSeed(activeVirtualSongs, seed)
-      : activeVirtualSongs;
+    : isSmartVirtualPlaylist
+      ? smartLoadedSongs
+      : isRandom
+        ? shuffleSongsWithSeed(virtualBaseSongs, seed)
+        : virtualBaseSongs;
 
   // --- Unified paging state for whichever source is active ---
   const isLoading = isVirtualPlaylist ? false : isRemoteLoading;
@@ -386,19 +422,47 @@ const PlaylistSongsScreen = () => {
     ? smartVirtualQuery.isFetching
     : !isVirtualPlaylist && isRemoteFetching;
 
+  const lastSyncedVirtualRef = useRef({ key: null, signature: null });
+
   // Keep the player queue / cache in sync for virtual playlists.
   useEffect(() => {
     if (!isVirtualPlaylist || !computedPlaylistId) return;
     const targetKey = isRandom
       ? [computedPlaylistId, "random", seed]
       : [computedPlaylistId];
+    const keyId = `${computedPlaylistId}:${isRandom ? 1 : 0}:${isRandom ? seed : ""}`;
+    const signature = songs.map(songKey).join(",");
+
+    if (
+      lastSyncedVirtualRef.current.key === keyId &&
+      lastSyncedVirtualRef.current.signature === signature
+    ) {
+      return;
+    }
+    lastSyncedVirtualRef.current = { key: keyId, signature };
+
     queryClient.setQueryData(targetKey, {
       pages: [{ musics: songs, nextCursor: null }],
       pageParams: [null],
     });
-    usePlayer
-      .getState()
-      .appendToQueue(computedPlaylistId, songs, isRandom, seed);
+
+    const playerState = usePlayer.getState();
+    if (playerState.currentPlaylistId !== computedPlaylistId) return;
+    const existingIds = new Set(
+      playerState.queue.map((t) => t?._id || t?.id).filter(Boolean),
+    );
+    const unseenSongs = songs.filter((s) => {
+      const id = songKey(s);
+      return id && !existingIds.has(id);
+    });
+    if (unseenSongs.length > 0) {
+      playerState.appendToQueue(
+        computedPlaylistId,
+        unseenSongs,
+        isRandom,
+        seed,
+      );
+    }
   }, [isVirtualPlaylist, computedPlaylistId, isRandom, seed, songs]);
 
   // --- Search (DockedSearchBar is uncontrolled: only the debounced value
@@ -520,7 +584,13 @@ const PlaylistSongsScreen = () => {
     const newQueryKey = [computedPlaylistId, "random", newSeed];
 
     if (isVirtualPlaylist) {
-      const targetTracks = shuffleSongsWithSeed(activeVirtualSongs, newSeed);
+      const targetTracks = isSmartVirtualPlaylist
+        ? buildSmartVirtualSongs(
+            smartVirtualQuery.data?.pages,
+            virtualBaseSongs,
+            { isRandom: true, seed: newSeed },
+          )
+        : shuffleSongsWithSeed(virtualBaseSongs, newSeed);
       queryClient.setQueryData(newQueryKey, {
         pages: [{ musics: targetTracks, nextCursor: null }],
         pageParams: [null],

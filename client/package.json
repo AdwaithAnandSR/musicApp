@@ -77,5 +77,14 @@
   "overrides": {
     "zod-validation-error": "^4.0.0"
   },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-audio"
+        ]
+      }
+    }
+  },
   "private": true
 }
