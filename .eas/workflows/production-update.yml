@@ -1,0 +1,10 @@
+name: Production Android Update
+
+jobs:
+  update:
+    name: Android Update
+    type: update
+    params:
+      branch: production
+      platform: android
+
