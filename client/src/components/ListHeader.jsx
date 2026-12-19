@@ -13,6 +13,8 @@ import {
   Text as SkiaText,
   LinearGradient,
   vec,
+  matchFont,
+  Shadow
 } from "@shopify/react-native-skia";
 
 import AccountMenuButton from "@components/AccountMenuButton.jsx";
@@ -28,6 +30,12 @@ const HeaderBackButton = () => {
   if (isSelecting) return null;
 
   const top = Math.max(insets.top + 8, 36);
+
+  const headerFont = matchFont({
+    fontFamily: Platform.select({ ios: "Helvetica", default: "sans-serif" }),
+    fontSize: 50,
+    fontWeight: "bold",
+  });
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -59,13 +67,14 @@ const HeaderTitle = ({ title, onPress, onLongPress, onLayout }) => (
     onLongPress={onLongPress}
     onLayout={onLayout}
   >
-    <Canvas style={{ flex: 1 }}>
-      <SkiaText text={title} style={[styles.headerText, styles.headerTextFlex]}>
+    <Canvas style={{ width: "100%", height: 64 }}>
+      <SkiaText x={0} y={50} text={title ?? ""} font={headerFont}>
         <LinearGradient
           start={vec(0, 0)}
           end={vec(300, 0)}
           colors={["#C4B5FD", "#E9E4F5"]}
         />
+        <Shadow dx={3} dy={3} blur={5} color="rgba(0,0,0,1)" />
       </SkiaText>
     </Canvas>
   </TouchableOpacity>
