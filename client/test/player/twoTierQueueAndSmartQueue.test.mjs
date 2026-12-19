@@ -680,25 +680,35 @@ test("removeFromPlayNext and clearPlayNextQueue update playNextQueue and sync lo
   assert.equal(mod.clearPlayNextQueue(harness), false);
 });
 
-const createMockExpoAudio = ({ setAudioModeAsyncImpl } = {}) => {
+const createMockExpoAudio = ({
+  setAudioModeAsyncImpl,
+  replaceImpl,
+  exposePrototypeReplace = false,
+} = {}) => {
   const createdPlaylists = [];
   const createAudioPlaylist = ({ sources, loop, updateInterval }) => {
     const listeners = { playlistStatusUpdate: [], trackChanged: [] };
     const calls = {
       play: 0,
       pause: 0,
+      clear: 0,
+      add: [],
+      replace: [],
       skipTo: [],
       destroy: 0,
       clearLockScreenControls: 0,
       setActiveForLockScreen: [],
+      addedListeners: [],
       removedListeners: [],
     };
     const instance = {
-      sources,
+      initialSources: [...sources],
+      sources: [...sources],
       loop,
       updateInterval,
       calls,
       addListener: (event, cb) => {
+        calls.addedListeners.push(event);
         if (!listeners[event]) listeners[event] = [];
         listeners[event].push(cb);
         return {
@@ -718,6 +728,14 @@ const createMockExpoAudio = ({ setAudioModeAsyncImpl } = {}) => {
       pause: () => {
         calls.pause += 1;
       },
+      clear: () => {
+        calls.clear += 1;
+        instance.sources = [];
+      },
+      add: (source) => {
+        calls.add.push(source);
+        instance.sources.push(source);
+      },
       skipTo: (idx) => {
         calls.skipTo.push(idx);
       },
@@ -732,16 +750,35 @@ const createMockExpoAudio = ({ setAudioModeAsyncImpl } = {}) => {
       },
       updateLockScreenMetadata: noop,
     };
+    if (replaceImpl) {
+      instance.replace = (nextSources, startIndex = 0) => {
+        calls.replace.push({ count: nextSources.length, startIndex });
+        const result = replaceImpl(nextSources, startIndex, instance);
+        const kept =
+          typeof result?.trackCount === "number"
+            ? nextSources.slice(0, result.trackCount)
+            : nextSources;
+        instance.sources = [...kept];
+        return result;
+      };
+    }
     createdPlaylists.push(instance);
     return instance;
   };
 
+  const expoAudio = {
+    createAudioPlaylist,
+    setAudioModeAsync: setAudioModeAsyncImpl || (async () => {}),
+  };
+  if (exposePrototypeReplace) {
+    expoAudio.AudioModule = {
+      AudioPlaylist: { prototype: { replace: noop } },
+    };
+  }
+
   return {
     createdPlaylists,
-    expoAudio: {
-      createAudioPlaylist,
-      setAudioModeAsync: setAudioModeAsyncImpl || (async () => {}),
-    },
+    expoAudio,
   };
 };
 
@@ -951,10 +988,14 @@ test("rapid startPlaylistPlayback, aborted startups, and destroyAllPlaylistPlaye
     assert.ok(native.calls.pause >= 1);
     assert.ok(native.calls.clearLockScreenControls >= 1);
     assert.ok(native.calls.destroy >= 1);
-    assert.deepEqual(Array.from(native.calls.removedListeners).sort(), [
-      "playlistStatusUpdate",
-      "trackChanged",
-    ]);
+    assert.deepEqual(
+      Array.from(native.calls.removedListeners).sort(),
+      Array.from(native.calls.addedListeners).sort(),
+    );
+    assert.deepEqual(
+      Array.from(new Set(native.calls.removedListeners)).sort(),
+      ["playlistStatusUpdate", "trackChanged"],
+    );
   }
 
   createdPlaylists.at(-1).emit("playlistStatusUpdate", { currentIndex: 0, playing: true });
@@ -1054,4 +1095,101 @@ test("store clearPlayer cancels pending audio sessions, destroys all native play
   assert.equal(destroySingleCalls[0].player, mockPlayer);
   assert.equal(destroyAllCalls.length, 1);
   assert.equal(destroyAllCalls[0].cancelPending, true);
+});
+
+test("cold-start startPlaylistPlayback with patched replace() loads empty then replaces at initialIndex without skipTo", async () => {
+  const { createdPlaylists, expoAudio } = createMockExpoAudio({
+    exposePrototypeReplace: true,
+    replaceImpl: (sources, startIndex) => ({
+      trackCount: sources.length,
+      currentIndex: Math.min(Math.max(0, startIndex), sources.length - 1),
+    }),
+  });
+  const audioEngine = await loadPlayerModule(audioEnginePath, {
+    "expo-audio": expoAudio,
+  });
+
+  const tracks = [
+    { id: "a", title: "A", url: "https://a" },
+    { id: "b", title: "B", url: "https://b" },
+    { id: "c", title: "C", url: "https://c" },
+    { id: "d", title: "D", url: "https://d" },
+  ];
+
+  const result = await audioEngine.startPlaylistPlayback({
+    tracks,
+    initialIndex: 2,
+    track: tracks[2],
+    loopMode: "none",
+  });
+
+  assert.equal(result.started, true);
+  assert.equal(result.cancelled, false);
+  assert.equal(createdPlaylists.length, 1);
+  const native = createdPlaylists[0];
+  assert.equal(native.initialSources.length, 0);
+  assert.deepEqual(native.calls.replace, [{ count: 4, startIndex: 2 }]);
+  assert.deepEqual(Array.from(native.calls.skipTo), []);
+  assert.equal(native.calls.play, 1);
+  assert.equal(audioEngine.getLastNativeSourceCount(native), 4);
+});
+
+test("reuse replace() settles JS count and timeline expectations to native { trackCount, currentIndex } after dropped URI", async () => {
+  const { createdPlaylists, expoAudio } = createMockExpoAudio({
+    exposePrototypeReplace: true,
+    replaceImpl: (sources, startIndex) => {
+      // Simulate native dropping 1 invalid URI when 5 tracks are supplied
+      const actualCount = sources.length === 5 ? 4 : sources.length;
+      return {
+        trackCount: actualCount,
+        currentIndex: Math.min(Math.max(0, startIndex), actualCount - 1),
+      };
+    },
+  });
+  const audioEngine = await loadPlayerModule(audioEnginePath, {
+    "expo-audio": expoAudio,
+  });
+
+  const initialTracks = [
+    { id: "a", title: "A", url: "https://a" },
+    { id: "b", title: "B", url: "https://b" },
+  ];
+  await audioEngine.startPlaylistPlayback({
+    tracks: initialTracks,
+    initialIndex: 0,
+    track: initialTracks[0],
+    loopMode: "none",
+  });
+
+  const statusUpdates = [];
+  const nextTracks = [
+    { id: "1", title: "1", url: "https://1" },
+    { id: "2", title: "2", url: "https://2" },
+    { id: "3", title: "3", url: "https://3" },
+    { id: "4", title: "4", url: "https://4" },
+    { id: "5", title: "5", url: "https://5" },
+  ];
+  const reuseResult = await audioEngine.startPlaylistPlayback({
+    tracks: nextTracks,
+    initialIndex: 4,
+    track: nextTracks[4],
+    loopMode: "none",
+    onStatusUpdate: (status) => statusUpdates.push(status),
+  });
+
+  assert.equal(reuseResult.started, true);
+  assert.equal(createdPlaylists.length, 1);
+  const native = createdPlaylists[0];
+  assert.equal(audioEngine.getLastNativeSourceCount(native), 4);
+
+  native.emit("playlistStatusUpdate", {
+    trackCount: 4,
+    currentIndex: 3,
+    playing: true,
+    didJustFinish: false,
+  });
+  assert.equal(statusUpdates.length, 1);
+  assert.equal(statusUpdates[0].trackCount, 4);
+  assert.equal(statusUpdates[0].currentIndex, 3);
+  assert.equal(statusUpdates[0].playing, true);
 });
