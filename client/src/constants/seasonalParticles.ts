@@ -1,3 +1,24 @@
+export type RGBTuple = readonly [number, number, number];
+
+export interface SeasonalParticleConfig {
+  count: number;
+  speed: number;
+  swayFrequency: number;
+  haloBlur: number;
+  crystalBlur: number;
+  baseScale: number;
+  scaleRange: number;
+  baseSpeedPx: number;
+  driftXPx: number;
+  baseAlpha: number;
+  alphaRange: number;
+  primaryColor: RGBTuple;
+  secondaryColor: RGBTuple;
+  accentColor: RGBTuple;
+  accentMix: number;
+  rotateFactor: number;
+}
+
 /**
  * Constants for the active seasonal particle effect (Solstice Winter frost).
  * Edit values here to tune density, speed, sway, blur, or color tint.

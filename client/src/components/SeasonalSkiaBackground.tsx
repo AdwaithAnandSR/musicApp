@@ -33,7 +33,10 @@ import {
   SPRITE_SIZE,
   SPRITE_VARIANTS,
 } from "@constants/particleSprites";
-import { SEASONAL_PARTICLES } from "@constants/seasonalParticles";
+import {
+  SEASONAL_PARTICLES,
+  type SeasonalParticleConfig,
+} from "@constants/seasonalParticles";
 
 const SPRITE_SHEET_SIZE: SkSize = {
   width: SPRITE_SIZE * SPRITE_VARIANTS,
@@ -44,33 +47,16 @@ const SEED_STRIDE = 9;
 const PARTICLE_MARGIN = 48;
 const TIME_WRAP_SECONDS = 10000;
 
-const {
-  swayFrequency,
-  baseScale,
-  scaleRange,
-  baseSpeedPx,
-  driftXPx,
-  baseAlpha,
-  alphaRange,
-  primaryColor,
-  secondaryColor,
-  accentColor,
-  accentMix,
-  rotateFactor,
-} = SEASONAL_PARTICLES;
-
-const [PRIMARY_R, PRIMARY_G, PRIMARY_B] = primaryColor;
-const [SECONDARY_R, SECONDARY_G, SECONDARY_B] = secondaryColor;
-const [ACCENT_R, ACCENT_G, ACCENT_B] = accentColor;
-
 const SPRITE_CELL_RECTS = Array.from({ length: SPRITE_VARIANTS }, (_, idx) =>
   Skia.XYWHRect(idx * SPRITE_SIZE, 0, SPRITE_SIZE, SPRITE_SIZE),
 );
 
 export interface SeasonalSkiaBackgroundProps {
-  /** Number of particles (defaults to `SEASONAL_PARTICLES.count`). */
+  /** Optional particle config override (e.g., live preview in Theme Studio). */
+  config?: SeasonalParticleConfig;
+  /** Number of particles (defaults to `config.count` / `SEASONAL_PARTICLES.count`). */
   count?: number;
-  /** Speed multiplier (`>= 0`, defaults to `SEASONAL_PARTICLES.speed`). `0` freezes particles. */
+  /** Speed multiplier (`>= 0`, defaults to `config.speed` / `SEASONAL_PARTICLES.speed`). `0` freezes particles. */
   speed?: number;
   /** Extra styles applied to the outer container view. */
   style?: StyleProp<ViewStyle>;
@@ -136,6 +122,24 @@ interface SnowParticleAtlasProps {
   texture: SharedValue<SkImage | null>;
   elapsedTime: SharedValue<number>;
   canvasSize: SharedValue<SkSize>;
+  swayFrequency: number;
+  baseScale: number;
+  scaleRange: number;
+  baseSpeedPx: number;
+  driftXPx: number;
+  baseAlpha: number;
+  alphaRange: number;
+  primaryR: number;
+  primaryG: number;
+  primaryB: number;
+  secondaryR: number;
+  secondaryG: number;
+  secondaryB: number;
+  accentR: number;
+  accentG: number;
+  accentB: number;
+  accentMix: number;
+  rotateFactor: number;
 }
 
 function SnowParticleAtlas({
@@ -145,6 +149,24 @@ function SnowParticleAtlas({
   texture,
   elapsedTime,
   canvasSize,
+  swayFrequency,
+  baseScale,
+  scaleRange,
+  baseSpeedPx,
+  driftXPx,
+  baseAlpha,
+  alphaRange,
+  primaryR,
+  primaryG,
+  primaryB,
+  secondaryR,
+  secondaryG,
+  secondaryB,
+  accentR,
+  accentG,
+  accentB,
+  accentMix,
+  rotateFactor,
 }: SnowParticleAtlasProps) {
   // Skia's buffer hooks mutate items inside worklets and inspect `worklet.__closure`,
   // which can fail if React Compiler rewrites this function.
@@ -222,14 +244,14 @@ function SnowParticleAtlas({
       (baseAlpha + depth * alphaRange) * topFade * bottomFade * twinkle,
     );
 
-    const mixR = PRIMARY_R + (SECONDARY_R - PRIMARY_R) * colorMix;
-    const mixG = PRIMARY_G + (SECONDARY_G - PRIMARY_G) * colorMix;
-    const mixB = PRIMARY_B + (SECONDARY_B - PRIMARY_B) * colorMix;
+    const mixR = primaryR + (secondaryR - primaryR) * colorMix;
+    const mixG = primaryG + (secondaryG - primaryG) * colorMix;
+    const mixB = primaryB + (secondaryB - primaryB) * colorMix;
 
     const accMix = accentMix * (0.35 + colorMix * 0.65);
-    val[0] = clamp01(mixR + (ACCENT_R - mixR) * accMix);
-    val[1] = clamp01(mixG + (ACCENT_G - mixG) * accMix);
-    val[2] = clamp01(mixB + (ACCENT_B - mixB) * accMix);
+    val[0] = clamp01(mixR + (accentR - mixR) * accMix);
+    val[1] = clamp01(mixG + (accentG - mixG) * accMix);
+    val[2] = clamp01(mixB + (accentB - mixB) * accMix);
     val[3] = alpha;
   });
 
@@ -245,8 +267,9 @@ function SnowParticleAtlas({
 }
 
 export function SeasonalSkiaBackground({
-  count = SEASONAL_PARTICLES.count,
-  speed = SEASONAL_PARTICLES.speed,
+  config = SEASONAL_PARTICLES,
+  count,
+  speed,
   style,
   opaque = false,
   paused = false,
@@ -294,10 +317,15 @@ export function SeasonalSkiaBackground({
     };
   }, []);
 
-  const effectiveCount = Number.isFinite(count)
-    ? Math.max(0, Math.round(count))
+  const requestedCount = count ?? config.count;
+  const requestedSpeed = speed ?? config.speed;
+
+  const effectiveCount = Number.isFinite(requestedCount)
+    ? Math.max(0, Math.round(requestedCount))
     : 0;
-  const safeSpeed = Number.isFinite(speed) ? Math.max(0, speed) : 0;
+  const safeSpeed = Number.isFinite(requestedSpeed)
+    ? Math.max(0, requestedSpeed)
+    : 0;
 
   const seeds = createParticleSeeds(
     effectiveCount,
@@ -364,6 +392,24 @@ export function SeasonalSkiaBackground({
             texture={spriteTexture}
             elapsedTime={elapsedTime}
             canvasSize={canvasSize}
+            swayFrequency={config.swayFrequency}
+            baseScale={config.baseScale}
+            scaleRange={config.scaleRange}
+            baseSpeedPx={config.baseSpeedPx}
+            driftXPx={config.driftXPx}
+            baseAlpha={config.baseAlpha}
+            alphaRange={config.alphaRange}
+            primaryR={config.primaryColor[0]}
+            primaryG={config.primaryColor[1]}
+            primaryB={config.primaryColor[2]}
+            secondaryR={config.secondaryColor[0]}
+            secondaryG={config.secondaryColor[1]}
+            secondaryB={config.secondaryColor[2]}
+            accentR={config.accentColor[0]}
+            accentG={config.accentColor[1]}
+            accentB={config.accentColor[2]}
+            accentMix={config.accentMix}
+            rotateFactor={config.rotateFactor}
           />
         )}
       </Canvas>

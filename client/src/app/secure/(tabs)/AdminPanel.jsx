@@ -123,6 +123,15 @@ const AdminPanel = () => {
           <Text style={styles.headerTitle}>Admin Panel</Text>
           <View style={styles.headerActions}>
             <TouchableOpacity
+              style={styles.studioBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Open Theme Studio"
+              onPress={() => router.push("/secure/others/ThemeStudio")}
+            >
+              <Ionicons name="sparkles-outline" size={14} color="#00E5FF" />
+              <Text style={styles.studioBtnText}>Theme Studio</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
               style={styles.youtubeBtn}
               onPress={() => router.push("/secure/others/SongMetadata")}
             >
@@ -233,7 +242,24 @@ const styles = StyleSheet.create({
   },
   headerActions: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 8,
+  },
+  studioBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(0, 229, 255, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(0, 229, 255, 0.45)",
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  studioBtnText: {
+    color: "#e0faff",
+    fontWeight: "bold",
+    fontSize: 12,
   },
   headerTitle: {
     color: PINK,

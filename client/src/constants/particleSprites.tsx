@@ -13,7 +13,7 @@ export const SPRITE_SIZE = 64;
 export const SPRITE_HALF = SPRITE_SIZE / 2;
 export const SPRITE_VARIANTS = 4;
 
-const { haloBlur, crystalBlur } = SEASONAL_PARTICLES;
+const { crystalBlur } = SEASONAL_PARTICLES;
 
 /**
  * 4-cell (256x64) white-luminance sprite sheet for Solstice Winter:
