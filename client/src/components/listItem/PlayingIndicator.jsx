@@ -1,6 +1,6 @@
 import { StyleSheet, View } from "react-native";
 
-import SkiaMicroVisualizer from "@components/kinetic/SkiaMicroVisualizer";
+import { SkiaMicroVisualizer } from "@components/kinetic/SkiaMicroVisualizer";
 import { useOptionalTheme } from "@context/ThemeContext";
 import { usePlayer } from "@store/player.js";
 

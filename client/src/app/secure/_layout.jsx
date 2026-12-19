@@ -42,6 +42,12 @@ const _layout = () => {
             animation: "slide_from_right",
           }}
         />
+        <Stack.Screen
+          name="others/ThemeStudio"
+          options={{
+            animation: "slide_from_right",
+          }}
+        />
         
       </Stack>
       <PopUpOptions />

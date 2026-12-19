@@ -6,7 +6,7 @@ import {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
-import SkiaWaveformScrubber from "@components/kinetic/SkiaWaveformScrubber";
+import { SkiaWaveformScrubber } from "@components/kinetic/SkiaWaveformScrubber";
 import { useOptionalTheme } from "@context/ThemeContext";
 import { getTrackId } from "@services/trackColorsService.js";
 import { usePlayer, useProgress } from "@store/player";

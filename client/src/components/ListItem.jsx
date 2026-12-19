@@ -1,8 +1,8 @@
 import { Text, View, StyleSheet } from "react-native";
 import { Image } from "expo-image";
 
-import GlassCard from "@components/kinetic/GlassCard";
-import SkiaMicroVisualizer from "@components/kinetic/SkiaMicroVisualizer";
+import { GlassCard } from "@components/kinetic/GlassCard";
+import { SkiaMicroVisualizer } from "@components/kinetic/SkiaMicroVisualizer";
 import DownloadProgressText from "@components/listItem/DownloadProgressText.jsx";
 import PlayingIndicator from "@components/listItem/PlayingIndicator.jsx";
 import SelectionCheckmark from "@components/listItem/SelectionCheckmark.jsx";

@@ -42,7 +42,7 @@ import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
-import SeasonalSkiaBackground from "@components/SeasonalSkiaBackground";
+import { SeasonalSkiaBackground } from "@components/SeasonalSkiaBackground";
 import { useOptionalTheme } from "@context/ThemeContext";
 
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);

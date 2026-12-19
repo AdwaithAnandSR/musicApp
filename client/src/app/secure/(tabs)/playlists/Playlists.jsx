@@ -13,7 +13,7 @@ import ListItem from "@components/playlists/ListItem.jsx";
 import CreatePlaylistCard from "@components/playlists/CreatePlaylistCard.jsx";
 import Header from "@components/ListHeader.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
-import SeasonalSkiaBackground from "@components/SeasonalSkiaBackground";
+import { SeasonalSkiaBackground } from "@components/SeasonalSkiaBackground";
 import { useOptionalTheme } from "@context/ThemeContext";
 
 import { fetchPlaylists } from "@controllers/playlists/fetch";

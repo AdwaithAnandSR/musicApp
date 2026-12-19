@@ -28,7 +28,6 @@ import {
   FOOTER_GAP,
   FOOTER_HEART_ICON_SIZE,
   FOOTER_ICON_SIZE,
-  FOOTER_MARGIN_TOP,
   FOOTER_PADDING_X,
 } from "./fullViewLayout.js";
 

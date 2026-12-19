@@ -15,7 +15,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 
-import SeasonalSkiaBackground from "@components/SeasonalSkiaBackground";
+import { SeasonalSkiaBackground } from "@components/SeasonalSkiaBackground";
 import Controllers from "@components/fullView/ControllersContainer.jsx";
 import CoverArtwork from "@components/fullView/CoverArtwork.jsx";
 import Footer from "@components/fullView/Footer.jsx";
@@ -27,7 +27,7 @@ import SliderContainer from "@components/fullView/SliderContainer.jsx";
 import SwipeUnderlayCard from "@components/fullView/SwipeUnderlayCard.jsx";
 import TrackTitle from "@components/fullView/TrackTitle.jsx";
 import VideoBackground from "@components/fullView/VideoBackground.jsx";
-import GlassCard from "@components/kinetic/GlassCard";
+import { GlassCard } from "@components/kinetic/GlassCard";
 import { useOptionalTheme } from "@context/ThemeContext";
 import { useFullViewGestures } from "@hooks/fullView/useFullViewGestures.js";
 import { useTrackTheme } from "@hooks/fullView/useTrackTheme.js";

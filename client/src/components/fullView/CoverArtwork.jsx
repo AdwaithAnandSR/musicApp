@@ -63,6 +63,14 @@ const CoverArtwork = ({
   const progressSV = lyricsProgress || localLyricsProgress;
 
   const [isLyricsMounted, setIsLyricsMounted] = useState(showLyrics);
+  const [prevShowLyrics, setPrevShowLyrics] = useState(showLyrics);
+  if (showLyrics !== prevShowLyrics) {
+    setPrevShowLyrics(showLyrics);
+    if (showLyrics) {
+      setIsLyricsMounted(true);
+    }
+  }
+
   const springConfig = theme?.springConfig ?? {
     damping: 16,
     stiffness: 150,
@@ -73,7 +81,6 @@ const CoverArtwork = ({
 
   useEffect(() => {
     if (showLyrics) {
-      setIsLyricsMounted(true);
       progressSV.set(
         withSpring(1, {
           damping: Math.max(14, springConfig.damping),
