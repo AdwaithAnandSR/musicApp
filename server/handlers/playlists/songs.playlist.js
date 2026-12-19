@@ -14,14 +14,30 @@ export const getSongs = async (req, res) => {
         const isRandom = random === "true";
         const isSpecialPlaylist = playlistId === "6a3e689cfba948ae55682fe3";
         const isFavPlaylist = playlistId === "FAVOURITES_PLAYLIST_ID";
-        const isArtistPlaylist = Boolean(artistName);
+        const safeArtistName = typeof artistName === "string" ? artistName.trim() : "";
+        const isArtistPlaylist = Boolean(safeArtistName);
 
-        const searchRegex = search && search.trim()
-            ? new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+        const safeSearch = typeof search === "string" ? search.trim() : "";
+        const searchRegex = safeSearch
+            ? new RegExp(safeSearch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
             : null;
 
-        const parsedLimit = Number(limit);
-        const playlistObjectId = (playlistId && playlistId !== "ARTISTS_PLAYLIST_ID" && playlistId !== "FAVOURITES_PLAYLIST_ID" && !isArtistPlaylist) ? new mongoose.Types.ObjectId(playlistId) : null;
+        const rawLimit = Number(limit);
+        const parsedLimit = Math.min(
+            Math.max(Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50, 1),
+            100
+        );
+        const needsPlaylistObjectId =
+            playlistId &&
+            playlistId !== "ARTISTS_PLAYLIST_ID" &&
+            playlistId !== "FAVOURITES_PLAYLIST_ID" &&
+            !isArtistPlaylist;
+        if (needsPlaylistObjectId && !mongoose.Types.ObjectId.isValid(playlistId)) {
+            return res.status(400).json({ error: "Invalid playlistId" });
+        }
+        const playlistObjectId = needsPlaylistObjectId
+            ? new mongoose.Types.ObjectId(playlistId)
+            : null;
 
         let songs = [];
         let mappings = [];
@@ -31,7 +47,7 @@ export const getSongs = async (req, res) => {
         // =========================
         if (isArtistPlaylist) {
             // Escape special regex chars from artist name
-            const escapedName = artistName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const escapedName = safeArtistName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
             
             // Match exact artist name from comma-separated list, ignoring case
             const regex = new RegExp(`(^|,)\\s*${escapedName}\\s*(,|$)`, "i");
@@ -42,13 +58,20 @@ export const getSongs = async (req, res) => {
 
             if (isRandom) {
                 const randomSeed = Number(seed);
-                if (isNaN(randomSeed)) {
+                if (!Number.isFinite(randomSeed)) {
                     return res.status(400).json({ error: "Invalid seed" });
                 }
 
+                const parsedCursor = cursor != null && cursor !== "" ? Number(cursor) : null;
+                const isWrapped = parsedCursor !== null && Number.isFinite(parsedCursor) && parsedCursor < randomSeed;
                 let query = { ...baseQuery };
-                if (cursor) query.stableRandom = { $gt: Number(cursor) };
-                else query.stableRandom = { $gte: randomSeed };
+                if (isWrapped) {
+                    query.stableRandom = { $gt: parsedCursor, $lt: randomSeed };
+                } else if (parsedCursor !== null && Number.isFinite(parsedCursor)) {
+                    query.stableRandom = { $gt: parsedCursor };
+                } else {
+                    query.stableRandom = { $gte: randomSeed };
+                }
 
                 songs = await Music.find(query)
                     .select(MUSIC_SELECT_FIELDS)
@@ -56,15 +79,11 @@ export const getSongs = async (req, res) => {
                     .limit(parsedLimit)
                     .lean();
 
-                // 🔁 AUTO WRAP (no flags needed)
-                if (songs.length < parsedLimit) {
-                    const wrapQuery = cursor
-                        ? { stableRandom: { $lte: Number(cursor) } }
-                        : { stableRandom: { $lt: randomSeed } };
-
+                // 🔁 AUTO WRAP once without re-emitting items after randomSeed
+                if (!isWrapped && songs.length < parsedLimit) {
                     const extra = await Music.find({
                         ...baseQuery,
-                        ...wrapQuery
+                        stableRandom: { $gte: 0, $lt: randomSeed }
                     })
                         .select(MUSIC_SELECT_FIELDS)
                         .sort({ stableRandom: 1 })
@@ -112,13 +131,20 @@ export const getSongs = async (req, res) => {
 
             if (isRandom) {
                 const randomSeed = Number(seed);
-                if (isNaN(randomSeed)) {
+                if (!Number.isFinite(randomSeed)) {
                     return res.status(400).json({ error: "Invalid seed" });
                 }
 
+                const parsedCursor = cursor != null && cursor !== "" ? Number(cursor) : null;
+                const isWrapped = parsedCursor !== null && Number.isFinite(parsedCursor) && parsedCursor < randomSeed;
                 let query = { ...baseQuery };
-                if (cursor) query.stableRandom = { $gt: Number(cursor) };
-                else query.stableRandom = { $gte: randomSeed };
+                if (isWrapped) {
+                    query.stableRandom = { $gt: parsedCursor, $lt: randomSeed };
+                } else if (parsedCursor !== null && Number.isFinite(parsedCursor)) {
+                    query.stableRandom = { $gt: parsedCursor };
+                } else {
+                    query.stableRandom = { $gte: randomSeed };
+                }
 
                 songs = await Music.find(query)
                     .select(MUSIC_SELECT_FIELDS)
@@ -126,15 +152,11 @@ export const getSongs = async (req, res) => {
                     .limit(parsedLimit)
                     .lean();
 
-                // 🔁 AUTO WRAP (no flags needed)
-                if (songs.length < parsedLimit) {
-                    const wrapQuery = cursor
-                        ? { stableRandom: { $lte: Number(cursor) } }
-                        : { stableRandom: { $lt: randomSeed } };
-
+                // 🔁 AUTO WRAP once without re-emitting items after randomSeed
+                if (!isWrapped && songs.length < parsedLimit) {
                     const extra = await Music.find({
                         ...baseQuery,
-                        ...wrapQuery
+                        stableRandom: { $gte: 0, $lt: randomSeed }
                     })
                         .select(MUSIC_SELECT_FIELDS)
                         .sort({ stableRandom: 1 })

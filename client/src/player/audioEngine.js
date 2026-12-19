@@ -66,13 +66,13 @@ const teardownSharedPlaylist = () => {
     playlist.pause?.();
   } catch (_) {}
   try {
+    playlist.clear?.();
+  } catch (_) {}
+  try {
     playlist.clearLockScreenControls?.();
   } catch (_) {}
   try {
     playlist.destroy?.();
-  } catch (_) {}
-  try {
-    playlist.clear?.();
   } catch (_) {}
   timelineStates.delete(playlist);
   activatedPlaylists.delete(playlist);

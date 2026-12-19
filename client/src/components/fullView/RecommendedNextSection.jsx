@@ -223,7 +223,6 @@ const QueueModalListBody = ({
         data={sheetRows}
         keyExtractor={(row) => row.key}
         getItemType={(row) => row.type}
-        estimatedItemSize={64}
         renderItem={renderSheetRow}
         ListEmptyComponent={
           <View style={styles.emptySheetWrap}>

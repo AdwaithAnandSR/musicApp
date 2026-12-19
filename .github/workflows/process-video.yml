@@ -40,3 +40,4 @@ jobs:
         env:
           JOB_ID: ${{ github.event.inputs.jobId }}
           API_BASE: ${{ github.event.inputs.apiBase }}
+          INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}

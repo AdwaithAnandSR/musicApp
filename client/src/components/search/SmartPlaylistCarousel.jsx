@@ -149,7 +149,6 @@ const SmartPlaylistCarousel = ({
           ref={carouselRef}
           horizontal
           data={groupedPlaylists}
-          estimatedItemSize={CARD_STRIDE}
           keyExtractor={(item) => String(item.id)}
           renderItem={({ item, index }) => (
             <PlaylistCard

@@ -7,6 +7,10 @@ import { v2 as cloudinary } from 'cloudinary';
 
 const JOB_ID = process.env.JOB_ID;
 const API_BASE = process.env.API_BASE;
+const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || '';
+const INTERNAL_HEADERS = INTERNAL_API_SECRET
+    ? { 'x-internal-secret': INTERNAL_API_SECRET }
+    : {};
 
 if (!JOB_ID || !API_BASE) {
     console.error("Missing JOB_ID or API_BASE environment variables.");
@@ -17,7 +21,7 @@ const sendProgress = async (message, percent, startedAt) => {
     try {
         await fetch(`${API_BASE}/internal/video-callback/${JOB_ID}/progress`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...INTERNAL_HEADERS },
             body: JSON.stringify({ message, percent, startedAt })
         });
     } catch (err) {
@@ -29,7 +33,7 @@ const sendStatus = async (status, videoUrl = null, error = null) => {
     try {
         await fetch(`${API_BASE}/internal/video-callback/${JOB_ID}/status`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...INTERNAL_HEADERS },
             body: JSON.stringify({ status, videoUrl, error })
         });
     } catch (err) {
@@ -172,7 +176,9 @@ const main = async () => {
 
     try {
         console.log(`Fetching job details from ${API_BASE}/internal/video-job/${JOB_ID}`);
-        const res = await fetch(`${API_BASE}/internal/video-job/${JOB_ID}`);
+        const res = await fetch(`${API_BASE}/internal/video-job/${JOB_ID}`, {
+            headers: INTERNAL_HEADERS
+        });
         if (!res.ok) {
             throw new Error(`Failed to fetch job details: ${res.statusText}`);
         }
@@ -195,7 +201,7 @@ const main = async () => {
         // 1. Download raw video
         await sendProgress('Downloading raw video to runner...', 0, startedAt);
         console.log(`Downloading raw video from ${rawVideoUrl}`);
-        const dlRes = await fetch(rawVideoUrl);
+        const dlRes = await fetch(rawVideoUrl, { headers: INTERNAL_HEADERS });
         if (!dlRes.ok) throw new Error(`Failed to download raw video: ${dlRes.statusText}`);
         
         const fileStream = fs.createWriteStream(rawVideoPath);

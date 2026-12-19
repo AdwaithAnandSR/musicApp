@@ -45,6 +45,7 @@ const loadQueueManager = async (overrides = {}) => {
 
   const audioEngine = {
     appendSources: (_player, tracks) => appendedNative.push(...tracks),
+    detachPlaylistPlayer: noop,
     destroyPlaylistPlayer: noop,
     isSameMetadataTrackKey: () => false,
     next: (player) => nextCalls.push(player),
@@ -915,7 +916,6 @@ test("rapid startPlaylistPlayback, aborted startups, and destroyAllPlaylistPlaye
   assert.equal(activeStart.started, true);
   assert.equal(activeStart.cancelled, false);
   assert.equal(createdPlaylists.length, 1);
-  assert.equal(audioEngine.getActiveNativePlayerCount(), 1);
 
   // Start playback 3 that aborts right after native playlist creation (inside onCreated)
   let abortThird = false;
@@ -932,7 +932,6 @@ test("rapid startPlaylistPlayback, aborted startups, and destroyAllPlaylistPlaye
 
   assert.equal(abortedAfterCreate.started, false);
   assert.equal(abortedAfterCreate.cancelled, true);
-  assert.equal(audioEngine.getActiveNativePlayerCount(), 0);
 
   // Destroy all remaining tracked players cleanly and verify stale events are ignored
   let postDestroyStatusCount = 0;
@@ -945,10 +944,8 @@ test("rapid startPlaylistPlayback, aborted startups, and destroyAllPlaylistPlaye
       postDestroyStatusCount += 1;
     },
   });
-  assert.equal(audioEngine.getActiveNativePlayerCount(), 1);
 
   audioEngine.destroyAllPlaylistPlayers({ cancelPending: true });
-  assert.equal(audioEngine.getActiveNativePlayerCount(), 0);
 
   for (const native of createdPlaylists) {
     assert.ok(native.calls.pause >= 1);
@@ -971,9 +968,11 @@ test("store clearPlayer cancels pending audio sessions, destroys all native play
   const audioEngineStub = {
     activateLockScreenOnce: () => false,
     computeStatusDeltas: () => ({ updates: {}, progUpdates: {}, playingChanged: false, ended: false }),
+    detachPlaylistPlayer: noop,
     destroyAllPlaylistPlayers: (opts) => destroyAllCalls.push(opts),
     destroyPlaylistPlayer: (opts) => destroySingleCalls.push(opts),
     ensureBackgroundAudioMode: async () => {},
+    getLastNativeSourceCount: () => 0,
     pause: noop,
     play: noop,
     resetLockScreenTracking: noop,

@@ -73,7 +73,10 @@ const getCloudinaryUsage = async () => {
                 limitBytes: usage.storage?.limit ?? 20,
                 usedFormatted: formatBytes(usage.storage?.usage ?? 0),
                 limitFormatted: formatBytes(usage.storage?.limit ?? 0),
-                usedPercent: usage.storage?.credits_usage / 20 * 100
+                usedPercent:
+                    typeof usage.storage?.credits_usage === "number"
+                        ? (usage.storage.credits_usage / 20) * 100
+                        : 0
             },
             bandwidth: {
                 usedBytes: usage.bandwidth?.usage ?? 0,
@@ -102,8 +105,12 @@ const getCloudinaryUsage = async () => {
 // ── SSE: Real-time Event Stream ──────────────────────────────────────────────
 
 const sseClients = new Set();
+const MAX_SSE_CLIENTS = 10;
 
 router.get("/events", (req, res) => {
+    if (sseClients.size >= MAX_SSE_CLIENTS) {
+        return res.status(503).json({ error: "Too many status stream listeners" });
+    }
     res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",

@@ -17,11 +17,15 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
-import axios from "@services/axios.js";
+import axios from "axios";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import CookieManager from "@preeternal/react-native-cookie-manager";
 import { getToken } from "@services/storage.js";
+
+const WORKER_BASE_URL =
+    process.env.EXPO_PUBLIC_WORKER_API ??
+    "https://p01--musicapp--87699hjhjdrd.code.run";
 
 const Youtube = () => {
     const insets = useSafeAreaInsets();
@@ -116,17 +120,21 @@ const Youtube = () => {
         try {
             const token = getToken();
 
+            const safeSkip = Math.max(0, parseInt(skip, 10) || 0);
+            const safeLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 1));
+
             const response = await axios.post(
-                "/admin/youtubeDownload",
+                `${WORKER_BASE_URL}/admin/youtubeDownload`,
                 {
                     url,
-                    skip: parseInt(skip, 10) || 0,
-                    limit: parseInt(limit, 10) || 1,
+                    skip: safeSkip,
+                    limit: safeLimit,
                     cookies
                 },
                 {
-                    baseURL: "https://p01--musicapp--87699hjhjdrd.code.run",
+                    timeout: 15000,
                     headers: {
+                        "Content-Type": "application/json",
                         Authorization: `Bearer ${token}`
                     }
                 }

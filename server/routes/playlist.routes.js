@@ -10,6 +10,7 @@ import { getSongs } from "../handlers/playlists/songs.playlist.js"
 import removeSong from "../handlers/playlists/remove.playlist.js"
 import { cleanupPlaylists } from "../handlers/playlists/cleanup.playlist.js"
 import toggleFavourite from "../handlers/playlists/toggleFavourite.js"
+import { requireAdmin } from "../moddileware/auth.js";
 
 // playlist
 router.post("/create", create);
@@ -29,7 +30,7 @@ router.get("/getSongs", getSongs);
 
 router.post("/remove", removeSong);
 
-router.get("/cleanUp", cleanupPlaylists);
+router.post("/cleanUp", requireAdmin, cleanupPlaylists);
 
 
 export default router;

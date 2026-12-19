@@ -6,8 +6,10 @@ export function createTtlLruCache({
   maxEntries = 150,
   ttlMs = 3 * 60 * 1000,
 } = {}) {
-  const limit = Math.max(1, Number(maxEntries) || 150);
-  const defaultTtlMs = Math.max(1, Number(ttlMs) || 60000);
+  const parsedMax = Number(maxEntries);
+  const limit = Number.isFinite(parsedMax) ? Math.max(0, Math.floor(parsedMax)) : 150;
+  const parsedTtl = Number(ttlMs);
+  const defaultTtlMs = Number.isFinite(parsedTtl) && parsedTtl > 0 ? parsedTtl : 60000;
   const cache = new Map();
 
   return {
@@ -23,6 +25,7 @@ export function createTtlLruCache({
       return entry.value;
     },
     set(key, value, customTtlMs) {
+      if (limit <= 0) return;
       if (cache.has(key)) {
         cache.delete(key);
       } else {
@@ -42,6 +45,16 @@ export function createTtlLruCache({
     },
     delete(key) {
       return cache.delete(key);
+    },
+    deleteByPrefix(prefix) {
+      let removed = 0;
+      for (const key of cache.keys()) {
+        if (typeof key === "string" && key.startsWith(prefix)) {
+          cache.delete(key);
+          removed += 1;
+        }
+      }
+      return removed;
     },
     clear() {
       cache.clear();

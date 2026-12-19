@@ -253,7 +253,6 @@ const INTENT_DEFINITIONS = {
       "romantic",
       "romance",
       "love",
-      "premam",
       "pranayam",
       "sneham",
       "kadhal",

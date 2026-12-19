@@ -136,6 +136,9 @@ test("Toast formatToastContent preserves full multi-word notifications while kee
       useAnimatedStyle: () => ({}),
       withTiming: (v) => v,
     },
+    "expo-status-bar": {
+      setStatusBarHidden: () => {},
+    },
   };
   const toastModule = new vm.SourceTextModule(compiledToast, {
     context,

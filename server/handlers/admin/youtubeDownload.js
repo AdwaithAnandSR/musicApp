@@ -17,22 +17,49 @@ const COOKIE_DB_KEY = "youtube_cookies";
 // progress output can otherwise grow unbounded on long downloads/playlists, which is
 // the main way this was quietly eating RAM on Render's free tier.
 const MAX_LOG_CHARS = 4000;
+const MAX_DOWNLOAD_LIMIT = 50;
+
+const sanitizeCookieField = (value) =>
+    String(value ?? "").replace(/[\r\n\t]+/g, "").trim();
+
+const isAllowedYouTubeUrl = (input) => {
+    try {
+        const parsed = new URL(input);
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+            return false;
+        }
+        const host = parsed.hostname.toLowerCase();
+        return (
+            host === "youtu.be" ||
+            host === "youtube.com" ||
+            host.endsWith(".youtube.com")
+        );
+    } catch {
+        return false;
+    }
+};
 
 const logHistory = async (title, ytId, status, details = "") => {
     try {
-        const doc = await AppDetail.findOne({ key: "download_history" });
-        let history = doc ? doc.data : [];
-        history.unshift({
-            title,
-            ytId,
-            status,
-            details,
-            timestamp: new Date().toISOString()
-        });
-        if (history.length > 50) history = history.slice(0, 50);
         await AppDetail.findOneAndUpdate(
             { key: "download_history" },
-            { data: history },
+            {
+                $push: {
+                    data: {
+                        $each: [
+                            {
+                                title,
+                                ytId,
+                                status,
+                                details,
+                                timestamp: new Date().toISOString(),
+                            },
+                        ],
+                        $position: 0,
+                        $slice: 50,
+                    },
+                },
+            },
             { upsert: true }
         );
     } catch (err) {
@@ -78,8 +105,12 @@ const cookiesToNetscape = cookiesInput => {
                     ? val.value
                     : val;
             if (key && cookieValue !== undefined && cookieValue !== null) {
-                netscapeContent += `.youtube.com\tTRUE\t/\tTRUE\t2147483647\t${key}\t${cookieValue}\n`;
-                wrote = true;
+                const safeKey = sanitizeCookieField(key);
+                const safeVal = sanitizeCookieField(cookieValue);
+                if (safeKey) {
+                    netscapeContent += `.youtube.com\tTRUE\t/\tTRUE\t2147483647\t${safeKey}\t${safeVal}\n`;
+                    wrote = true;
+                }
             }
         }
     } else if (typeof raw === "string") {
@@ -91,9 +122,12 @@ const cookiesToNetscape = cookiesInput => {
             trimmed.split(";").forEach(cookie => {
                 const [name, ...rest] = cookie.trim().split("=");
                 if (name && rest.length > 0) {
-                    const value = rest.join("=");
-                    netscapeContent += `.youtube.com\tTRUE\t/\tTRUE\t2147483647\t${name}\t${value}\n`;
-                    wrote = true;
+                    const safeName = sanitizeCookieField(name);
+                    const safeValue = sanitizeCookieField(rest.join("="));
+                    if (safeName) {
+                        netscapeContent += `.youtube.com\tTRUE\t/\tTRUE\t2147483647\t${safeName}\t${safeValue}\n`;
+                        wrote = true;
+                    }
                 }
             });
         }
@@ -403,6 +437,7 @@ export const processBackgroundDownload = async (
                 "--socket-timeout",
                 "30",
                 ...cookieArgs,
+                "--",
                 url
             ];
 
@@ -499,6 +534,7 @@ export const processBackgroundDownload = async (
                     ...cookieArgs,
                     "-o",
                     path.join(downloadDir, `${filePrefix}.%(ext)s`),
+                    "--",
                     `https://www.youtube.com/watch?v=${ytId}`
                 ];
 
@@ -538,6 +574,7 @@ export const processBackgroundDownload = async (
                     console.log(
                         `[SKIPPED] Song was saved by another job in the meantime: "${title}" (${ytId})`
                     );
+                    if (reqId) await updateRequestLog(reqId, "SKIPPED");
                     continue; // skip upload and save, finally block will clean up files
                 }
 
@@ -653,11 +690,19 @@ export const youtubeDownload = async (req, res) => {
         }
 
         const trimmedUrl = url.trim();
+        if (!isAllowedYouTubeUrl(trimmedUrl)) {
+            return res.status(400).json({
+                success: false,
+                message: "Only YouTube HTTP/HTTPS URLs are allowed."
+            });
+        }
         const parsedSkip = parseInt(skip, 10);
         const parsedLimit = parseInt(limit, 10);
         const safeSkip = !isNaN(parsedSkip) && parsedSkip >= 0 ? parsedSkip : 0;
-        const safeLimit =
-            !isNaN(parsedLimit) && parsedLimit >= 1 ? parsedLimit : 1;
+        const safeLimit = Math.min(
+            !isNaN(parsedLimit) && parsedLimit >= 1 ? parsedLimit : 1,
+            MAX_DOWNLOAD_LIMIT
+        );
 
         // 2. Resolve the cookie file to use: supplied cookies win (and get persisted
         // to DB for next time); otherwise fall back to whatever's stored in DB.

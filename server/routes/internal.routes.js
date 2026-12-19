@@ -11,9 +11,12 @@ router.get("/video-job/:jobId", (req, res) => {
     const job = global.videoJobs && global.videoJobs[jobId];
     if (!job) return res.status(404).json({ error: "Job not found" });
 
-    // Important: Cloudinary credentials passed securely
+    const baseUrl =
+        process.env.PUBLIC_API_URL || `http://localhost:${process.env.PORT || 5000}`;
+
+    // Cloudinary credentials scoped to the internal video worker job
     res.json({
-        rawVideoUrl: `${process.env.PUBLIC_API_URL || "http://" + req.headers.host}/internal/video-download/${jobId}`,
+        rawVideoUrl: `${baseUrl}/internal/video-download/${jobId}`,
         durationSec: job.durationSec,
         ytId: job.ytId,
         songId: job.songId,
@@ -47,7 +50,6 @@ router.post("/video-callback/:jobId/progress", (req, res) => {
     if (!global.activeVideoDownloads) global.activeVideoDownloads = {};
     
     if (job.onProgress) job.onProgress({ message, percent, startedAt });
-    if (job.onProgress) job.onProgress({ message, percent, startedAt });
     global.activeVideoDownloads[job.ytId] = {
         message: message,
         percent: percent,
@@ -68,12 +70,15 @@ router.post("/video-callback/:jobId/status", async (req, res) => {
 
     const { ytId, songId, rawVideoPath } = job;
     
+    let dbError = null;
     try {
         if (status === 'success') {
+            if (typeof videoUrl !== "string" || !/^https:\/\//.test(videoUrl)) {
+                return res.status(400).json({ success: false, error: "Invalid videoUrl" });
+            }
             await musicModel.findByIdAndUpdate(songId, { videoUrl });
             logVideoDownload('Video', ytId, songId, 'SUCCESS', `Uploaded to Cloudinary: ${videoUrl}`, 'individual');
             console.log(`[GitHub Actions Callback] Successfully updated videoUrl for song ${songId}`);
-            if (job.resolve) job.resolve();
             if (job.resolve) job.resolve();
         } else {
             console.error(`[GitHub Actions Callback] Error processing video for ${ytId}:`, error);
@@ -81,7 +86,9 @@ router.post("/video-callback/:jobId/status", async (req, res) => {
             if (job.reject) job.reject(new Error(error || 'Unknown error'));
         }
     } catch (err) {
+        dbError = err;
         console.error("[GitHub Actions Callback] DB Error:", err);
+        if (job.reject) job.reject(err);
     } finally {
         if (global.activeVideoDownloads && global.activeVideoDownloads[ytId]) {
             delete global.activeVideoDownloads[ytId];
@@ -89,18 +96,21 @@ router.post("/video-callback/:jobId/status", async (req, res) => {
         if (fs.existsSync(rawVideoPath)) {
             try { fs.unlinkSync(rawVideoPath); } catch (e) {}
         }
-        
+
         // Remove from map
         delete global.videoJobs[jobId];
-        
+
         global.activeGithubJobs = Math.max(0, (global.activeGithubJobs || 0) - 1);
         // Trigger next job in queue if any
         if (global.processNextVideoJob) {
             global.processNextVideoJob();
         }
-        
-        res.json({ success: true });
     }
+
+    if (dbError) {
+        return res.status(500).json({ success: false, error: "Failed to persist video status" });
+    }
+    return res.json({ success: true });
 });
 
 export default router;

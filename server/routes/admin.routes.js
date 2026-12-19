@@ -1,10 +1,6 @@
 import express from "express";
 import mongoose from "mongoose";
 
-import musicModel from "../models/musics.js";
-import lyricsModel from "../models/lyrics.js";
-import cleanTxt from "../utils/clearTitle.js";
-
 import {
     getUnSyncedLyrics,
     setSyncedSong,
@@ -82,9 +78,16 @@ import { isVideoDownloadBlocked, logVideoDownload } from "../utils/videoCredits.
 
 router.post("/video-download", async (req, res) => {
     try {
-        const { songId, ytId } = req.body;
+        const { songId, ytId } = req.body || {};
         if (!songId || !ytId) {
             return res.status(400).json({ success: false, message: "songId and ytId required" });
+        }
+        if (
+            !mongoose.Types.ObjectId.isValid(songId) ||
+            typeof ytId !== "string" ||
+            !/^[A-Za-z0-9_-]{11}$/.test(ytId)
+        ) {
+            return res.status(400).json({ success: false, message: "Invalid songId or ytId" });
         }
 
         // Check video Cloudinary credits before starting

@@ -49,23 +49,17 @@ async function withServer(app, fn) {
   }
 }
 
-test("musics model defines indexes for smart search and suggest-next", () => {
+test("musics model defines pruned B-tree indexes for non-$search queries", () => {
   const indexes = musicModel.schema.indexes();
   const hasField = (field) =>
     indexes.some(([spec]) => Object.prototype.hasOwnProperty.call(spec, field));
 
+  assert.equal(hasField("createdAt"), true);
+  assert.equal(hasField("stableRandom"), true);
   assert.equal(hasField("artist"), true);
   assert.equal(hasField("lang"), true);
-  assert.equal(hasField("metadata.title"), true);
-  assert.equal(hasField("metadata.album_or_movie"), true);
   assert.equal(hasField("metadata.language"), true);
-  assert.equal(hasField("metadata.release_year"), true);
-  assert.equal(hasField("metadata.decade"), true);
-  assert.equal(hasField("metadata.activities"), true);
-  assert.equal(hasField("metadata.moods"), true);
-  assert.equal(hasField("metadata.vibe_descriptors"), true);
-  assert.equal(hasField("metadata.lyrical_themes"), true);
-  assert.equal(hasField("metadata.composers"), true);
+  assert.equal(hasField("metadata.track_type"), true);
 });
 
 test("index.routes.js registers GET /api/search/smart and GET /api/songs/:id/suggest-next", () => {
@@ -216,14 +210,14 @@ test("buildGroupedPlaylists creates All first and mood/activity groups >= 2 sort
   const s3 = { _id: "3", title: "S3", metadata: { moods: ["Romantic"], activities: ["Driving", "Driving"] } };
   const s4 = { _id: "4", title: "S4", metadata: { moods: ["Dance"], activities: ["RareTag"] } };
 
-  const playlists = buildGroupedPlaylists([s1, s2, s3, s4]);
+  const { groupedPlaylists: playlists } = buildGroupedPlaylists([s1, s2, s3, s4]);
 
   assert.equal(playlists[0].id, "all");
   assert.equal(playlists[0].label, "All");
-  assert.equal(playlists[0].songs.length, 4);
+  assert.equal(playlists[0].count, 4);
 
   assert.deepEqual(
-    playlists.slice(1).map((p) => ({ id: p.id, label: p.label, count: p.songs.length })),
+    playlists.slice(1).map((p) => ({ id: p.id, label: p.label, count: p.count })),
     [
       { id: "romantic", label: "Romantic", count: 3 },
       { id: "bedtime", label: "Bedtime", count: 2 },
@@ -232,7 +226,8 @@ test("buildGroupedPlaylists creates All first and mood/activity groups >= 2 sort
   );
   // Ensure S3 isn't duplicated inside Driving
   const drivingGroup = playlists.find((p) => p.id === "driving");
-  assert.equal(drivingGroup.songs.length, 2);
+  assert.equal(drivingGroup.count, 2);
+  assert.equal(drivingGroup.songIds.length, 2);
 });
 
 test("suggestNext normalizes similarTracks via clearTitle and scores matches properly", () => {
@@ -314,7 +309,7 @@ test("HTTP integration: GET /api/search/smart returns songs, detectedEntity, and
     assert.equal(body.songs.length, 3);
     assert.deepEqual(body.detectedEntity, { type: "movie", value: "Premam" });
     assert.equal(body.groupedPlaylists[0].id, "all");
-    assert.equal(body.groupedPlaylists[0].songs.length, 3);
+    assert.equal(body.groupedPlaylists[0].count, 3);
     assert.deepEqual(
       body.groupedPlaylists.slice(1).map((g) => g.id),
       ["driving", "romantic"],
@@ -326,13 +321,12 @@ test("HTTP integration: GET /api/search/smart returns songs, detectedEntity, and
     const emptyRes = await fetch(`${baseUrl}/api/search/smart?q=songs`);
     assert.equal(emptyRes.status, 200);
     const emptyBody = await emptyRes.json();
-    assert.deepEqual(emptyBody, {
-      songs: [],
-      hasMore: false,
-      nextPage: null,
-      detectedEntity: null,
-      groupedPlaylists: [{ id: "all", label: "All", songs: [] }],
-    });
+    assert.deepEqual(emptyBody.songs, []);
+    assert.equal(emptyBody.hasMore, false);
+    assert.equal(emptyBody.nextPage, null);
+    assert.equal(emptyBody.detectedEntity, null);
+    assert.equal(emptyBody.groupedPlaylists[0].id, "all");
+    assert.equal(emptyBody.groupedPlaylists[0].count, 0);
   });
 });
 
@@ -364,12 +358,13 @@ test("HTTP integration: GET /api/search/smart supports page/limit pagination, To
     assert.equal(p1.songs.length, 2);
     assert.equal(p1.hasMore, true);
     assert.equal(p1.nextPage, 2);
-    assert.equal(p1.groupedPlaylists[0].songs.length, 6);
+    assert.equal(p1.groupedPlaylists[0].count, 6);
     assert.equal(capturedPipelines[0].some((s) => Boolean(s.$facet)), false);
     assert.equal(capturedPipelines[0].at(-2).$limit, 101);
     assert.deepEqual(capturedPipelines[0].at(-1).$project, {
       ...LIGHTWEIGHT_SONG_PROJECT,
       score: 1,
+      _searchTotal: 1,
     });
 
     const p2Res = await fetch(`${baseUrl}/api/search/smart?q=driving&page=2&limit=2`);
@@ -386,6 +381,7 @@ test("HTTP integration: GET /api/search/smart supports page/limit pagination, To
     assert.deepEqual(capturedPipelines[1].at(-1).$project, {
       ...LIGHTWEIGHT_SONG_PROJECT,
       score: 1,
+      _searchTotal: 1,
     });
 
     const groupRes = await fetch(`${baseUrl}/api/search/smart?q=driving&group=romantic&page=1&limit=2`);
@@ -693,8 +689,12 @@ test("$match stages accurately filter realistic catalog documents for smart sear
 
 test("lightweight projection parity includes lockscreen/UI metadata and excludes heavy fields", () => {
   const selectFields = LIGHTWEIGHT_SONG_SELECT.split(" ");
-  assert.deepEqual(selectFields, Object.keys(LIGHTWEIGHT_SONG_PROJECT));
-  for (const field of selectFields) {
+  assert.ok(selectFields.includes("colors"));
+  assert.deepEqual(
+    selectFields.filter((f) => f !== "colors"),
+    Object.keys(LIGHTWEIGHT_SONG_PROJECT),
+  );
+  for (const field of Object.keys(LIGHTWEIGHT_SONG_PROJECT)) {
     assert.equal(LIGHTWEIGHT_SONG_PROJECT[field], 1);
   }
 
@@ -828,13 +828,18 @@ test("Home and Playlist song endpoints use shared LIGHTWEIGHT_SONG_* projections
     new URL("../routes/index.routes.js", import.meta.url),
     "utf8",
   );
+  const smartSearchSource = fs.readFileSync(
+    new URL("../handlers/smartSearch.js", import.meta.url),
+    "utf8",
+  );
   const playlistSongsSource = fs.readFileSync(
     new URL("../handlers/playlists/songs.playlist.js", import.meta.url),
     "utf8",
   );
 
   assert.match(routesSource, /\.select\(LIGHTWEIGHT_SONG_SELECT\)/);
-  assert.match(routesSource, /\$project:\s*\{\s*\.\.\.LIGHTWEIGHT_SONG_PROJECT,\s*score:\s*1\s*\}/);
+  assert.match(smartSearchSource, /\.\.\.LIGHTWEIGHT_SONG_PROJECT,\s*score:\s*1/);
+  assert.match(smartSearchSource, /\$project:\s*projectStage/);
   assert.ok(
     playlistSongsSource.includes("LIGHTWEIGHT_SONG_SELECT") &&
       playlistSongsSource.includes(".select(MUSIC_SELECT_FIELDS)"),

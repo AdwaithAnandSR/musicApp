@@ -831,7 +831,6 @@ const Search = () => {
       <AnimatedFlashList
         keyExtractor={(item) => item.id || item._id}
         data={activeSongs}
-        estimatedItemSize={80}
         renderItem={({ item }) => (
           <ListItem ID={searchListId} item={item} text={trimmedQuery} />
         )}

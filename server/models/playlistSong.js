@@ -5,8 +5,7 @@ const playlistSongSchema = new mongoose.Schema(
         playlistId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "playlist",
-            required: true,
-            index: true
+            required: true
         },
         songId: {
             type: mongoose.Schema.Types.ObjectId,
@@ -38,7 +37,9 @@ playlistSongSchema.pre("save", async function (next) {
         const last = await mongoose
             .model("PlaylistSong")
             .findOne({ playlistId: this.playlistId })
-            .sort({ order: -1 });
+            .select("order")
+            .sort({ order: -1 })
+            .lean();
 
         this.order = last ? last.order + 1 : 1;
     }

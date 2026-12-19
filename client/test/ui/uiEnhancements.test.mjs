@@ -265,12 +265,12 @@ test("Subscreens expose HeaderBackButton and scrollable screens render ListFeedb
         assert.ok(src.includes("onRetry="), `${rel} missing Retry handler`);
     }
 
-    // Tab bar remains unlabeled per user preference
+    // Tab layout uses expo-router/ui custom glass bar with icon-only tabs
     const tabLayoutSrc = fs.readFileSync(
-        path.join(srcDir, "app/secure/(tabs)/_layout.jsx"),
+        path.join(srcDir, "app/secure/(tabs)/_layout.tsx"),
         "utf8",
     );
-    assert.ok(tabLayoutSrc.includes('labelVisibilityMode="unlabeled"'));
+    assert.ok(tabLayoutSrc.includes("TabTrigger"));
 });
 
 test("Download modals wrap inputs safely, AdminPanel uses MiniPlayerSpacer + Ionicons, and Youtube uses safe insets", () => {

@@ -1,13 +1,8 @@
 import express from "express";
 
 import musicModel from "../models/musics.js";
-import userModel from "../models/users.js";
-
-import findSong from "../handlers/findSong.js";
-import addSong from "../handlers/addSong.js";
 import smartSearch from "../handlers/smartSearch.js";
 import suggestNext from "../handlers/suggestNext.js";
-import formateTitle from "../utils/clearTitle.js";
 import { LIGHTWEIGHT_SONG_SELECT } from "../utils/songSearchHelpers.js";
 
 const router = express.Router();
@@ -43,6 +38,8 @@ router.get("/getGlobalSongs", async (req, res) => {
     }
 
     let songs = [];
+    let hasMore = false;
+    let nextCursor = null;
     const isWrapped = cursor < startAt;
 
     if (!isWrapped) {
@@ -54,55 +51,56 @@ router.get("/getGlobalSongs", async (req, res) => {
         .find(query)
         .select(LIGHTWEIGHT_SONG_SELECT)
         .sort({ stableRandom: 1 })
-        .limit(limit)
+        .limit(limit + 1)
         .lean();
 
-      if (songs.length < limit) {
+      if (songs.length > limit) {
+        songs = songs.slice(0, limit);
+        const lastRandom = songs[songs.length - 1]?.stableRandom;
+        if (lastRandom != null) {
+          hasMore = true;
+          nextCursor = `${lastRandom}:${startAt}`;
+        }
+      } else {
         const remaining = limit - songs.length;
         const more = await musicModel
           .find({ stableRandom: { $gte: 0, $lt: startAt } })
           .select(LIGHTWEIGHT_SONG_SELECT)
           .sort({ stableRandom: 1 })
-          .limit(remaining)
+          .limit(remaining + 1)
           .lean();
-        songs = [...songs, ...more];
+        if (more.length > remaining) {
+          hasMore = true;
+          songs = [...songs, ...more.slice(0, remaining)];
+          const lastRandom = songs[songs.length - 1]?.stableRandom;
+          if (lastRandom != null) {
+            nextCursor = `${lastRandom}:${startAt}`;
+          }
+        } else {
+          songs = [...songs, ...more];
+        }
       }
     } else {
-      songs = await musicModel
+      const wrapped = await musicModel
         .find({ stableRandom: { $gt: cursor, $lt: startAt } })
         .select(LIGHTWEIGHT_SONG_SELECT)
         .sort({ stableRandom: 1 })
-        .limit(limit)
+        .limit(limit + 1)
         .lean();
+      if (wrapped.length > limit) {
+        hasMore = true;
+        songs = wrapped.slice(0, limit);
+        const lastRandom = songs[songs.length - 1]?.stableRandom;
+        if (lastRandom != null) {
+          nextCursor = `${lastRandom}:${startAt}`;
+        }
+      } else {
+        songs = wrapped;
+      }
     }
 
     if (songs.length === 0) {
       return res.json({ musics: [], hasMore: false, nextCursor: null });
-    }
-
-    const last = songs[songs.length - 1];
-    const lastRandom = last?.stableRandom;
-
-    let hasMore = true;
-    let nextCursor = null;
-
-    if (songs.length < limit) {
-      hasMore = false;
-      nextCursor = null;
-    } else if (lastRandom != null) {
-      if (lastRandom < startAt) {
-        const remainingCount = await musicModel.countDocuments({
-          stableRandom: { $gt: lastRandom, $lt: startAt }
-        });
-        if (remainingCount === 0) {
-          hasMore = false;
-          nextCursor = null;
-        } else {
-          nextCursor = `${lastRandom}:${startAt}`;
-        }
-      } else {
-        nextCursor = `${lastRandom}:${startAt}`;
-      }
     }
 
     return res.json({ musics: songs, hasMore, nextCursor });

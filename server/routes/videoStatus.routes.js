@@ -33,8 +33,12 @@ const esc = str => {
 // ── SSE for Video Status ─────────────────────────────────────────────────────
 
 const videoSseClients = new Set();
+const MAX_VIDEO_SSE_CLIENTS = 10;
 
 router.get("/events", (req, res) => {
+    if (videoSseClients.size >= MAX_VIDEO_SSE_CLIENTS) {
+        return res.status(503).json({ error: "Too many video status stream listeners" });
+    }
     res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",

@@ -1,6 +1,5 @@
 import "dotenv/config";
 
-import http from "http";
 import express from "express";
 import cors from "cors";
 import cron from "node-cron";
@@ -21,21 +20,38 @@ import streamRoutes from "./routes/stream.routes.js";
 import statusRoutes from "./routes/status.routes.js";
 import videoStatusRoutes from "./routes/videoStatus.routes.js";
 import internalRoutes from "./routes/internal.routes.js";
-import AppDetail from "./models/appDetails.js";
 import { updateChannels } from "./scripts/channelWorker.js";
 import { syncFavoriteVideos } from "./scripts/videoSync.js";
+import { resumePendingTasks } from "./scripts/resumeTasks.js";
+import { initVideoChangeListener } from "./scripts/videoChangeListener.js";
 
-import { requireAuth, requireAdmin } from "./moddileware/auth.js";
+import {
+    requireAuth,
+    requireAdmin,
+    requireInternalSecret,
+    requireStatusAuth,
+} from "./moddileware/auth.js";
+
+const DEFAULT_ORIGINS = [
+    "exp://127.0.0.1:8081",
+    "http://10.32.129.27:4321",
+    "exp://100.104.246.3:8081",
+];
+const ALLOWED_ORIGINS = process.env.CORS_ORIGINS
+    ? process.env.CORS_ORIGINS.split(",")
+          .map((o) => o.trim())
+          .filter(Boolean)
+    : DEFAULT_ORIGINS;
 
 app.use(express.json({ limit: "5mb" }));
 app.use(
     cors({
-        origin: [
-            "exp://127.0.0.1:8081",
-            "http://10.32.129.27:4321",
-            "exp://100.104.246.3:8081",
-            "*"
-        ]
+        origin(origin, callback) {
+            if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+                return callback(null, true);
+            }
+            return callback(null, false);
+        },
     })
 );
 
@@ -45,13 +61,15 @@ app.get("/health", (req, res) => {
     res.status(200).send("OK");
 });
 
-app.use("/temp", temp);
 app.use("/auth", authRoutes);
-app.use("/stream", streamRoutes);
+app.use("/temp", requireAuth, requireAdmin, temp);
 
-app.use("/status/video", videoStatusRoutes);
-app.use("/internal", internalRoutes);
-app.use("/status", statusRoutes);
+if (!process.env.VERCEL) {
+    app.use("/stream", requireAuth, streamRoutes);
+    app.use("/internal", requireInternalSecret, internalRoutes);
+    app.use("/status/video", requireStatusAuth, videoStatusRoutes);
+    app.use("/status", requireStatusAuth, statusRoutes);
+}
 
 app.use("/", requireAuth, indexRoutes);
 app.use("/lyrics", requireAuth, lyrics);
@@ -60,9 +78,6 @@ app.use("/playlist", requireAuth, playlistRoutes);
 
 app.use("/admin", requireAuth, requireAdmin, adminRoutes);
 app.use("/users", requireAuth, requireAdmin, userRoutes);
-
-import { resumePendingTasks } from "./scripts/resumeTasks.js";
-import { initVideoChangeListener } from "./scripts/videoChangeListener.js";
 
 if (!process.env.VERCEL) {
     // Every day at 7:00 AM
@@ -74,8 +89,10 @@ if (!process.env.VERCEL) {
         try {
             console.log("[Cron] Triggering daily channel sync...");
             await updateChannels();
-            
-            console.log("[Cron] Triggering daily video sync for favorited songs...");
+
+            console.log(
+                "[Cron] Triggering daily video sync for favorited songs..."
+            );
             await syncFavoriteVideos();
 
             console.log("[Daily Sync] Completed.");
@@ -90,22 +107,23 @@ if (!process.env.VERCEL) {
 // Global error handler
 app.use((err, req, res, next) => {
     console.error("Unhandled error:", err);
-    res.status(err.status || 500).json({
+    const status = err.status || 500;
+    res.status(status).json({
         success: false,
-        message: err.message || "Internal Server Error"
+        message: status >= 500 ? "Internal Server Error" : err.message || "Request failed",
     });
 });
 
 await connectDB();
 
-app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running at http://localhost:${PORT}`);
-    if (!process.env.VERCEL) {
+if (!process.env.VERCEL) {
+    app.listen(PORT, "0.0.0.0", () => {
+        console.log(`Server running at http://localhost:${PORT}`);
         setTimeout(resumePendingTasks, 3000);
-        
+
         // Start listening to real-time database changes
         initVideoChangeListener();
-    }
-});
+    });
+}
 
 export default app;

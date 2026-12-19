@@ -80,26 +80,36 @@ router.get("/recent", async (req, res) => {
         console.error("[recent]", err);
         return res.status(500).json({
             success: false,
-            message: err.message || "Failed to load recently updated music",
+            message: "Failed to load recently updated music",
         });
     }
 });
 
-router.post("/delete", async (req, res)=>{
-   try{
-      await musicModel.deleteOne({ _id: req.body.songId })
-   } catch(e){
-      console.error(e)
-   }
-})
+router.post("/delete", async (req, res) => {
+    try {
+        const { songId } = req.body || {};
+        if (!songId || !mongoose.Types.ObjectId.isValid(songId)) {
+            return res.status(400).json({ success: false, message: "Valid songId required" });
+        }
+        const result = await musicModel.deleteOne({ _id: songId });
+        if (result.deletedCount === 0) {
+            return res.status(404).json({ success: false, message: "Song not found" });
+        }
+        return res.json({ success: true, deletedCount: result.deletedCount });
+    } catch (e) {
+        console.error(e);
+        return res.status(500).json({ success: false, message: "Failed to delete song" });
+    }
+});
 
 // GET all songs
 router.get('/songs', async (req, res) => {
   try {
-    
-const songs = await musicModel.find({
-  url: { $regex: "firebase|googleapis" }
-})
+    const songs = await musicModel
+      .find({ url: { $regex: "firebase|googleapis" } })
+      .select("-lyrics -lyricsAsText")
+      .limit(200)
+      .lean();
 
     res.json({
       success: true,
@@ -212,9 +222,11 @@ router.post("/addSong", async (req, res) => {
 // Body: { title?, ytId? }  — at least one required.
 router.post("/isExists", async (req, res) => {
     try {
-        const { title, ytId } = req.body;
+        const { title, ytId } = req.body || {};
+        const validYtId = typeof ytId === "string" && ytId.trim() ? ytId.trim() : null;
+        const validTitle = typeof title === "string" && title.trim() ? title.trim() : null;
 
-        if (!title && !ytId) {
+        if (!validTitle && !validYtId) {
             return res.status(400).json({
                 success: false,
                 message: "title or ytId is required"
@@ -222,8 +234,8 @@ router.post("/isExists", async (req, res) => {
         }
 
         const orConditions = [];
-        if (ytId) orConditions.push({ ytId });
-        if (title) orConditions.push({ title });
+        if (validYtId) orConditions.push({ ytId: validYtId });
+        if (validTitle) orConditions.push({ title: validTitle });
 
         const song = await musicModel
             .findOne({ $or: orConditions })
@@ -239,7 +251,7 @@ router.post("/isExists", async (req, res) => {
         console.error("[isExists]", err);
         return res.status(500).json({
             success: false,
-            message: err.message || "Check failed"
+            message: "Check failed"
         });
     }
 });
@@ -263,8 +275,20 @@ router.post("/bulkExists", async (req, res) => {
         const orConditions = [];
 
         for (const item of items) {
-            if (item.ytId) orConditions.push({ ytId: item.ytId });
-            if (item.title) orConditions.push({ title: item.title });
+            if (!item || typeof item !== "object") continue;
+            if (typeof item.ytId === "string" && item.ytId.trim()) {
+                orConditions.push({ ytId: item.ytId.trim() });
+            }
+            if (typeof item.title === "string" && item.title.trim()) {
+                orConditions.push({ title: item.title.trim() });
+            }
+        }
+
+        if (orConditions.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "No valid ytId or title entries provided"
+            });
         }
 
         const existingSongs = await musicModel
@@ -300,7 +324,7 @@ router.post("/bulkExists", async (req, res) => {
         console.error("[bulkExists]", err);
         return res.status(500).json({
             success: false,
-            message: err.message
+            message: "Bulk check failed"
         });
     }
 });
