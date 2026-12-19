@@ -93,7 +93,7 @@ const ListItem = ({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: "#030303",
+    
     minHeight: 80,
     paddingVertical: 10,
     flex: 1,

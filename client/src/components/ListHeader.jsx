@@ -14,7 +14,6 @@ import {
   LinearGradient,
   vec,
   matchFont,
-  Shadow
 } from "@shopify/react-native-skia";
 
 import AccountMenuButton from "@components/AccountMenuButton.jsx";
@@ -24,10 +23,10 @@ import { formatHeaderTotalLabel } from "@utils/playlistUtils.js";
 import { useMultiSelect } from "../store/appState.store.js";
 
 const headerFont = matchFont({
-    fontFamily: Platform.select({ ios: "Helvetica", default: "sans-serif" }),
-    fontSize: 50,
-    fontWeight: "bold",
-  });
+  fontFamily: "sans-serif",
+  fontSize: 65,
+  fontWeight: "bold",
+});
 
 const HeaderBackButton = () => {
   const insets = useSafeAreaInsets();
@@ -36,8 +35,6 @@ const HeaderBackButton = () => {
   if (isSelecting) return null;
 
   const top = Math.max(insets.top + 8, 36);
-
-  
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -74,9 +71,8 @@ const HeaderTitle = ({ title, onPress, onLongPress, onLayout }) => (
         <LinearGradient
           start={vec(0, 0)}
           end={vec(300, 0)}
-          colors={["#C4B5FD", "#E9E4F5"]}
+          colors={["#C4B5FD", "#f9f8ff", "#d4c4ff"]}
         />
-        <Shadow dx={3} dy={3} blur={5} color="rgba(0,0,0,1)" />
       </SkiaText>
     </Canvas>
   </TouchableOpacity>
@@ -242,21 +238,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     alignSelf: "flex-start",
-    paddingHorizontal: 10,
     gap: 20,
-    width: "100%",
-  },
-  headerText: {
-    color: "white",
-    fontWeight: "bold",
-    fontSize: 50,
-    letterSpacing: -1,
-    textShadowColor: "rgba(0,0,0,1)",
-    textShadowOffset: { width: 3, height: 3 },
-    textShadowRadius: 5,
-  },
-  headerTextFlex: {
-    flexShrink: 1,
     width: "100%",
   },
   totalLabel: {
