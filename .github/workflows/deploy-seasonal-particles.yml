@@ -1,0 +1,204 @@
+name: Deploy Seasonal Particles
+
+# Runs ONLY on explicit repository_dispatch events from Admin -> Theme Studio
+# (never on normal pushes or pull requests).
+on:
+  repository_dispatch:
+    types: [deploy_seasonal_particles]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-seasonal-particles
+  cancel-in-progress: false
+
+jobs:
+  update-particles-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      PARTICLES_JSON: ${{ toJson(github.event.client_payload.particles_config) }}
+      HEADER_GRADIENT_JSON: ${{ toJson(github.event.client_payload.header_gradient) }}
+      RELEASE_LABEL: ${{ github.event.client_payload.label }}
+      TARGET_FILE: client/src/constants/seasonalParticles.ts
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Validate & Update seasonalParticles.ts
+        id: update
+        run: |
+          node <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const rawCfg = process.env.PARTICLES_JSON;
+          if (!rawCfg || rawCfg === "null") {
+            throw new Error("Missing client_payload.particles_config.");
+          }
+
+          const input = JSON.parse(rawCfg);
+          if (!input || typeof input !== "object" || Array.isArray(input)) {
+            throw new Error("particles_config must be an object.");
+          }
+
+          const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+          const roundTo = (n, d) => {
+            const f = 10 ** d;
+            return Math.round(n * f) / f;
+          };
+          const requireNum = (key, min, max, decimals = 2) => {
+            const v = input[key];
+            if (typeof v !== "number" || !Number.isFinite(v)) {
+              throw new Error(`Invalid number for "${key}".`);
+            }
+            return roundTo(clamp(v, min, max), decimals);
+          };
+          const requireRgb = (key) => {
+            const arr = input[key];
+            if (
+              !Array.isArray(arr) ||
+              arr.length !== 3 ||
+              !arr.every((n) => typeof n === "number" && Number.isFinite(n))
+            ) {
+              throw new Error(`Invalid RGB tuple for "${key}".`);
+            }
+            return arr.map((n) => roundTo(clamp(n, 0, 1), 3));
+          };
+
+          const cfg = {
+            count: Math.round(requireNum("count", 0, 250, 0)),
+            speed: requireNum("speed", 0, 3, 2),
+            swayFrequency: requireNum("swayFrequency", 0, 3, 2),
+            haloBlur: requireNum("haloBlur", 0, 16, 2),
+            crystalBlur: requireNum("crystalBlur", 0, 8, 2),
+            baseScale: requireNum("baseScale", 0.05, 0.8, 2),
+            scaleRange: requireNum("scaleRange", 0, 0.8, 2),
+            baseSpeedPx: Math.round(requireNum("baseSpeedPx", -120, 160, 0)),
+            driftXPx: Math.round(requireNum("driftXPx", -80, 80, 0)),
+            baseAlpha: requireNum("baseAlpha", 0, 1, 2),
+            alphaRange: requireNum("alphaRange", 0, 1, 2),
+            primaryColor: requireRgb("primaryColor"),
+            secondaryColor: requireRgb("secondaryColor"),
+            accentColor: requireRgb("accentColor"),
+            accentMix: requireNum("accentMix", 0, 1, 2),
+            rotateFactor: requireNum("rotateFactor", 0, 3, 2),
+          };
+
+          const hexRe = /^#[0-9a-fA-F]{6}$/;
+          let gradient = ["#C4B5FD", "#f9f8ff", "#d4c4ff"];
+          const rawGrad = process.env.HEADER_GRADIENT_JSON;
+          if (rawGrad && rawGrad !== "null") {
+            const parsedGrad = JSON.parse(rawGrad);
+            if (
+              Array.isArray(parsedGrad) &&
+              parsedGrad.length === 3 &&
+              parsedGrad.every((s) => typeof s === "string" && hexRe.test(s.trim()))
+            ) {
+              gradient = parsedGrad.map((s) => s.trim());
+            } else {
+              throw new Error("header_gradient must be 3 valid #RRGGBB hex colors.");
+            }
+          }
+
+          const fmtRgb = (t) => `[${t[0]}, ${t[1]}, ${t[2]}]`;
+          const output = `export type RGBTuple = readonly [number, number, number];
+
+          export interface SeasonalParticleConfig {
+            count: number;
+            speed: number;
+            swayFrequency: number;
+            haloBlur: number;
+            crystalBlur: number;
+            baseScale: number;
+            scaleRange: number;
+            baseSpeedPx: number;
+            driftXPx: number;
+            baseAlpha: number;
+            alphaRange: number;
+            primaryColor: RGBTuple;
+            secondaryColor: RGBTuple;
+            accentColor: RGBTuple;
+            accentMix: number;
+            rotateFactor: number;
+          }
+
+          /**
+           * Constants for the active seasonal particle effect.
+           * Edit values here or publish updates via Admin -> Theme Studio.
+           */
+          export const SEASONAL_PARTICLES = {
+            count: ${cfg.count},
+            speed: ${cfg.speed},
+            swayFrequency: ${cfg.swayFrequency},
+            haloBlur: ${cfg.haloBlur},
+            crystalBlur: ${cfg.crystalBlur},
+            baseScale: ${cfg.baseScale},
+            scaleRange: ${cfg.scaleRange},
+            baseSpeedPx: ${cfg.baseSpeedPx},
+            driftXPx: ${cfg.driftXPx},
+            baseAlpha: ${cfg.baseAlpha},
+            alphaRange: ${cfg.alphaRange},
+            primaryColor: ${fmtRgb(cfg.primaryColor)},
+            secondaryColor: ${fmtRgb(cfg.secondaryColor)},
+            accentColor: ${fmtRgb(cfg.accentColor)},
+            accentMix: ${cfg.accentMix},
+            rotateFactor: ${cfg.rotateFactor},
+          } as const;
+
+          export const SEASONAL_THEMES = {
+            gradient: ["${gradient[0]}", "${gradient[1]}", "${gradient[2]}"],
+          };
+          `;
+
+          const targetPath = process.env.TARGET_FILE;
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, output, "utf8");
+
+          const safeLabel = (process.env.RELEASE_LABEL || "Seasonal Particles")
+            .replace(/[^a-zA-Z0-9._ '\-]/g, "")
+            .trim()
+            .slice(0, 60) || "Seasonal Particles";
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `safe_label=${safeLabel}\n`);
+          EOF
+
+      - name: Commit & Push Changes
+        env:
+          SAFE_LABEL: ${{ steps.update.outputs.safe_label }}
+        run: |
+          git config --global user.name "Theme Engine [Bot]"
+          git config --global user.email "bot@musicapp.internal"
+          git add "$TARGET_FILE"
+          if git diff --cached --quiet; then
+            echo "No particle config changes detected; skipping commit."
+            exit 0
+          fi
+          git commit -m "feat: deploy seasonal particles ${SAFE_LABEL}"
+          git push origin HEAD:main
+
+      - name: Setup Expo & EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install Dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Publish EAS Update
+        working-directory: client
+        env:
+          SAFE_LABEL: ${{ steps.update.outputs.safe_label }}
+        run: |
+          eas update --branch production --message "Seasonal Particles: ${SAFE_LABEL}" --non-interactive
