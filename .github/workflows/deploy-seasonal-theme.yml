@@ -1,0 +1,90 @@
+name: Deploy Seasonal Theme
+
+# Runs ONLY on explicit seasonal theme repository_dispatch events
+# (never on normal pushes or pull requests).
+on:
+  repository_dispatch:
+    types: [deploy_seasonal_theme]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-seasonal-theme
+  cancel-in-progress: false
+
+jobs:
+  update-theme-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      THEME_CONFIG_JSON: ${{ toJson(github.event.client_payload.theme_config) }}
+      THEME_NAME: ${{ github.event.client_payload.theme_name }}
+      THEME_FILE: client/src/constants/seasonal_theme.json
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Validate & Update seasonal_theme.json
+        run: |
+          node <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const raw = process.env.THEME_CONFIG_JSON;
+          if (!raw || raw === "null") {
+            throw new Error("Missing client_payload.theme_config in repository_dispatch event.");
+          }
+
+          const config = JSON.parse(raw);
+          if (!config || typeof config !== "object" || Array.isArray(config)) {
+            throw new Error("theme_config must be a JSON object.");
+          }
+          for (const section of ["colors", "skia", "reanimated"]) {
+            if (!config[section] || typeof config[section] !== "object") {
+              throw new Error(`theme_config is missing required "${section}" object.`);
+            }
+          }
+
+          const targetPath = process.env.THEME_FILE;
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+          EOF
+
+      - name: Commit & Push Changes
+        run: |
+          git config --global user.name "Theme Engine [Bot]"
+          git config --global user.email "bot@musicapp.internal"
+          git add "$THEME_FILE"
+          if git diff --cached --quiet; then
+            echo "No theme changes detected; skipping commit."
+            exit 0
+          fi
+          SAFE_NAME="${THEME_NAME:-Seasonal Theme}"
+          git commit -m "feat: deploy seasonal theme ${SAFE_NAME}"
+          git push origin HEAD:main
+
+      - name: Setup Expo & EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install Dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Publish EAS Update
+        working-directory: client
+        run: |
+          SAFE_NAME="${THEME_NAME:-Seasonal Theme}"
+          eas update --branch production --message "Seasonal Theme: ${SAFE_NAME}" --non-interactive
