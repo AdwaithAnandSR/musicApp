@@ -186,19 +186,22 @@ jobs:
           git commit -m "feat: deploy seasonal particles ${SAFE_LABEL}"
           git push origin HEAD:main
 
-      - name: Setup Expo & EAS
-        uses: expo/expo-github-action@v8
-        with:
-          eas-version: latest
-          token: ${{ secrets.EXPO_TOKEN }}
-
-      - name: Install Dependencies
-        working-directory: client
-        run: npm ci
-
-      - name: Publish EAS Update
-        working-directory: client
+      - name: Trigger Expo Workflow
         env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          APP_ID: "8d9ab622-be69-4453-bac4-9de0e95969d4"
           SAFE_LABEL: ${{ steps.update.outputs.safe_label }}
         run: |
-          eas update --branch production --environment production  --message "Seasonal Particles: ${SAFE_LABEL}" --non-interactive
+          curl --fail-with-body -X POST \
+            "https://api.expo.dev/v2/workflows/dispatch" \
+            -H "Authorization: Bearer $EXPO_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n \
+              --arg appId "$APP_ID" \
+              --arg label "$SAFE_LABEL" \
+              '{
+                appId: $appId,
+                gitRef: "main",
+                fileName: "deploy-seasonal-particles.yml",
+                inputs: { label: $label }
+              }')"

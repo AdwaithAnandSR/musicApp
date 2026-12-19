@@ -1,0 +1,17 @@
+name: Deploy Seasonal Particles
+
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        type: string
+        required: true
+
+jobs:
+  publish:
+    name: Publish Seasonal Particles
+    type: update
+    environment: production
+    params:
+      branch: production
+      message: "Seasonal Particles: ${{ inputs.label }}"
