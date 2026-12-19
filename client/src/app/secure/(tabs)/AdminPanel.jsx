@@ -126,14 +126,14 @@ const AdminPanel = () => {
               style={styles.youtubeBtn}
               onPress={() => router.push("/secure/others/SongMetadata")}
             >
-              <Text style={styles.colorsBtnText}>Metadata</Text>
+              <Text style={styles.youtubeBtnText}>Metadata</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.youtubeBtn}
               onPress={() => router.push("/secure/others/ColorExtractor")}
             >
               <Ionicons name="color-palette-outline" size={14} color={PINK} />
-              <Text style={styles.colorsBtnText}>Colors</Text>
+              <Text style={styles.youtubeBtnText}>Colors</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.youtubeBtn}
