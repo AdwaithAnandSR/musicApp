@@ -13,7 +13,6 @@ import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
-import { SeasonalSkiaBackground } from "@components/SeasonalSkiaBackground";
 
 import { fetchSongs } from "@controllers/song.controller.js";
 import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
@@ -101,7 +100,6 @@ const Home = () => {
 
   return (
     <View style={{ flex: 1, backgroundColor: "black" }}>
-      <SeasonalSkiaBackground count={56} />
       <Header
         title="Musics"
         scrollY={scrollY}

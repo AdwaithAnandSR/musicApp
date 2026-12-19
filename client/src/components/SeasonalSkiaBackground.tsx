@@ -10,17 +10,11 @@ import {
 } from "react-native";
 import {
   Atlas,
-  BlurMask,
   Canvas,
-  Circle,
-  Group,
-  Path,
-  RadialGradient,
   Skia,
   useColorBuffer,
   useRSXformBuffer,
   useTexture,
-  vec,
   type SkColor,
   type SkImage,
   type SkRSXform,
@@ -33,11 +27,14 @@ import {
   type SharedValue,
 } from "react-native-reanimated";
 
+import {
+  PARTICLE_SPRITE_SHEET,
+  SPRITE_HALF,
+  SPRITE_SIZE,
+  SPRITE_VARIANTS,
+} from "@constants/particleSprites";
 import { SEASONAL_PARTICLES } from "@constants/seasonalParticles";
 
-const SPRITE_SIZE = 64;
-const SPRITE_HALF = SPRITE_SIZE / 2;
-const SPRITE_VARIANTS = 4;
 const SPRITE_SHEET_SIZE: SkSize = {
   width: SPRITE_SIZE * SPRITE_VARIANTS,
   height: SPRITE_SIZE,
@@ -49,8 +46,6 @@ const TIME_WRAP_SECONDS = 10000;
 
 const {
   swayFrequency,
-  haloBlur,
-  crystalBlur,
   baseScale,
   scaleRange,
   baseSpeedPx,
@@ -70,59 +65,6 @@ const [ACCENT_R, ACCENT_G, ACCENT_B] = accentColor;
 
 const SPRITE_CELL_RECTS = Array.from({ length: SPRITE_VARIANTS }, (_, idx) =>
   Skia.XYWHRect(idx * SPRITE_SIZE, 0, SPRITE_SIZE, SPRITE_SIZE),
-);
-
-const SNOW_SPRITE_SHEET = (
-  <Group>
-    <Group transform={[{ translateX: 0 }]}>
-      <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={22}>
-        <RadialGradient
-          c={vec(SPRITE_HALF, SPRITE_HALF)}
-          r={22}
-          colors={[
-            "rgba(255,255,255,1)",
-            "rgba(255,255,255,0.68)",
-            "rgba(255,255,255,0.0)",
-          ]}
-          positions={[0, 0.36, 1]}
-        />
-      </Circle>
-    </Group>
-
-    <Group transform={[{ translateX: SPRITE_SIZE }]}>
-      <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={12} color="#FFFFFF">
-        <BlurMask blur={haloBlur} style="normal" />
-      </Circle>
-    </Group>
-
-    <Group transform={[{ translateX: SPRITE_SIZE * 2 }]}>
-      <Path
-        path="M32 10 L32 54 M13 21 L51 43 M51 21 L13 43 M32 18 L27 13 M32 18 L37 13 M32 46 L27 51 M32 46 L37 51"
-        style="stroke"
-        strokeWidth={2.4}
-        strokeCap="round"
-        color="rgba(255,255,255,0.95)"
-      >
-        <BlurMask blur={crystalBlur} style="normal" />
-      </Path>
-      <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={5} color="#FFFFFF" />
-    </Group>
-
-    <Group transform={[{ translateX: SPRITE_SIZE * 3 }]}>
-      <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={16}>
-        <RadialGradient
-          c={vec(SPRITE_HALF, SPRITE_HALF)}
-          r={16}
-          colors={[
-            "rgba(255,255,255,0.92)",
-            "rgba(255,255,255,0.28)",
-            "rgba(255,255,255,0.0)",
-          ]}
-          positions={[0, 0.5, 1]}
-        />
-      </Circle>
-    </Group>
-  </Group>
 );
 
 export interface SeasonalSkiaBackgroundProps {
@@ -399,7 +341,7 @@ export function SeasonalSkiaBackground({
     };
   }, [frameCallback, shouldAnimate]);
 
-  const spriteTexture = useTexture(SNOW_SPRITE_SHEET, SPRITE_SHEET_SIZE);
+  const spriteTexture = useTexture(PARTICLE_SPRITE_SHEET, SPRITE_SHEET_SIZE);
   const hasChildren = children !== undefined && children !== null;
 
   return (

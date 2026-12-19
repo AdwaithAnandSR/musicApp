@@ -39,6 +39,8 @@ import Animated, {
 
 import { useAppStatus } from "@store/appState.store.js";
 import TrackControllerMinView from "../../../components/TrackControllerMinView.jsx";
+import { SeasonalSkiaBackground } from "@components/SeasonalSkiaBackground";
+
 import {
   TabBarHideProvider,
   revealTabBar,
@@ -605,11 +607,12 @@ const Layout = () => {
     <TabBarHideProvider value={barHide}>
       <View style={styles.root} onTouchStart={markActive}>
         <Tabs style={styles.tabsContainer}>
+      
           {/* 1. Active screen content (also the Android blur source) */}
           <BlurTargetView ref={blurTargetRef} style={styles.blurTarget}>
             <TabSlot />
           </BlurTargetView>
-
+<SeasonalSkiaBackground count={56} />
           {/* 2. Primary TabList MUST be a direct child of Tabs to register routes */}
           <TabList style={styles.hiddenTabList}>
             {tabs.map((tab) => (

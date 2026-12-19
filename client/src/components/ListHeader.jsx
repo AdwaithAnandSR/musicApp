@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { TouchableOpacity, Text, StyleSheet } from "react-native";
+import {
+  TouchableOpacity,
+  Text,
+  StyleSheet,
+  useWindowDimensions,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { router } from "expo-router";
@@ -10,10 +15,10 @@ import Animated, {
 } from "react-native-reanimated";
 import {
   Canvas,
-  Text as SkiaText,
-  LinearGradient,
-  vec,
-  matchFont,
+  Paragraph,
+  Skia,
+  FontWeight,
+  TileMode,
 } from "@shopify/react-native-skia";
 
 import AccountMenuButton from "@components/AccountMenuButton.jsx";
@@ -21,12 +26,66 @@ import PlaylistActionBar from "@components/listHeader/PlaylistActionBar.jsx";
 import SelectionActionBar from "@components/listHeader/SelectionActionBar.jsx";
 import { formatHeaderTotalLabel } from "@utils/playlistUtils.js";
 import { useMultiSelect } from "../store/appState.store.js";
+import { SEASONAL_THEMES } from "@constants/seasonalParticles";
 
-const headerFont = matchFont({
-  fontFamily: "sans-serif",
-  fontSize: 65,
-  fontWeight: "bold",
-});
+const TITLE_GRADIENT_COLORS = SEASONAL_THEMES.gradient;
+const TITLE_FONT_FAMILY = "sans-serif";
+const TITLE_VERTICAL_PADDING = 6;
+const TITLE_HORIZONTAL_PADDING = 26; // matches styles.header paddingHorizontal: 13 * 2
+const TITLE_TIERS = [
+  { fontSize: 65, heightMultiplier: 1.06, maxLines: 1 },
+  { fontSize: 38, heightMultiplier: 1.08, maxLines: 2 },
+  { fontSize: 28, heightMultiplier: 1.08, maxLines: 3 },
+];
+
+const buildTitleParagraph = (rawTitle, width) => {
+  const text = typeof rawTitle === "string" ? rawTitle : String(rawTitle ?? "");
+  if (!text || width <= 0) return null;
+
+  const paint = Skia.Paint();
+  paint.setAntiAlias(true);
+  paint.setShader(
+    Skia.Shader.MakeLinearGradient(
+      { x: 0, y: 0 },
+      { x: Math.max(300, width), y: 0 },
+      TITLE_GRADIENT_COLORS.map((color) => Skia.Color(color)),
+      null,
+      TileMode.Clamp,
+    ),
+  );
+
+  for (let i = 0; i < TITLE_TIERS.length; i += 1) {
+    const tier = TITLE_TIERS[i];
+    const isLast = i === TITLE_TIERS.length - 1;
+    // Leave maxLines unset on non-final tiers so getLineMetrics() reports the
+    // true wrapped line count; cap + ellipsis only on the final tier.
+    const paragraphStyle = isLast
+      ? { maxLines: tier.maxLines, ellipsis: "…" }
+      : undefined;
+
+    const paragraph = Skia.ParagraphBuilder.Make(paragraphStyle)
+      .pushStyle(
+        {
+          fontFamilies: [TITLE_FONT_FAMILY],
+          fontSize: tier.fontSize,
+          fontStyle: { weight: FontWeight.Bold },
+          heightMultiplier: tier.heightMultiplier,
+        },
+        paint,
+      )
+      .addText(text)
+      .pop()
+      .build();
+
+    paragraph.layout(width);
+
+    if (isLast || paragraph.getLineMetrics().length <= tier.maxLines) {
+      return paragraph;
+    }
+  }
+
+  return null;
+};
 
 const HeaderBackButton = () => {
   const insets = useSafeAreaInsets();
@@ -58,25 +117,43 @@ const HeaderBackButton = () => {
   );
 };
 
-const HeaderTitle = ({ title, onPress, onLongPress, onLayout }) => (
-  <TouchableOpacity
-    activeOpacity={0.3}
-    style={styles.textCont}
-    onPress={onPress}
-    onLongPress={onLongPress}
-    onLayout={onLayout}
-  >
-    <Canvas style={{ width: "100%", height: 64 }}>
-      <SkiaText x={0} y={50} text={title ?? ""} font={headerFont}>
-        <LinearGradient
-          start={vec(0, 0)}
-          end={vec(300, 0)}
-          colors={["#C4B5FD", "#f9f8ff", "#d4c4ff"]}
-        />
-      </SkiaText>
-    </Canvas>
-  </TouchableOpacity>
-);
+const HeaderTitle = ({ title, onPress, onLongPress, onLayout }) => {
+  const { width: windowWidth } = useWindowDimensions();
+  const [measuredWidth, setMeasuredWidth] = useState(0);
+  const availableWidth =
+    measuredWidth > 0
+      ? measuredWidth
+      : Math.max(1, windowWidth - TITLE_HORIZONTAL_PADDING);
+
+  const paragraph = buildTitleParagraph(title, availableWidth);
+  const canvasHeight = paragraph
+    ? Math.ceil(paragraph.getHeight()) + TITLE_VERTICAL_PADDING
+    : 0;
+
+  const handleLayout = (e) => {
+    const nextWidth = e.nativeEvent.layout.width;
+    if (nextWidth > 0 && Math.abs(nextWidth - measuredWidth) > 0.5) {
+      setMeasuredWidth(nextWidth);
+    }
+    onLayout?.(e);
+  };
+
+  return (
+    <TouchableOpacity
+      activeOpacity={0.3}
+      style={styles.textCont}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      onLayout={handleLayout}
+    >
+      {paragraph && (
+        <Canvas style={{ width: "100%", height: canvasHeight }}>
+          <Paragraph paragraph={paragraph} x={0} y={2} width={availableWidth} />
+        </Canvas>
+      )}
+    </TouchableOpacity>
+  );
+};
 
 const Header = ({
   title,
