@@ -288,9 +288,16 @@ const addSourcesBatch = (playlist, sources) => {
 };
 
 /**
- * Waits for an actual native `playlistStatusUpdate` event (or native status
- * snapshot fallback) confirming `trackCount >= expectedCount`, then yields one
- * short tick so ExoPlayer/Media3 commits the updated Timeline before `skipTo`.
+ * Waits for an actual native `playlistStatusUpdate` event (or foreground snapshot
+ * fallback) confirming `trackCount >= expectedCount`.
+ *
+ * IMPORTANT: When a confirming `playlistStatusUpdate` arrives, resolve immediately
+ * without waiting on `setTimeout`. On Android, `JavaTimerManager.onHostPause()`
+ * freezes JS timers with `delay > 0` while the app is backgrounded, so a settle
+ * `setTimeout` would hang `replacePlaylistSources` / `skipTo` / `next` until the
+ * user returned to the foreground. `add()` already commits synchronously on the
+ * main thread via `runBlocking`, and earlier `clear()` / `STATE_ENDED` events sit
+ * ahead of the confirming `trackCount` event in the JS call-invoker FIFO queue.
  */
 const createNativeCountGate = (
   playlist,
@@ -304,7 +311,6 @@ const createNativeCountGate = (
   let settled = false;
   let timer = null;
   let pollTimer = null;
-  let settleTimer = null;
   let sub = null;
   let resolveOuter = null;
 
@@ -313,21 +319,8 @@ const createNativeCountGate = (
     settled = true;
     if (timer) clearTimeout(timer);
     if (pollTimer) clearTimeout(pollTimer);
-    if (settleTimer) clearTimeout(settleTimer);
     safeRemove(sub);
     resolveOuter?.(ok);
-  };
-
-  const armSettle = () => {
-    if (shouldAbort?.()) {
-      finish(false);
-      return;
-    }
-    if (!settleTimer) {
-      settleTimer = setTimeout(() => {
-        finish(!shouldAbort?.());
-      }, FALLBACK_SETTLE_DELAY_MS);
-    }
   };
 
   const checkCount = (reportedCount) => {
@@ -336,7 +329,7 @@ const createNativeCountGate = (
       return;
     }
     if (typeof reportedCount === "number" && reportedCount >= expectedCount) {
-      armSettle();
+      finish(!shouldAbort?.());
     }
   };
 
@@ -350,12 +343,16 @@ const createNativeCountGate = (
 
     pollTimer = setTimeout(() => {
       if (settled) return;
+      if (shouldAbort?.()) {
+        finish(false);
+        return;
+      }
       const snapCount =
         typeof playlist.currentStatus?.trackCount === "number"
           ? playlist.currentStatus.trackCount
           : readTrackCount(playlist);
       if (snapCount >= expectedCount) {
-        armSettle();
+        finish(!shouldAbort?.());
       }
     }, FALLBACK_SETTLE_DELAY_MS);
 
