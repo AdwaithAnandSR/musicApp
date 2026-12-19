@@ -1,7 +1,12 @@
 import { useMemo } from "react";
 import { Text, StyleSheet } from "react-native";
 
+import { useOptionalTheme } from "@context/ThemeContext";
+
 const HighlightedText = ({ title, search = "", isCurrent }) => {
+    const theme = useOptionalTheme();
+    const accentColor = theme?.colors.accent ?? "rgb(246,7,135)";
+    const primaryTextColor = theme?.colors.textPrimary ?? "white";
     const cleanSearch = typeof search === "string" ? search.trim() : "";
     const titleStr = typeof title === "string" ? title : String(title || "");
 
@@ -45,7 +50,7 @@ const HighlightedText = ({ title, search = "", isCurrent }) => {
                 numberOfLines={2}
                 style={[
                     styles.title,
-                    { color: isCurrent ? "rgb(246,7,135)" : "white" }
+                    { color: isCurrent ? accentColor : primaryTextColor }
                 ]}
             >
                 {titleStr}
@@ -60,14 +65,14 @@ const HighlightedText = ({ title, search = "", isCurrent }) => {
             numberOfLines={2}
             style={[
                 styles.title,
-                { color: isCurrent ? "rgb(246,7,135)" : "white" }
+                { color: isCurrent ? accentColor : primaryTextColor }
             ]}
         >
             {parts.map((part, index) =>
                 matcher.tokenSet.has(part.toLowerCase()) ? (
                     <Text
                         key={index}
-                        style={[styles.title, { color: "rgb(246,7,135)" }]}
+                        style={[styles.title, { color: accentColor }]}
                     >
                         {part}
                     </Text>

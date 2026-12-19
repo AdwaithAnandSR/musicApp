@@ -5,6 +5,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { useAppStatus } from "@store/appState.store.js";
 import queryClient from "@services/queryClient.js";
+import { ThemeProvider } from "@context/ThemeContext";
 
 import checkIsAuth from "@controllers/auth/checkIsAuth";
 import {
@@ -43,27 +44,29 @@ const Layout = () => {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: "black" }}>
-      <QueryClientProvider client={queryClient}>
-        <Stack screenOptions={{ headerShown: false }}>
-          {/* Unauthenticated: splash check + login/register */}
-          <Stack.Protected guard={!isAuthenticated} redirectTo="secure">
-            <Stack.Screen name="index" />
-          </Stack.Protected>
+      <ThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <Stack screenOptions={{ headerShown: false }}>
+            {/* Unauthenticated: splash check + login/register */}
+            <Stack.Protected guard={!isAuthenticated} redirectTo="secure">
+              <Stack.Screen name="index" />
+            </Stack.Protected>
 
-          {/* Authenticated: main app */}
-          <Stack.Protected guard={isAuthenticated} redirectTo="index">
-            <Stack.Screen name="secure" />
-          </Stack.Protected>
+            {/* Authenticated: main app */}
+            <Stack.Protected guard={isAuthenticated} redirectTo="index">
+              <Stack.Screen name="secure" />
+            </Stack.Protected>
 
-          {/* Deep-link / Google Assistant voice command router */}
-          <Stack.Screen
-            name="play"
-            options={{
-              animation: "fade",
-            }}
-          />
-        </Stack>
-      </QueryClientProvider>
+            {/* Deep-link / Google Assistant voice command router */}
+            <Stack.Screen
+              name="play"
+              options={{
+                animation: "fade",
+              }}
+            />
+          </Stack>
+        </QueryClientProvider>
+      </ThemeProvider>
     </GestureHandlerRootView>
   );
 };

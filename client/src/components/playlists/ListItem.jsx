@@ -10,6 +10,8 @@ import Animated, {
   Extrapolation,
   interpolate,
   useAnimatedStyle,
+  useSharedValue,
+  withSpring,
 } from "react-native-reanimated";
 import Entypo from "@react-native-vector-icons/entypo/static";
 import { router } from "expo-router";
@@ -17,6 +19,7 @@ import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 
+import { useOptionalTheme } from "@context/ThemeContext";
 import { useMultiSelect, useAppStatus } from "@store/appState.store.js";
 import addSongsToPlaylist from "@controllers/playlists/addSongsToPlaylist.js";
 import LongPressOptions from "./LongPressOptions.jsx";
@@ -53,7 +56,15 @@ const AddToPlaylistButton = ({ playlistId }) => {
 };
 
 const ListItem = ({ item, index = 0, scrollY }) => {
+  const theme = useOptionalTheme();
   const [showOptions, setShowOptions] = useState(false);
+  const pressScale = useSharedValue(1);
+  const springConfig = theme?.springConfig ?? {
+    damping: 15,
+    stiffness: 110,
+    mass: 0.8,
+  };
+  const accentColor = theme?.colors.accent ?? "#00E5FF";
 
   // Hooks must run before the early return below.
   // Parallax runs on the UI thread: scrolling never re-renders this card.
@@ -72,6 +83,30 @@ const ListItem = ({ item, index = 0, scrollY }) => {
       },
     ],
   }));
+
+  const cardMotionStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.get() }],
+  }));
+
+  const handlePressIn = () => {
+    pressScale.set(
+      withSpring(0.97, {
+        damping: 16,
+        stiffness: 320,
+        mass: 0.7,
+      }),
+    );
+  };
+
+  const handlePressOut = () => {
+    pressScale.set(
+      withSpring(1, {
+        damping: springConfig.damping,
+        stiffness: Math.max(180, springConfig.stiffness * 1.7),
+        mass: springConfig.mass,
+      }),
+    );
+  };
 
   if (!item?._id) return null;
 
@@ -123,37 +158,49 @@ const ListItem = ({ item, index = 0, scrollY }) => {
 
   return (
     <>
-      <TouchableOpacity
-        onPress={handleRoute}
-        onLongPress={handleLongPress}
-        style={styles.cardContainer}
-        activeOpacity={0.9}
-      >
-        <View style={styles.imageContainer}>
-          {/* Transform on a wrapper view, so expo-image stays a plain
-              (non-animated) component. */}
-          <Animated.View style={[styles.parallaxImage, parallaxStyle]}>
-            <Image
-              source={item.cover ? { uri: item.cover } : DEFAULT_IMAGE}
-              placeholder={{ blurhash: "L10U~q%M00t7%MRj00of00RjRjRj" }}
-              contentFit="cover"
-              transition={200}
-              recyclingKey={item._id || item.id}
-              style={StyleSheet.absoluteFill}
-            />
-          </Animated.View>
+      <Animated.View style={[styles.cardOuter, cardMotionStyle]}>
+        <TouchableOpacity
+          onPress={handleRoute}
+          onLongPress={handleLongPress}
+          onPressIn={handlePressIn}
+          onPressOut={handlePressOut}
+          style={[
+            styles.cardContainer,
+            {
+              backgroundColor: theme?.colors.surface ?? "rgba(20, 26, 38, 0.7)",
+              borderColor: "rgba(255, 255, 255, 0.14)",
+              borderTopColor: "rgba(255, 255, 255, 0.28)",
+              shadowColor: accentColor,
+            },
+          ]}
+          activeOpacity={0.95}
+        >
+          <View style={styles.imageContainer}>
+            {/* Transform on a wrapper view, so expo-image stays a plain
+                (non-animated) component. */}
+            <Animated.View style={[styles.parallaxImage, parallaxStyle]}>
+              <Image
+                source={item.cover ? { uri: item.cover } : DEFAULT_IMAGE}
+                placeholder={{ blurhash: "L10U~q%M00t7%MRj00of00RjRjRj" }}
+                contentFit="cover"
+                transition={200}
+                recyclingKey={item._id || item.id}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
 
-          {/* Overlay for text readability */}
-          <LinearGradient
-            colors={["transparent", "rgba(0,0,0,0.52)", "rgba(0,0,0,0.9)"]}
-            locations={[0, 0.45, 1]}
-            style={styles.overlay}
-          >
-            <Text style={styles.name}>{item.name}</Text>
-            {!isSpecial && <AddToPlaylistButton playlistId={item._id} />}
-          </LinearGradient>
-        </View>
-      </TouchableOpacity>
+            {/* Overlay for text readability */}
+            <LinearGradient
+              colors={["transparent", "rgba(0,0,0,0.48)", "rgba(6,10,18,0.88)"]}
+              locations={[0, 0.45, 1]}
+              style={styles.overlay}
+            >
+              <Text style={styles.name}>{item.name}</Text>
+              {!isSpecial && <AddToPlaylistButton playlistId={item._id} />}
+            </LinearGradient>
+          </View>
+        </TouchableOpacity>
+      </Animated.View>
 
       {showOptions && (
         <LongPressOptions
@@ -169,13 +216,20 @@ const ListItem = ({ item, index = 0, scrollY }) => {
 };
 
 const styles = StyleSheet.create({
-  cardContainer: {
-    height: CARD_HEIGHT,
+  cardOuter: {
     marginHorizontal: vw * 0.05,
     marginBottom: CARD_MARGIN,
-    borderRadius: 16,
+  },
+  cardContainer: {
+    height: CARD_HEIGHT,
+    borderRadius: 20,
     overflow: "hidden",
     backgroundColor: "#1e1e1e",
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.24,
+    shadowRadius: 16,
+    elevation: 6,
   },
   imageContainer: {
     width: "100%",

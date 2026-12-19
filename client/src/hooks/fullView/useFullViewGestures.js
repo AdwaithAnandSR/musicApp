@@ -56,6 +56,7 @@ export const useFullViewGestures = ({
     isCommittingSwipe,
     isDraggingHorizontalSV,
     isSpeedActiveSV,
+    isLyricsGestureActiveSV,
     heartScale,
     heartOpacity,
     onToggleVideo,
@@ -238,7 +239,8 @@ export const useFullViewGestures = ({
                 isPlaylistOpenSV.get() ||
                 isCommittingSwipe.get() ||
                 Math.abs(cardAngle.get()) > 0.5 ||
-                isSpeedActiveSV.get()
+                isSpeedActiveSV.get() ||
+                (isLyricsGestureActiveSV && isLyricsGestureActiveSV.get())
             ) {
                 return;
             }
@@ -281,7 +283,8 @@ export const useFullViewGestures = ({
             if (
                 isCommittingSwipe.get() ||
                 Math.abs(cardAngle.get()) > 0.5 ||
-                isSpeedActiveSV.get()
+                isSpeedActiveSV.get() ||
+                (isLyricsGestureActiveSV && isLyricsGestureActiveSV.get())
             ) {
                 return;
             }

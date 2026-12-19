@@ -118,7 +118,9 @@ const LyricsView = ({ track: propTrack = null, lightVibrant, showVideo }) => {
             style={[
                 styles.container,
                 {
-                    backgroundColor: !showVideo ? "#000000b0" : "transparent",
+                    backgroundColor: !showVideo
+                        ? "rgba(8, 12, 20, 0.74)"
+                        : "transparent",
                 },
             ]}
         >
@@ -150,10 +152,10 @@ const styles = StyleSheet.create({
         width: "100%",
         height: "100%",
         position: "absolute",
-        zIndex: 9999,
-        top: "50%",
-        left: "50%",
-        transform: [{ translateX: "-50%" }, { translateY: "-50%" }],
+        zIndex: 10,
+        top: 0,
+        left: 0,
+        paddingTop: 34,
         paddingHorizontal: "2%",
     },
     lyricCont: {

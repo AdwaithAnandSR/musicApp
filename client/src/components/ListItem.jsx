@@ -1,15 +1,13 @@
-import {
-  View,
-  Dimensions,
-  TouchableOpacity,
-  StyleSheet,
-} from "react-native";
+import { Text, View, StyleSheet } from "react-native";
 import { Image } from "expo-image";
 
+import GlassCard from "@components/kinetic/GlassCard";
+import SkiaMicroVisualizer from "@components/kinetic/SkiaMicroVisualizer";
 import DownloadProgressText from "@components/listItem/DownloadProgressText.jsx";
 import PlayingIndicator from "@components/listItem/PlayingIndicator.jsx";
 import SelectionCheckmark from "@components/listItem/SelectionCheckmark.jsx";
 import TrackTitleRow from "@components/listItem/TrackTitleRow.jsx";
+import { useOptionalTheme } from "@context/ThemeContext";
 
 import {
   useMultiSelect,
@@ -18,7 +16,37 @@ import {
 } from "../store/appState.store.js";
 import { usePlayer } from "../store/player.js";
 
-const { width: vw } = Dimensions.get("window");
+const hashSeed = (input) => {
+  const str = String(input ?? "");
+  let hash = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    hash = (hash * 31 + str.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash);
+};
+
+const ThumbnailWaveOverlay = ({ songId, accentColor }) => {
+  const isCurrentTrack = usePlayer(
+    (state) => state.currentTrackId === songId,
+  );
+  const isPlaying = usePlayer(
+    (state) => state.currentTrackId === songId && Boolean(state.isPlaying),
+  );
+
+  if (!isCurrentTrack) return null;
+
+  return (
+    <SkiaMicroVisualizer
+      isPlaying={isPlaying}
+      variant="thumbnail"
+      width={28}
+      height={20}
+      color={accentColor}
+      seed={hashSeed(songId)}
+      style={styles.thumbOverlay}
+    />
+  );
+};
 
 const ListItem = ({
   item,
@@ -27,11 +55,18 @@ const ListItem = ({
   isRandomPlaylist = false,
   randomSeed = null,
 }) => {
+  const theme = useOptionalTheme();
+  const songId = item?.id || item?._id;
+  const isCurrentTrack = usePlayer(
+    (state) => Boolean(songId) && state.currentTrackId === songId,
+  );
+
   if (!item?.url) return null;
 
-  const songId = item.id || item._id;
-  
-  const handleShortPress = async () => {
+  const accentColor = theme?.colors.accent;
+  const borderRadius = 18;
+
+  const handleShortPress = () => {
     useAppStatus.getState().setPopUpOption(-1, null, null);
     const { selectedSongs, updateSelectedSongs } = useMultiSelect.getState();
 
@@ -49,24 +84,34 @@ const ListItem = ({
     }
   };
 
-  const handleOpenOptions = ({ nativeEvent }) => {
-    const y = Math.max(
-      0,
-      (nativeEvent?.pageY ?? 0) - (nativeEvent?.locationY ?? 0),
-    );
+  const handleOpenOptions = (event) => {
+    const y = Math.max(0, (event?.absoluteY ?? 0) - (event?.y ?? 0));
     useAppStatus.getState().setPopUpOption(y, songId, ID, item);
   };
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.6}
+    <GlassCard
+      elevation={isCurrentTrack ? "medium" : "subtle"}
+      borderRadius={borderRadius}
+      active={isCurrentTrack}
+      accentColor={accentColor}
       onPress={handleShortPress}
       onLongPress={handleOpenOptions}
-      style={styles.container}
+      style={styles.cardOuter}
+      contentStyle={styles.cardInner}
+      accessibilityRole="button"
+      accessibilityLabel={item.title || "Play track"}
     >
       <SelectionCheckmark songId={songId} />
 
-      <View style={styles.imageContainer}>
+      <View
+        style={[
+          styles.imageContainer,
+          isCurrentTrack && accentColor
+            ? { borderColor: accentColor, borderWidth: 1 }
+            : null,
+        ]}
+      >
         <Image
           placeholder={{ blurhash: "LKO2?U%2Tw=w]~RBVZRi};RPxuwH" }}
           contentFit="cover"
@@ -79,50 +124,71 @@ const ListItem = ({
           }
           style={styles.image}
         />
+        <ThumbnailWaveOverlay songId={songId} accentColor={accentColor} />
       </View>
 
       <View style={styles.content}>
         <TrackTitleRow songId={songId} title={item.title} search={text} />
+        {item.artist &&
+        typeof item.artist === "string" &&
+        item.artist.trim().toLowerCase() !== "unknown" ? (
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.artistText,
+              { color: theme?.colors.textSecondary ?? "#8E9AA8" },
+            ]}
+          >
+            {item.artist.trim()}
+          </Text>
+        ) : null}
         <DownloadProgressText songId={songId} />
       </View>
 
       <PlayingIndicator songId={songId} />
-    </TouchableOpacity>
+    </GlassCard>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    backgroundColor: "#030303",
-    minHeight: 80,
+  cardOuter: {
+    marginHorizontal: 12,
+    marginVertical: 5,
+  },
+  cardInner: {
+    minHeight: 72,
     paddingVertical: 10,
-    flex: 1,
-    paddingHorizontal: vw * 0.02,
+    paddingHorizontal: 12,
     flexDirection: "row",
     alignItems: "center",
-    gap: vw * 0.03,
+    gap: 12,
   },
   imageContainer: {
-    width: vw * 0.12,
-    height: vw * 0.12,
-    borderRadius: vw * 0.06,
+    width: 50,
+    height: 50,
+    borderRadius: 14,
     overflow: "hidden",
-    backgroundColor: "#232323",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    flexShrink: 0,
   },
   image: {
     width: "100%",
     height: "100%",
   },
+  thumbOverlay: {
+    borderRadius: 14,
+  },
   content: {
-    gap: 3,
-    width: "75%"
+    flex: 1,
+    gap: 2,
+    justifyContent: "center",
   },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
+  artistText: {
+    fontSize: 12,
+    lineHeight: 15,
+    fontWeight: "500",
+    paddingRight: 4,
   },
-  
 });
 
 export default ListItem;

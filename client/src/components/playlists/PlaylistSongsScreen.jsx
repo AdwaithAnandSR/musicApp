@@ -42,6 +42,8 @@ import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
+import SeasonalSkiaBackground from "@components/SeasonalSkiaBackground";
+import { useOptionalTheme } from "@context/ThemeContext";
 
 const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
 
@@ -83,6 +85,7 @@ const RecentlyAddedSeparator = ({ leadingItem, trailingItem }) => {
 };
 
 const PlaylistSongsScreen = () => {
+  const theme = useOptionalTheme();
   // --- Scroll state: all shared values, written on the UI thread. ---
   // No per-frame JS listener; handleEndReached just reads them.
   const scrollY = useSharedValue(0);
@@ -745,7 +748,13 @@ const PlaylistSongsScreen = () => {
       : displayedSongs.length;
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: theme?.colors.background ?? "#0B0E14" },
+      ]}
+    >
+      <SeasonalSkiaBackground particleCountOverride={56} />
       <Header
         title={resolvedPlaylistName}
         HEADER_HEIGHT={HEADER_HEIGHT}

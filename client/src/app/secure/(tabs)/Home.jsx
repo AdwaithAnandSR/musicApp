@@ -14,6 +14,8 @@ import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/ListItem.jsx";
 import Header from "@components/ListHeader.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
+import SeasonalSkiaBackground from "@components/SeasonalSkiaBackground";
+import { useOptionalTheme } from "@context/ThemeContext";
 
 import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
 import { usePlayer } from "@store/player";
@@ -25,6 +27,7 @@ const AnimatedFlashList = Animated.createAnimatedComponent(FlashList);
 const HEADER_HEIGHT = 200;
 
 const Home = () => {
+  const theme = useOptionalTheme();
   const scrollY = useSharedValue(0);
   const flashListRef = useRef();
 
@@ -99,7 +102,13 @@ const Home = () => {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: "black" }}>
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: theme?.colors.background ?? "#0B0E14",
+      }}
+    >
+      <SeasonalSkiaBackground particleCountOverride={56} />
       <Header
         title="Musics"
         scrollY={scrollY}

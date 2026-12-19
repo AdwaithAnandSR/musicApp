@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { BlurTargetView } from "expo-blur";
 import {
   GestureDetector,
   GestureHandlerRootView,
@@ -12,7 +13,9 @@ import Animated, {
 } from "react-native-reanimated";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
+import * as Haptics from "expo-haptics";
 
+import SeasonalSkiaBackground from "@components/SeasonalSkiaBackground";
 import Controllers from "@components/fullView/ControllersContainer.jsx";
 import CoverArtwork from "@components/fullView/CoverArtwork.jsx";
 import Footer from "@components/fullView/Footer.jsx";
@@ -24,13 +27,15 @@ import SliderContainer from "@components/fullView/SliderContainer.jsx";
 import SwipeUnderlayCard from "@components/fullView/SwipeUnderlayCard.jsx";
 import TrackTitle from "@components/fullView/TrackTitle.jsx";
 import VideoBackground from "@components/fullView/VideoBackground.jsx";
+import GlassCard from "@components/kinetic/GlassCard";
+import { useOptionalTheme } from "@context/ThemeContext";
 import { useFullViewGestures } from "@hooks/fullView/useFullViewGestures.js";
 import { useTrackTheme } from "@hooks/fullView/useTrackTheme.js";
 import { getTrackId } from "@services/trackColorsService.js";
 import { useStatus } from "@store/appState.store.js";
 import { usePlayer } from "@store/player";
 
-import { getFrontCardMotion } from "@components/fullView/cardSwipeMotion.js"
+import { getFrontCardMotion } from "@components/fullView/cardSwipeMotion.js";
 
 import {
   CARD_BORDER_RADIUS,
@@ -39,6 +44,7 @@ import {
 } from "@components/fullView/fullViewLayout.js";
 
 const TrackControllerFullView = () => {
+  const theme = useOptionalTheme();
   const [showVideo, setShowVideo] = useState(false);
   const [skipCoverTransition, setSkipCoverTransition] = useState(false);
   const [playlistSheetVisible, setPlaylistSheetVisible] = useState(false);
@@ -65,11 +71,14 @@ const TrackControllerFullView = () => {
   const isCommittingSwipe = useSharedValue(false);
   const isDraggingHorizontalSV = useSharedValue(false);
   const isSpeedActiveSV = useSharedValue(false);
+  const isLyricsGestureActiveSV = useSharedValue(false);
+  const lyricsProgress = useSharedValue(0);
   const heartScale = useSharedValue(0);
   const heartOpacity = useSharedValue(0);
 
   const commitPreviewRef = useRef(null);
   const resetPreviewRef = useRef(null);
+  const bgBlurTargetRef = useRef(null);
 
   useEffect(() => {
     if (!trackId && router.canGoBack()) {
@@ -89,6 +98,27 @@ const TrackControllerFullView = () => {
     };
   }, []);
 
+  const handleRevealLyrics = () => {
+    const track = usePlayer.getState().currentTrack;
+    const status = useStatus.getState();
+    if (!track || status.showLyrics1 || status.showLyrics2) return;
+
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (track.lyrics?.length) {
+      status.setShowLyrics1();
+      if (track.synced && !status.showSyncedLyric) {
+        status.setShowSyncedLyric();
+      }
+    } else if (track.lyricsAsText?.length) {
+      status.setShowLyrics2();
+    }
+  };
+
+  const handleHideLyrics = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    useStatus.getState().resetShowLyrics();
+  };
+
   const { rootPanGesture, artworkGesture } = useFullViewGestures({
     trackId,
     videoUrl,
@@ -101,6 +131,7 @@ const TrackControllerFullView = () => {
     isCommittingSwipe,
     isDraggingHorizontalSV,
     isSpeedActiveSV,
+    isLyricsGestureActiveSV,
     heartScale,
     heartOpacity,
     onToggleVideo: () => setShowVideo((prev) => !prev),
@@ -149,6 +180,8 @@ const TrackControllerFullView = () => {
 
   if (!trackId) return null;
 
+  const blendedAccent = lightColor || theme?.colors.accent || dominantColor;
+
   return (
     <GestureHandlerRootView
       style={styles.gestureRoot}
@@ -172,35 +205,69 @@ const TrackControllerFullView = () => {
               collapsable={false}
               style={[styles.frontCard, animatedStyle]}
             >
-              <LinearGradient
-                colors={[topColor, "#000000"]}
-                style={styles.container}
-              >
-                <VideoBackground videoUrl={videoUrl} showVideo={showVideo} />
-                <NavBar />
-                <TrackTitle />
-                <OptionsContainer key={trackId} lightVibrant={lightColor} />
+              <View style={styles.container}>
+                {/* Blurred backdrop target: seasonal SkSL shader + track color glaze */}
+                <BlurTargetView
+                  ref={bgBlurTargetRef}
+                  style={styles.backdropTarget}
+                >
+                  <SeasonalSkiaBackground
+                    particleCountOverride={44}
+                    style={styles.seasonalBackdrop}
+                  />
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={[
+                      topColor || theme?.colors.background || "#0B0E14",
+                      "rgba(6, 9, 16, 0.58)",
+                      "rgba(4, 6, 12, 0.88)",
+                    ]}
+                    locations={[0, 0.48, 1]}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <VideoBackground videoUrl={videoUrl} showVideo={showVideo} />
+                </BlurTargetView>
 
-                <GestureDetector gesture={artworkGesture}>
-                  <Animated.View collapsable={false}>
-                    <CoverArtwork
-                      lightColor={lightColor}
-                      dominantColor={dominantColor}
-                      showVideo={showVideo}
-                      videoUrl={videoUrl}
-                      heartScale={heartScale}
-                      heartOpacity={heartOpacity}
-                      transitionDuration={skipCoverTransition ? 0 : 1000}
-                    />
-                  </Animated.View>
-                </GestureDetector>
+                <View style={styles.foregroundColumn} pointerEvents="box-none">
+                  <NavBar />
+                  <TrackTitle />
+                  <OptionsContainer key={trackId} lightVibrant={lightColor} />
 
-                <SliderContainer
-                  defaultDuration={defaultDuration}
-                  lightVibrant={lightColor}
-                />
-                <Controllers />
-                <Footer lightColor={lightColor} />
+                  <CoverArtwork
+                    lightColor={lightColor}
+                    dominantColor={dominantColor}
+                    showVideo={showVideo}
+                    videoUrl={videoUrl}
+                    heartScale={heartScale}
+                    heartOpacity={heartOpacity}
+                    transitionDuration={skipCoverTransition ? 0 : 1000}
+                    artworkGesture={artworkGesture}
+                    lyricsProgress={lyricsProgress}
+                    isLyricsGestureActiveSV={isLyricsGestureActiveSV}
+                    onRevealLyrics={handleRevealLyrics}
+                    onHideLyrics={handleHideLyrics}
+                  />
+
+                  <View style={styles.transportDock}>
+                    <GlassCard
+                      elevation="floating"
+                      borderRadius={28}
+                      active={false}
+                      accentColor={blendedAccent}
+                      blurTarget={bgBlurTargetRef}
+                      interactive={false}
+                      style={styles.transportCard}
+                      contentStyle={styles.transportCardContent}
+                    >
+                      <SliderContainer
+                        defaultDuration={defaultDuration}
+                        lightVibrant={lightColor}
+                      />
+                      <Controllers accentColor={blendedAccent} />
+                      <Footer lightColor={lightColor} />
+                    </GlassCard>
+                  </View>
+                </View>
 
                 <SideSpeedZone
                   isSpeedActiveSV={isSpeedActiveSV}
@@ -208,10 +275,10 @@ const TrackControllerFullView = () => {
                   translateY={translateY}
                   cardAngle={cardAngle}
                   isCommittingSwipe={isCommittingSwipe}
-                  accentColor={lightColor || dominantColor}
+                  accentColor={blendedAccent}
                   showLyrics={showLyrics}
                 />
-              </LinearGradient>
+              </View>
             </Animated.View>
             <PlaylistBottomSheet
               visible={playlistSheetVisible && Boolean(trackId)}
@@ -248,6 +315,31 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     borderRadius: CARD_BORDER_RADIUS,
+    overflow: "hidden",
+    backgroundColor: "#0B0E14",
+  },
+  backdropTarget: {
+    ...StyleSheet.absoluteFill,
+  },
+  seasonalBackdrop: {
+    opacity: 0.72,
+  },
+  foregroundColumn: {
+    flex: 1,
+  },
+  transportDock: {
+    flex: 1,
+    justifyContent: "center",
+    paddingHorizontal: 10,
+    paddingBottom: 14,
+  },
+  transportCard: {
+    width: "100%",
+  },
+  transportCardContent: {
+    paddingTop: 10,
+    paddingBottom: 12,
+    paddingHorizontal: 0,
   },
 });
 

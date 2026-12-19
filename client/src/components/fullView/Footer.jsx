@@ -328,14 +328,14 @@ const Footer = ({ lightColor = null }) => {
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
-
+    width: "100%",
     justifyContent: "space-around",
     alignItems: "center",
     flexDirection: "row",
-    paddingHorizontal: FOOTER_PADDING_X,
-    gap: FOOTER_GAP,
-    marginTop: FOOTER_MARGIN_TOP,
+    paddingHorizontal: FOOTER_PADDING_X - 18,
+    paddingTop: 6,
+    paddingBottom: 2,
+    gap: FOOTER_GAP - 16,
   },
 
   repeatBtnContainer: {

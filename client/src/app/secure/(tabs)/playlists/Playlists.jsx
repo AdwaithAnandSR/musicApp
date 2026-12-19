@@ -13,6 +13,8 @@ import ListItem from "@components/playlists/ListItem.jsx";
 import CreatePlaylistCard from "@components/playlists/CreatePlaylistCard.jsx";
 import Header from "@components/ListHeader.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
+import SeasonalSkiaBackground from "@components/SeasonalSkiaBackground";
+import { useOptionalTheme } from "@context/ThemeContext";
 
 import { fetchPlaylists } from "@controllers/playlists/fetch";
 import { useTabBarScrollHandler } from "@hooks/useTabBarScroll";
@@ -34,6 +36,7 @@ const FIXED_ROWS = [
 ];
 
 const Playlists = () => {
+  const theme = useOptionalTheme();
   // Scroll: shared values only, so scrolling never re-renders React.
   const scrollY = useSharedValue(0);
   const headerScroll = useAnimatedScrollHandler((e) => {
@@ -97,7 +100,13 @@ const Playlists = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: theme?.colors.background ?? "#0B0E14" },
+      ]}
+    >
+      <SeasonalSkiaBackground particleCountOverride={52} />
       <Header
         title="Playlists"
         scrollY={scrollY}

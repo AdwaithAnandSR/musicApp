@@ -1,0 +1,28 @@
+{
+  "themeName": "Solstice Winter '26",
+  "version": "1.4.2",
+  "colors": {
+    "background": "#0B0E14",
+    "surface": "rgba(20, 26, 38, 0.7)",
+    "accent": "#00E5FF",
+    "accentGlow": "#00E5FF40",
+    "textPrimary": "#FFFFFF",
+    "textSecondary": "#8E9AA8",
+    "gradient": ["#0B0E14", "#121A2E", "#061A29"]
+  },
+  "skia": {
+    "shaderType": "fluid_aurora_snow",
+    "particleCount": 120,
+    "particleSpeed": 0.4,
+    "waveFrequency": 0.68,
+    "blurAmount": 24,
+    "chromaticAberration": 0.25
+  },
+  "reanimated": {
+    "springConfig": {
+      "damping": 15,
+      "stiffness": 110,
+      "mass": 0.8
+    }
+  }
+}

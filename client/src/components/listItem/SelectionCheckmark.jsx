@@ -1,8 +1,10 @@
 import { View, Text, StyleSheet } from "react-native";
 
+import { useOptionalTheme } from "@context/ThemeContext";
 import { useMultiSelect } from "@store/appState.store.js";
 
 const SelectionCheckmark = ({ songId }) => {
+    const theme = useOptionalTheme();
     const isSelected = useMultiSelect((state) =>
         Boolean(state.selectedIds[songId]),
     );
@@ -11,7 +13,14 @@ const SelectionCheckmark = ({ songId }) => {
 
     return (
         <View style={styles.checkBoxContainer}>
-            <Text style={styles.checkMark}>✓</Text>
+            <Text
+                style={[
+                    styles.checkMark,
+                    { color: theme?.colors.accent ?? "rgb(246,7,135)" },
+                ]}
+            >
+                ✓
+            </Text>
         </View>
     );
 };

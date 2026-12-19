@@ -1,31 +1,26 @@
 import { useEffect, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
-import Animated, {
+import {
     useSharedValue,
-    useAnimatedStyle,
     useAnimatedReaction,
-    withSpring,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 
+import SkiaWaveformScrubber from "@components/kinetic/SkiaWaveformScrubber";
+import { useOptionalTheme } from "@context/ThemeContext";
+import { getTrackId } from "@services/trackColorsService.js";
 import { usePlayer, useProgress } from "@store/player";
 import {
-    SLIDER_HIT_HEIGHT,
     SLIDER_MARGIN_Y,
-    SLIDER_THUMB_SIZE,
     SLIDER_TIME_FONT_SIZE,
     SLIDER_TIME_LINE_HEIGHT,
     SLIDER_TIME_WIDTH,
-    SLIDER_TRACK_HEIGHT,
     SLIDER_WIDTH,
+    VIEWPORT_WIDTH,
     formatTrackTime,
 } from "./fullViewLayout.js";
 
-const clampX = (x) => {
-    "worklet";
-    return Math.max(0, Math.min(SLIDER_WIDTH, x));
-};
+const WAVEFORM_WIDTH = Math.min(SLIDER_WIDTH, Math.max(150, VIEWPORT_WIDTH - 134));
 
 // Isolated leaf component: only this tiny Text re-renders on position changes.
 const CurrentTimeDisplay = () => {
@@ -40,34 +35,34 @@ const SeekableTimeDisplay = ({ panX, isSeekingUI }) => {
     const lastFlooredSec = useSharedValue(-1);
 
     useEffect(() => {
-        durationSV.value = useProgress.getState().duration || 0;
+        durationSV.set(useProgress.getState().duration || 0);
         const unsubscribe = useProgress.subscribe((state) => {
             const nextDuration = state.duration || 0;
-            if (durationSV.value !== nextDuration) {
-                durationSV.value = nextDuration;
+            if (durationSV.get() !== nextDuration) {
+                durationSV.set(nextDuration);
             }
         });
         return unsubscribe;
     }, [durationSV]);
 
     useAnimatedReaction(
-        () => ({ x: panX.value, seeking: isSeekingUI.value }),
+        () => ({ x: panX.get(), seeking: isSeekingUI.get() }),
         (current, prev) => {
             const wasSeeking = prev ? prev.seeking : false;
             if (current.seeking !== wasSeeking) {
                 scheduleOnRN(setIsSeeking, current.seeking);
                 if (!current.seeking) {
-                    lastFlooredSec.value = -1;
+                    lastFlooredSec.set(-1);
                 }
             }
             if (current.seeking) {
-                const time = (current.x / SLIDER_WIDTH) * durationSV.value;
+                const time = (current.x / WAVEFORM_WIDTH) * durationSV.get();
                 const floored = Math.floor(time);
                 if (
-                    floored !== lastFlooredSec.value ||
+                    floored !== lastFlooredSec.get() ||
                     current.seeking !== wasSeeking
                 ) {
-                    lastFlooredSec.value = floored;
+                    lastFlooredSec.set(floored);
                     scheduleOnRN(setSeekTime, time);
                 }
             }
@@ -92,7 +87,12 @@ const DurationDisplay = ({ defaultDuration }) => {
 };
 
 const SliderContainer = ({ lightVibrant, defaultDuration }) => {
-    const thumbScale = useSharedValue(1);
+    const theme = useOptionalTheme();
+    const isPlaying = usePlayer((state) => Boolean(state.isPlaying));
+    const trackKey = usePlayer(
+        (state) => getTrackId(state.currentTrack) || state.currentTrack?.title || "track",
+    );
+
     const panX = useSharedValue(0);
     const isSeekingUI = useSharedValue(false);
 
@@ -101,14 +101,14 @@ const SliderContainer = ({ lightVibrant, defaultDuration }) => {
         const initialProg = useProgress.getState().progress || 0;
         let lastProgress = initialProg;
         if (!isSeekingUI.get()) {
-            panX.set(initialProg * SLIDER_WIDTH);
+            panX.set(initialProg * WAVEFORM_WIDTH);
         }
         const unsubscribe = useProgress.subscribe((state) => {
             const prog = state.progress || 0;
             if (prog !== lastProgress) {
                 lastProgress = prog;
                 if (!isSeekingUI.get()) {
-                    panX.set(prog * SLIDER_WIDTH);
+                    panX.set(prog * WAVEFORM_WIDTH);
                 }
             }
         });
@@ -122,61 +122,21 @@ const SliderContainer = ({ lightVibrant, defaultDuration }) => {
         }
     };
 
-    const panGesture = usePanGesture({
-        onBegin: (e) => {
-            "worklet";
-            isSeekingUI.set(true);
-            thumbScale.set(withSpring(1.5, { damping: 15, stiffness: 300 }));
-            panX.set(clampX(e.x));
-        },
-        onUpdate: (e) => {
-            "worklet";
-            panX.set(clampX(e.x));
-        },
-        onFinalize: () => {
-            "worklet";
-            isSeekingUI.set(false);
-            thumbScale.set(withSpring(1, { damping: 15, stiffness: 300 }));
-            scheduleOnRN(handleSlidingComplete, panX.get() / SLIDER_WIDTH);
-        },
-    });
-
-    const accentColor = lightVibrant || "#FFFFFF";
-
-    const trackStyle = useAnimatedStyle(() => ({
-        width: panX.get(),
-    }));
-
-    const thumbStyle = useAnimatedStyle(() => ({
-        transform: [
-            { translateX: panX.get() - SLIDER_THUMB_SIZE / 2 },
-            { scale: thumbScale.get() },
-        ],
-    }));
+    const accentColor = lightVibrant || theme?.colors.accent || "#FFFFFF";
 
     return (
         <View style={styles.sliderContainer}>
             <SeekableTimeDisplay panX={panX} isSeekingUI={isSeekingUI} />
 
-            <GestureDetector gesture={panGesture}>
-                <View style={styles.sliderHitSlop} collapsable={false}>
-                    <View style={styles.sliderBackgroundTrack} />
-                    <Animated.View
-                        style={[
-                            styles.sliderFilledTrack,
-                            { backgroundColor: accentColor },
-                            trackStyle,
-                        ]}
-                    />
-                    <Animated.View
-                        style={[
-                            styles.thumb,
-                            { backgroundColor: accentColor },
-                            thumbStyle,
-                        ]}
-                    />
-                </View>
-            </GestureDetector>
+            <SkiaWaveformScrubber
+                width={WAVEFORM_WIDTH}
+                panX={panX}
+                isSeekingUI={isSeekingUI}
+                trackKey={trackKey}
+                isPlaying={isPlaying}
+                accentColor={accentColor}
+                onSeekComplete={handleSlidingComplete}
+            />
 
             <DurationDisplay defaultDuration={defaultDuration} />
         </View>
@@ -191,37 +151,14 @@ const styles = StyleSheet.create({
         alignItems: "center",
         marginVertical: SLIDER_MARGIN_Y,
     },
-    sliderHitSlop: {
-        width: SLIDER_WIDTH,
-        height: SLIDER_HIT_HEIGHT,
-        justifyContent: "center",
-        marginHorizontal: 15,
-    },
-    sliderBackgroundTrack: {
-        width: "100%",
-        height: SLIDER_TRACK_HEIGHT,
-        backgroundColor: "#a6a5a5",
-        borderRadius: SLIDER_TRACK_HEIGHT / 2,
-        position: "absolute",
-    },
-    sliderFilledTrack: {
-        position: "absolute",
-        height: SLIDER_TRACK_HEIGHT,
-        borderRadius: SLIDER_TRACK_HEIGHT / 2,
-    },
-    thumb: {
-        width: SLIDER_THUMB_SIZE,
-        height: SLIDER_THUMB_SIZE,
-        borderRadius: SLIDER_THUMB_SIZE / 2,
-        position: "absolute",
-        left: 0,
-    },
     timeText: {
-        color: "white",
+        color: "rgba(255, 255, 255, 0.88)",
         width: SLIDER_TIME_WIDTH,
         textAlign: "center",
         fontSize: SLIDER_TIME_FONT_SIZE,
         lineHeight: SLIDER_TIME_LINE_HEIGHT,
+        fontWeight: "600",
+        fontVariant: ["tabular-nums"],
         includeFontPadding: false,
     },
 });
