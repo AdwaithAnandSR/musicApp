@@ -8,6 +8,7 @@ import {
   ScrollView,
   StatusBar,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -372,6 +373,7 @@ const ThemeStudio = () => {
     () => DEFAULT_SPRITE_CELLS[0]?.id ?? "",
   );
   const [showSpriteSandbox, setShowSpriteSandbox] = useState(true);
+  const [includeSpritesInPublish, setIncludeSpritesInPublish] = useState(false);
 
   const spriteParse = useMemo(
     () =>
@@ -654,6 +656,12 @@ const ThemeStudio = () => {
     writeRepoPrefs(repoPrefs);
 
     const sanitized = sanitizeParticleConfig(draft);
+    const spriteCellsPayload = includeSpritesInPublish
+      ? spriteCells
+          .filter((cell) => cell.enabled)
+          .map(({ name, code }) => ({ name, code }))
+      : undefined;
+
     const result = await publishParticlesToGitHub({
       owner: repoPrefs.owner,
       repo: repoPrefs.repo,
@@ -663,6 +671,7 @@ const ThemeStudio = () => {
       notes: releaseNotes,
       config: sanitized,
       headerGradient,
+      spriteCells: spriteCellsPayload,
     });
 
     setPublishResult(result);
@@ -693,9 +702,34 @@ const ThemeStudio = () => {
       return;
     }
 
+    if (includeSpritesInPublish) {
+      if (enabledSpriteCount === 0) {
+        setPublishResult({
+          ok: false,
+          status: 0,
+          message:
+            "Enable at least one sprite cell before publishing with sprites.",
+        });
+        return;
+      }
+      if (spriteParse.hasErrors) {
+        setPublishResult({
+          ok: false,
+          status: 0,
+          message:
+            "Fix sprite JSX errors in the Sprite Preview Sandbox before publishing with sprites.",
+        });
+        return;
+      }
+    }
+
+    const targets = includeSpritesInPublish
+      ? "seasonalParticles.ts + particleSprites.tsx"
+      : "seasonalParticles.ts";
+
     Alert.alert(
       "Publish to Production",
-      `Dispatch "${releaseLabel.trim() || "Seasonal Particles"}" to ${cleanOwner}/${cleanRepo} (${repoPrefs.eventType || DEFAULT_DISPATCH_EVENT_TYPE})?`,
+      `Dispatch "${releaseLabel.trim() || "Seasonal Particles"}" (${targets}) to ${cleanOwner}/${cleanRepo} (${repoPrefs.eventType || DEFAULT_DISPATCH_EVENT_TYPE})?`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -1027,9 +1061,9 @@ const ThemeStudio = () => {
             </TouchableOpacity>
 
             <Text style={styles.helperNote}>
-              Edits here drive the live preview immediately without hot reload
-              and stay separate from OTA constants until you copy{" "}
-              particleSprites.tsx.
+              Edits here drive the live preview immediately without hot reload.
+              Copy particleSprites.tsx below or enable &quot;Include Sprite
+              Cells&quot; in Publish to update it via GitHub Dispatch.
             </Text>
 
             {showSpriteSandbox && (
@@ -1376,7 +1410,8 @@ const ThemeStudio = () => {
               </Text>
             </View>
             <Text style={styles.helperNote}>
-              Triggers repository_dispatch to update seasonalParticles.ts and
+              Triggers repository_dispatch to update seasonalParticles.ts
+              {includeSpritesInPublish ? " and particleSprites.tsx" : ""} and
               ship an EAS Update.
             </Text>
 
@@ -1463,6 +1498,29 @@ const ThemeStudio = () => {
               placeholder="Slower frost drift"
               placeholderTextColor="#64748b"
             />
+
+            <View style={styles.switchRow}>
+              <View style={styles.flex}>
+                <Text style={styles.controlLabel}>
+                  Include Sprite Cells ({enabledSpriteCount} active)
+                </Text>
+                <Text style={styles.helperNote}>
+                  Also overwrite client/src/constants/particleSprites.tsx on
+                  publish.
+                </Text>
+              </View>
+              <Switch
+                value={includeSpritesInPublish}
+                onValueChange={setIncludeSpritesInPublish}
+                trackColor={{ false: "rgba(255,255,255,0.18)", true: accentHex }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+            {includeSpritesInPublish && spriteParse.hasErrors && (
+              <Text style={styles.fieldError}>
+                Fix enabled sprite JSX errors before publishing sprites.
+              </Text>
+            )}
 
             {publishResult && (
               <View
@@ -2103,6 +2161,19 @@ const styles = StyleSheet.create({
     color: "#94a3b8",
     fontSize: 12,
     fontWeight: "600",
+  },
+  switchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    marginTop: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+    backgroundColor: "#07090D",
   },
 });
 

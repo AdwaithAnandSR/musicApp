@@ -19,8 +19,10 @@ jobs:
     env:
       PARTICLES_JSON: ${{ toJson(github.event.client_payload.particles_config) }}
       HEADER_GRADIENT_JSON: ${{ toJson(github.event.client_payload.header_gradient) }}
+      SPRITES_JSON: ${{ toJson(github.event.client_payload.sprites_cells) }}
       RELEASE_LABEL: ${{ github.event.client_payload.label }}
       TARGET_FILE: client/src/constants/seasonalParticles.ts
+      SPRITES_FILE: client/src/constants/particleSprites.tsx
 
     steps:
       - name: Checkout Repository
@@ -167,20 +169,318 @@ jobs:
           fs.mkdirSync(path.dirname(targetPath), { recursive: true });
           fs.writeFileSync(targetPath, output, "utf8");
 
+          let spritesUpdated = false;
+          const rawSprites = process.env.SPRITES_JSON;
+          if (rawSprites && rawSprites !== "null" && rawSprites.trim() !== "") {
+            const spriteCells = JSON.parse(rawSprites);
+            if (
+              !Array.isArray(spriteCells) ||
+              spriteCells.length < 1 ||
+              spriteCells.length > 12
+            ) {
+              throw new Error("sprites_cells must be an array of 1 to 12 cells.");
+            }
+
+            const allowedTags = new Set([
+              "Group",
+              "Circle",
+              "Path",
+              "Rect",
+              "RoundedRect",
+              "Line",
+              "RadialGradient",
+              "LinearGradient",
+              "BlurMask",
+            ]);
+            const forbiddenRe =
+              /\b(import|export|require|eval|Function|globalThis|process)\b/;
+            const isIdentStart = (ch) =>
+              ch !== undefined && /[a-zA-Z_$]/.test(ch);
+            const isIdentChar = (ch) =>
+              ch !== undefined && /[a-zA-Z0-9_$]/.test(ch);
+
+            const validateSpriteJsx = (code, label) => {
+              const stack = [];
+              let nonStringCode = "";
+              let i = 0;
+
+              while (i < code.length) {
+                const ch = code[i];
+
+                // Skip quoted strings
+                if (ch === '"' || ch === "'") {
+                  const quote = ch;
+                  i += 1;
+                  while (i < code.length) {
+                    if (code[i] === "\\") {
+                      i += 2;
+                      continue;
+                    }
+                    if (code[i] === quote) {
+                      i += 1;
+                      break;
+                    }
+                    i += 1;
+                  }
+                  continue;
+                }
+
+                // Skip JSX block comments {/* ... */} and /* ... */
+                if (code.startsWith("/*", i)) {
+                  const end = code.indexOf("*/", i + 2);
+                  if (end === -1) {
+                    throw new Error(`Unclosed comment in sprite "${label}".`);
+                  }
+                  i = end + 2;
+                  continue;
+                }
+
+                // Skip line comments
+                if (code.startsWith("//", i)) {
+                  const nl = code.indexOf("\n", i + 2);
+                  i = nl === -1 ? code.length : nl + 1;
+                  continue;
+                }
+
+                // Validate JSX tags
+                if (code.startsWith("</", i)) {
+                  i += 2;
+                  const start = i;
+                  while (i < code.length && isIdentChar(code[i])) i += 1;
+                  const tag = code.slice(start, i);
+                  if (!allowedTags.has(tag)) {
+                    throw new Error(
+                      `Disallowed closing tag </${tag}> in sprite "${label}".`,
+                    );
+                  }
+                  const expected = stack.pop();
+                  if (expected !== tag) {
+                    throw new Error(
+                      `Mismatched closing tag </${tag}> in sprite "${label}".`,
+                    );
+                  }
+                  while (i < code.length && /\s/.test(code[i])) i += 1;
+                  if (code[i] !== ">") {
+                    throw new Error(
+                      `Expected ">" in closing tag </${tag}> in sprite "${label}".`,
+                    );
+                  }
+                  i += 1;
+                  continue;
+                }
+
+                if (ch === "<" && isIdentStart(code[i + 1])) {
+                  i += 1;
+                  const start = i;
+                  while (i < code.length && isIdentChar(code[i])) i += 1;
+                  const tag = code.slice(start, i);
+                  if (!allowedTags.has(tag)) {
+                    throw new Error(
+                      `Disallowed tag <${tag}> in sprite "${label}".`,
+                    );
+                  }
+
+                  let braceDepth = 0;
+                  let selfClosing = false;
+                  while (i < code.length) {
+                    const tc = code[i];
+                    if (tc === '"' || tc === "'") {
+                      const q = tc;
+                      i += 1;
+                      while (i < code.length) {
+                        if (code[i] === "\\") {
+                          i += 2;
+                          continue;
+                        }
+                        if (code[i] === q) {
+                          i += 1;
+                          break;
+                        }
+                        i += 1;
+                      }
+                      continue;
+                    }
+                    if (tc === "{") {
+                      braceDepth += 1;
+                      i += 1;
+                      continue;
+                    }
+                    if (tc === "}") {
+                      braceDepth = Math.max(0, braceDepth - 1);
+                      i += 1;
+                      continue;
+                    }
+                    if (braceDepth === 0 && code.startsWith("/>", i)) {
+                      selfClosing = true;
+                      i += 2;
+                      break;
+                    }
+                    if (braceDepth === 0 && tc === ">") {
+                      i += 1;
+                      break;
+                    }
+                    i += 1;
+                  }
+                  if (!selfClosing) {
+                    stack.push(tag);
+                  }
+                  continue;
+                }
+
+                nonStringCode += ch;
+                i += 1;
+              }
+
+              if (stack.length > 0) {
+                throw new Error(
+                  `Unclosed tag <${stack[stack.length - 1]}> in sprite "${label}".`,
+                );
+              }
+              if (forbiddenRe.test(nonStringCode)) {
+                throw new Error(
+                  `Forbidden keyword detected in sprite "${label}".`,
+                );
+              }
+            };
+
+            let totalLen = 0;
+            const validated = spriteCells.map((cell, idx) => {
+              if (!cell || typeof cell !== "object" || Array.isArray(cell)) {
+                throw new Error(`Sprite cell ${idx} must be an object.`);
+              }
+              const name =
+                (typeof cell.name === "string" ? cell.name : "")
+                  .replace(/\*\/|[\r\n{}]/g, " ")
+                  .trim()
+                  .slice(0, 40) || `Sprite ${idx + 1}`;
+              const code =
+                typeof cell.code === "string" ? cell.code.trim() : "";
+              if (!code) {
+                throw new Error(`Sprite cell "${name}" is empty.`);
+              }
+              if (code.length > 8000) {
+                throw new Error(`Sprite cell "${name}" exceeds 8000 chars.`);
+              }
+              totalLen += code.length;
+              if (totalLen > 32000) {
+                throw new Error("Combined sprite code exceeds 32000 chars.");
+              }
+              validateSpriteJsx(code, name);
+              return { name, code };
+            });
+
+            const indent = (text, spaces) =>
+              text
+                .trim()
+                .split("\n")
+                .map((line) => (line.trim() ? `${" ".repeat(spaces)}${line}` : ""))
+                .join("\n");
+
+            const cellBlocks = validated
+              .map((cell, idx) => {
+                const translateExpr =
+                  idx === 0
+                    ? "0"
+                    : idx === 1
+                      ? "SPRITE_SIZE"
+                      : `SPRITE_SIZE * ${idx}`;
+                const body = indent(
+                  cell.code
+                    .replace(/\bhaloBlur\b/g, "safeHaloBlur")
+                    .replace(/\bcrystalBlur\b/g, "safeCrystalBlur"),
+                  8,
+                );
+                return [
+                  `      {/* Cell ${idx}: ${cell.name} */}`,
+                  `      <Group transform={[{ translateX: ${translateExpr} }]} clip={SPRITE_CLIP_RECT}>`,
+                  body,
+                  "      </Group>",
+                ].join("\n");
+              })
+              .join("\n\n");
+
+            const summary = validated
+              .map((cell, idx) => ` *  - Cell ${idx}: ${cell.name}`)
+              .join("\n");
+
+            const spritesOutput = [
+              "import {",
+              "  BlurMask,",
+              "  Circle,",
+              "  Group,",
+              "  Line,",
+              "  LinearGradient,",
+              "  Path,",
+              "  RadialGradient,",
+              "  Rect,",
+              "  RoundedRect,",
+              "  Skia,",
+              "  vec,",
+              '} from "@shopify/react-native-skia";',
+              "",
+              'import { SEASONAL_PARTICLES } from "@constants/seasonalParticles";',
+              "",
+              "export const SPRITE_SIZE = 64;",
+              "export const SPRITE_HALF = SPRITE_SIZE / 2;",
+              `export const SPRITE_VARIANTS = ${validated.length};`,
+              "",
+              "const SPRITE_CLIP_RECT = Skia.XYWHRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);",
+              "",
+              "const clampNonNegative = (value: number): number =>",
+              "  Number.isFinite(value) ? Math.max(0, value) : 0;",
+              "",
+              "/**",
+              ` * Builds the ${validated.length}-cell (${validated.length * 64}x64) white-luminance sprite sheet:`,
+              summary,
+              " *",
+              " * Draw shapes in white — tint colors come from `SEASONAL_PARTICLES` via",
+              ' * `<Atlas colorBlendMode="modulate" />`.',
+              " */",
+              "export function buildParticleSpriteSheet(",
+              "  haloBlur: number = SEASONAL_PARTICLES.haloBlur,",
+              "  crystalBlur: number = SEASONAL_PARTICLES.crystalBlur,",
+              ") {",
+              "  const safeHaloBlur = clampNonNegative(haloBlur);",
+              "  const safeCrystalBlur = clampNonNegative(crystalBlur);",
+              "",
+              "  return (",
+              "    <Group>",
+              cellBlocks,
+              "    </Group>",
+              "  );",
+              "}",
+              "",
+              "export const PARTICLE_SPRITE_SHEET = buildParticleSpriteSheet();",
+              "",
+            ].join("\n");
+
+            const spritesPath = process.env.SPRITES_FILE;
+            fs.mkdirSync(path.dirname(spritesPath), { recursive: true });
+            fs.writeFileSync(spritesPath, spritesOutput, "utf8");
+            spritesUpdated = true;
+          }
+
           const safeLabel = (process.env.RELEASE_LABEL || "Seasonal Particles")
             .replace(/[^a-zA-Z0-9._ '\-]/g, "")
             .trim()
             .slice(0, 60) || "Seasonal Particles";
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `safe_label=${safeLabel}\n`);
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `safe_label=${safeLabel}\nsprites_updated=${spritesUpdated}\n`,
+          );
           EOF
 
       - name: Commit & Push Changes
         env:
           SAFE_LABEL: ${{ steps.update.outputs.safe_label }}
+          SPRITES_UPDATED: ${{ steps.update.outputs.sprites_updated }}
         run: |
           git config --global user.name "Theme Engine [Bot]"
           git config --global user.email "bot@musicapp.internal"
           git add "$TARGET_FILE"
+          if [ "$SPRITES_UPDATED" = "true" ]; then
+            git add "$SPRITES_FILE"
+          fi
           if git diff --cached --quiet; then
             echo "No particle config changes detected; skipping commit."
             exit 0

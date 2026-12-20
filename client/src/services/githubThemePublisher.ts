@@ -22,6 +22,18 @@ export const PARTICLE_LIMITS = {
   rotateFactor: { min: 0, max: 3, step: 0.05 },
 } as const;
 
+export const SPRITE_LIMITS = {
+  maxCells: 12,
+  maxNameLength: 40,
+  maxCodeLength: 8000,
+  maxTotalCodeLength: 32000,
+} as const;
+
+export interface SpriteCellPayload {
+  name: string;
+  code: string;
+}
+
 export interface GitHubPublishParams {
   owner: string;
   repo: string;
@@ -32,6 +44,8 @@ export interface GitHubPublishParams {
   notes?: string;
   config: SeasonalParticleConfig;
   headerGradient: readonly [string, string, string];
+  /** Optional enabled sprite cells to also update `client/src/constants/particleSprites.tsx`. */
+  spriteCells?: readonly SpriteCellPayload[];
   signal?: AbortSignal;
 }
 
@@ -192,6 +206,49 @@ export function sanitizeHeaderGradient(
   ];
 }
 
+export function sanitizeSpriteCells(
+  cells: readonly SpriteCellPayload[],
+): { cells: SpriteCellPayload[] } | { error: string } {
+  if (!Array.isArray(cells) || cells.length === 0) {
+    return { error: "Enable at least one sprite cell before publishing sprites." };
+  }
+  if (cells.length > SPRITE_LIMITS.maxCells) {
+    return {
+      error: `Too many sprite cells (max ${SPRITE_LIMITS.maxCells}).`,
+    };
+  }
+
+  let totalLength = 0;
+  const sanitized: SpriteCellPayload[] = [];
+  for (let i = 0; i < cells.length; i += 1) {
+    const raw = cells[i];
+    const cleanName =
+      (typeof raw?.name === "string" ? raw.name : "")
+        .replace(/\*\/|[\r\n{}]/g, " ")
+        .trim()
+        .slice(0, SPRITE_LIMITS.maxNameLength) || `Sprite ${i + 1}`;
+    const cleanCode = typeof raw?.code === "string" ? raw.code.trim() : "";
+
+    if (!cleanCode) {
+      return { error: `Sprite cell "${cleanName}" is empty.` };
+    }
+    if (cleanCode.length > SPRITE_LIMITS.maxCodeLength) {
+      return {
+        error: `Sprite cell "${cleanName}" exceeds ${SPRITE_LIMITS.maxCodeLength} characters.`,
+      };
+    }
+    totalLength += cleanCode.length;
+    if (totalLength > SPRITE_LIMITS.maxTotalCodeLength) {
+      return {
+        error: `Combined sprite code exceeds ${SPRITE_LIMITS.maxTotalCodeLength} characters.`,
+      };
+    }
+    sanitized.push({ name: cleanName, code: cleanCode });
+  }
+
+  return { cells: sanitized };
+}
+
 export function formatSeasonalParticlesTs(
   rawConfig: SeasonalParticleConfig,
   rawGradient: readonly string[],
@@ -279,6 +336,7 @@ export async function publishParticlesToGitHub({
   notes = "",
   config,
   headerGradient,
+  spriteCells,
   signal,
 }: GitHubPublishParams): Promise<GitHubPublishResult> {
   const cleanOwner = owner.trim();
@@ -310,6 +368,16 @@ export async function publishParticlesToGitHub({
 
   const sanitizedConfig = sanitizeParticleConfig(config);
   const sanitizedGradient = sanitizeHeaderGradient(headerGradient);
+
+  let sanitizedSprites: SpriteCellPayload[] | undefined;
+  if (spriteCells !== undefined) {
+    const spriteResult = sanitizeSpriteCells(spriteCells);
+    if ("error" in spriteResult) {
+      return { ok: false, status: 0, message: spriteResult.error };
+    }
+    sanitizedSprites = spriteResult.cells;
+  }
+
   const cleanLabel = label.trim().slice(0, 60) || "Seasonal Particles";
   const publishedAt = new Date().toISOString();
   const endpoint = `https://api.github.com/repos/${encodeURIComponent(
@@ -324,6 +392,7 @@ export async function publishParticlesToGitHub({
       label: cleanLabel,
       published_at: publishedAt,
       ...(notes.trim() ? { notes: notes.trim().slice(0, 200) } : {}),
+      ...(sanitizedSprites ? { sprites_cells: sanitizedSprites } : {}),
     },
   };
 
