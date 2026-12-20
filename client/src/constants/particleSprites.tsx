@@ -10,9 +10,25 @@ import {
 
 import { SEASONAL_PARTICLES } from "@constants/seasonalParticles";
 
+export interface SpriteMeta {
+  name: string;
+  /** Spawn probability weight (defaults to 1). */
+  weight?: number;
+  /** Per-cell size multiplier (defaults to 1). */
+  scaleMult?: number;
+  /** Per-cell rotation multiplier (0 keeps lanterns/icons upright; defaults to 1). */
+  rotateMult?: number;
+}
+
 export const SPRITE_SIZE = 64;
 export const SPRITE_HALF = SPRITE_SIZE / 2;
 export const SPRITE_VARIANTS = 3;
+
+export const SPRITE_META: readonly SpriteMeta[] = [
+  { name: "Bokeh Orb", weight: 1, scaleMult: 1, rotateMult: 0.3 },
+  { name: "Snowflake", weight: 1, scaleMult: 1, rotateMult: 1 },
+  { name: "Frost Dust", weight: 1, scaleMult: 0.9, rotateMult: 0 },
+];
 
 const SPRITE_CLIP_RECT = Skia.XYWHRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
 

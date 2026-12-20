@@ -2,29 +2,40 @@ import { type ReactElement, type ReactNode } from "react";
 import {
   BlurMask,
   Circle,
+  CornerPathEffect,
+  DashPathEffect,
+  DiscretePathEffect,
   Group,
   Line,
   LinearGradient,
+  Oval,
+  Paint,
   Path,
   RadialGradient,
   Rect,
   RoundedRect,
+  Shadow,
   Skia,
+  SweepGradient,
+  TwoPointConicalGradient,
   vec,
   type Color,
   type SkPoint,
+  type SkRect,
   type Transforms3d,
 } from "@shopify/react-native-skia";
 
-import { SPRITE_HALF, SPRITE_SIZE } from "@constants/particleSprites";
-
-const SPRITE_CLIP_RECT = Skia.XYWHRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
+import { SPRITE_META, SPRITE_SIZE } from "@constants/particleSprites";
+import type { SeasonalParticleConfig } from "@constants/seasonalParticles";
 
 export interface SpriteCellDraft {
   id: string;
   name: string;
   enabled: boolean;
   code: string;
+  weight?: number;
+  scaleMult?: number;
+  rotateMult?: number;
 }
 
 export interface SpriteCellTemplate {
@@ -52,8 +63,11 @@ export interface SpriteSheetParseResult {
 export const DEFAULT_SPRITE_CELLS: SpriteCellDraft[] = [
   {
     id: "bokeh-orb",
-    name: "Bokeh Orb",
+    name: SPRITE_META[0]?.name ?? "Bokeh Orb",
     enabled: true,
+    weight: SPRITE_META[0]?.weight ?? 1,
+    scaleMult: SPRITE_META[0]?.scaleMult ?? 1,
+    rotateMult: SPRITE_META[0]?.rotateMult ?? 0.3,
     code: `<Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={26}>
   <RadialGradient
     c={vec(SPRITE_HALF, SPRITE_HALF)}
@@ -83,8 +97,11 @@ export const DEFAULT_SPRITE_CELLS: SpriteCellDraft[] = [
   },
   {
     id: "snowflake",
-    name: "Snowflake",
+    name: SPRITE_META[1]?.name ?? "Snowflake",
     enabled: true,
+    weight: SPRITE_META[1]?.weight ?? 1,
+    scaleMult: SPRITE_META[1]?.scaleMult ?? 1,
+    rotateMult: SPRITE_META[1]?.rotateMult ?? 1,
     code: `<Group origin={vec(SPRITE_HALF, SPRITE_HALF)}>
   <Path
     path="M32 7 L32 57 M10.35 19.5 L53.65 44.5 M53.65 19.5 L10.35 44.5"
@@ -127,8 +144,11 @@ export const DEFAULT_SPRITE_CELLS: SpriteCellDraft[] = [
   },
   {
     id: "micro-frost",
-    name: "Frost Dust",
+    name: SPRITE_META[2]?.name ?? "Frost Dust",
     enabled: true,
+    weight: SPRITE_META[2]?.weight ?? 1,
+    scaleMult: SPRITE_META[2]?.scaleMult ?? 0.9,
+    rotateMult: SPRITE_META[2]?.rotateMult ?? 0,
     code: `<Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={18}>
   <RadialGradient
     c={vec(SPRITE_HALF, SPRITE_HALF)}
@@ -202,19 +222,88 @@ export const SPRITE_TEMPLATES: SpriteCellTemplate[] = [
 
 const ALLOWED_TAGS = new Set([
   "Group",
+  "Paint",
   "Circle",
+  "Oval",
   "Path",
   "Rect",
   "RoundedRect",
   "Line",
   "RadialGradient",
   "LinearGradient",
+  "SweepGradient",
+  "TwoPointConicalGradient",
   "BlurMask",
+  "Shadow",
+  "DashPathEffect",
+  "CornerPathEffect",
+  "DiscretePathEffect",
 ]);
+
+const ALLOWED_MATH_CONSTANTS: Record<string, number> = {
+  PI: Math.PI,
+  E: Math.E,
+  SQRT2: Math.SQRT2,
+};
+
+const ALLOWED_MATH_FUNCTIONS: Record<string, (...args: number[]) => number> = {
+  sin: Math.sin,
+  cos: Math.cos,
+  tan: Math.tan,
+  asin: Math.asin,
+  acos: Math.acos,
+  atan: Math.atan,
+  atan2: Math.atan2,
+  sqrt: Math.sqrt,
+  abs: Math.abs,
+  min: Math.min,
+  max: Math.max,
+  round: Math.round,
+  floor: Math.floor,
+  ceil: Math.ceil,
+  pow: Math.pow,
+};
+
+const ALLOWED_BLEND_MODES = new Set([
+  "clear",
+  "src",
+  "dst",
+  "srcOver",
+  "dstOver",
+  "srcIn",
+  "dstIn",
+  "srcOut",
+  "dstOut",
+  "srcATop",
+  "dstATop",
+  "xor",
+  "plus",
+  "modulate",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "colorDodge",
+  "colorBurn",
+  "hardLight",
+  "softLight",
+  "difference",
+  "exclusion",
+  "multiply",
+]);
+
+const ALLOWED_TILE_MODES = new Set(["clamp", "repeat", "mirror", "decal"]);
 
 interface EvalEnv {
   haloBlur: number;
   crystalBlur: number;
+  spriteSize: number;
+  spriteHalf: number;
+  spriteClipRect: SkRect;
+}
+
+interface KeyState {
+  counter: number;
 }
 
 class ParseError extends Error {
@@ -429,7 +518,19 @@ class ExprParser {
             value = value.map((item) => String(item)).join(sep);
             continue;
           }
+          if (value === MATH_NAMESPACE && prop in ALLOWED_MATH_FUNCTIONS) {
+            const numArgs = args.map((item) =>
+              typeof item === "number" && Number.isFinite(item) ? item : 0,
+            );
+            const result = ALLOWED_MATH_FUNCTIONS[prop](...numArgs);
+            value = Number.isFinite(result) ? result : 0;
+            continue;
+          }
           throw new ParseError(`Unsupported method ".${prop}()" in expression.`);
+        }
+        if (value === MATH_NAMESPACE && prop in ALLOWED_MATH_CONSTANTS) {
+          value = ALLOWED_MATH_CONSTANTS[prop];
+          continue;
         }
         throw new ParseError(`Unsupported property ".${prop}" in expression.`);
       }
@@ -473,6 +574,14 @@ class ExprParser {
           const y = typeof args[1] === "number" ? args[1] : 0;
           return vec(x, y);
         }
+        if (ident === "polar") {
+          const cx = typeof args[0] === "number" ? args[0] : this.env.spriteHalf;
+          const cy = typeof args[1] === "number" ? args[1] : this.env.spriteHalf;
+          const r = typeof args[2] === "number" ? args[2] : 0;
+          const deg = typeof args[3] === "number" ? args[3] : 0;
+          const rad = (deg * Math.PI) / 180;
+          return vec(cx + Math.cos(rad) * r, cy + Math.sin(rad) * r);
+        }
         throw new ParseError(`Unsupported function "${ident}()" in sprite code.`);
       }
       switch (ident) {
@@ -484,12 +593,16 @@ class ExprParser {
           return null;
         case "undefined":
           return undefined;
+        case "Math":
+          return MATH_NAMESPACE;
+        case "TAU":
+          return Math.PI * 2;
         case "SPRITE_SIZE":
-          return SPRITE_SIZE;
+          return this.env.spriteSize;
         case "SPRITE_HALF":
-          return SPRITE_HALF;
+          return this.env.spriteHalf;
         case "SPRITE_CLIP_RECT":
-          return SPRITE_CLIP_RECT;
+          return this.env.spriteClipRect;
         case "haloBlur":
         case "safeHaloBlur":
           return this.env.haloBlur;
@@ -720,6 +833,65 @@ const toNumberArray = (val: unknown): number[] | undefined => {
 const toPaintStyle = (val: unknown): "fill" | "stroke" | undefined =>
   val === "fill" || val === "stroke" ? val : undefined;
 
+const MATH_NAMESPACE = Symbol("Math");
+
+type SkiaBlendModeName =
+  | "clear"
+  | "src"
+  | "dst"
+  | "srcOver"
+  | "dstOver"
+  | "srcIn"
+  | "dstIn"
+  | "srcOut"
+  | "dstOut"
+  | "srcATop"
+  | "dstATop"
+  | "xor"
+  | "plus"
+  | "modulate"
+  | "screen"
+  | "overlay"
+  | "darken"
+  | "lighten"
+  | "colorDodge"
+  | "colorBurn"
+  | "hardLight"
+  | "softLight"
+  | "difference"
+  | "exclusion"
+  | "multiply";
+
+type SkiaTileModeName = "clamp" | "repeat" | "mirror" | "decal";
+
+const toBlendMode = (val: unknown): SkiaBlendModeName | undefined =>
+  typeof val === "string" && ALLOWED_BLEND_MODES.has(val)
+    ? (val as SkiaBlendModeName)
+    : undefined;
+
+const toTileMode = (val: unknown): SkiaTileModeName | undefined =>
+  typeof val === "string" && ALLOWED_TILE_MODES.has(val)
+    ? (val as SkiaTileModeName)
+    : undefined;
+
+const toFillType = (val: unknown): "winding" | "evenOdd" | undefined =>
+  val === "winding" || val === "evenOdd" ? val : undefined;
+
+const toClipRect = (val: unknown, fallback: SkRect): SkRect | undefined => {
+  if (val === true) return fallback;
+  if (
+    val !== null &&
+    typeof val === "object" &&
+    "x" in val &&
+    "y" in val &&
+    "width" in val &&
+    "height" in val
+  ) {
+    return val as SkRect;
+  }
+  return undefined;
+};
+
 const toStrokeCap = (val: unknown): "round" | "butt" | "square" | undefined =>
   val === "round" || val === "butt" || val === "square" ? val : undefined;
 
@@ -740,6 +912,7 @@ function renderSkiaElement(
   children: ReactNode[],
   key: string,
   isTopLevel: boolean,
+  env: EvalEnv,
 ): ReactElement | null {
   switch (tag) {
     case "Group": {
@@ -754,32 +927,72 @@ function renderSkiaElement(
             : undefined;
       const origin =
         props.origin !== undefined ? toPoint(props.origin) : undefined;
+      const clip = toClipRect(props.clip, env.spriteClipRect);
       return (
         <Group
           key={key}
           transform={transform}
           origin={origin}
           opacity={toOptionalNumber(props.opacity)}
+          blendMode={toBlendMode(props.blendMode)}
+          clip={clip}
+          invertClip={props.invertClip === true ? true : undefined}
+          layer={props.layer === true ? true : undefined}
         >
           {children}
         </Group>
       );
     }
 
+    case "Paint":
+      return (
+        <Paint
+          key={key}
+          color={toOptionalString(props.color)}
+          style={toPaintStyle(props.style)}
+          strokeWidth={toOptionalNumber(props.strokeWidth)}
+          strokeCap={toStrokeCap(props.strokeCap)}
+          strokeJoin={toStrokeJoin(props.strokeJoin)}
+          opacity={toOptionalNumber(props.opacity)}
+          blendMode={toBlendMode(props.blendMode)}
+        >
+          {children}
+        </Paint>
+      );
+
     case "Circle":
       return (
         <Circle
           key={key}
-          cx={toNumber(props.cx, SPRITE_HALF)}
-          cy={toNumber(props.cy, SPRITE_HALF)}
+          cx={toNumber(props.cx, env.spriteHalf)}
+          cy={toNumber(props.cy, env.spriteHalf)}
           r={Math.max(0, toNumber(props.r, 8))}
           style={toPaintStyle(props.style)}
           strokeWidth={toOptionalNumber(props.strokeWidth)}
           color={toOptionalString(props.color)}
           opacity={toOptionalNumber(props.opacity)}
+          blendMode={toBlendMode(props.blendMode)}
         >
           {children}
         </Circle>
+      );
+
+    case "Oval":
+      return (
+        <Oval
+          key={key}
+          x={toNumber(props.x, 0)}
+          y={toNumber(props.y, 0)}
+          width={Math.max(0, toNumber(props.width, env.spriteHalf))}
+          height={Math.max(0, toNumber(props.height, env.spriteHalf))}
+          style={toPaintStyle(props.style)}
+          strokeWidth={toOptionalNumber(props.strokeWidth)}
+          color={toOptionalString(props.color)}
+          opacity={toOptionalNumber(props.opacity)}
+          blendMode={toBlendMode(props.blendMode)}
+        >
+          {children}
+        </Oval>
       );
 
     case "Path": {
@@ -794,12 +1007,16 @@ function renderSkiaElement(
         <Path
           key={key}
           path={pathStr}
+          start={toOptionalNumber(props.start)}
+          end={toOptionalNumber(props.end)}
+          fillType={toFillType(props.fillType)}
           style={toPaintStyle(props.style)}
           strokeWidth={toOptionalNumber(props.strokeWidth)}
           strokeCap={toStrokeCap(props.strokeCap)}
           strokeJoin={toStrokeJoin(props.strokeJoin)}
           color={toOptionalString(props.color)}
           opacity={toOptionalNumber(props.opacity)}
+          blendMode={toBlendMode(props.blendMode)}
         >
           {children}
         </Path>
@@ -818,6 +1035,7 @@ function renderSkiaElement(
           strokeWidth={toOptionalNumber(props.strokeWidth)}
           color={toOptionalString(props.color)}
           opacity={toOptionalNumber(props.opacity)}
+          blendMode={toBlendMode(props.blendMode)}
         >
           {children}
         </Rect>
@@ -836,6 +1054,7 @@ function renderSkiaElement(
           strokeWidth={toOptionalNumber(props.strokeWidth)}
           color={toOptionalString(props.color)}
           opacity={toOptionalNumber(props.opacity)}
+          blendMode={toBlendMode(props.blendMode)}
         >
           {children}
         </RoundedRect>
@@ -846,11 +1065,12 @@ function renderSkiaElement(
         <Line
           key={key}
           p1={toPoint(props.p1, 0, 0)}
-          p2={toPoint(props.p2, SPRITE_SIZE, SPRITE_SIZE)}
+          p2={toPoint(props.p2, env.spriteSize, env.spriteSize)}
           strokeWidth={toNumber(props.strokeWidth, 1.5)}
           strokeCap={toStrokeCap(props.strokeCap)}
           color={toOptionalString(props.color) ?? "#FFFFFF"}
           opacity={toOptionalNumber(props.opacity)}
+          blendMode={toBlendMode(props.blendMode)}
         >
           {children}
         </Line>
@@ -860,10 +1080,19 @@ function renderSkiaElement(
       return (
         <RadialGradient
           key={key}
-          c={toPoint(props.c, SPRITE_HALF, SPRITE_HALF)}
-          r={Math.max(0.01, toNumber(props.r, SPRITE_HALF))}
+          c={toPoint(props.c, env.spriteHalf, env.spriteHalf)}
+          r={Math.max(0.01, toNumber(props.r, env.spriteHalf))}
           colors={toColorArray(props.colors)}
           positions={toNumberArray(props.positions)}
+          mode={toTileMode(props.mode)}
+          transform={
+            Array.isArray(props.transform)
+              ? (props.transform as Transforms3d)
+              : undefined
+          }
+          origin={
+            props.origin !== undefined ? toPoint(props.origin) : undefined
+          }
         />
       );
 
@@ -872,9 +1101,61 @@ function renderSkiaElement(
         <LinearGradient
           key={key}
           start={toPoint(props.start, 0, 0)}
-          end={toPoint(props.end, SPRITE_SIZE, SPRITE_SIZE)}
+          end={toPoint(props.end, env.spriteSize, env.spriteSize)}
           colors={toColorArray(props.colors)}
           positions={toNumberArray(props.positions)}
+          mode={toTileMode(props.mode)}
+          transform={
+            Array.isArray(props.transform)
+              ? (props.transform as Transforms3d)
+              : undefined
+          }
+          origin={
+            props.origin !== undefined ? toPoint(props.origin) : undefined
+          }
+        />
+      );
+
+    case "SweepGradient":
+      return (
+        <SweepGradient
+          key={key}
+          c={toPoint(props.c, env.spriteHalf, env.spriteHalf)}
+          start={toOptionalNumber(props.start)}
+          end={toOptionalNumber(props.end)}
+          colors={toColorArray(props.colors)}
+          positions={toNumberArray(props.positions)}
+          mode={toTileMode(props.mode)}
+          transform={
+            Array.isArray(props.transform)
+              ? (props.transform as Transforms3d)
+              : undefined
+          }
+          origin={
+            props.origin !== undefined ? toPoint(props.origin) : undefined
+          }
+        />
+      );
+
+    case "TwoPointConicalGradient":
+      return (
+        <TwoPointConicalGradient
+          key={key}
+          start={toPoint(props.start, env.spriteHalf, env.spriteHalf)}
+          startR={Math.max(0, toNumber(props.startR, 0))}
+          end={toPoint(props.end, env.spriteHalf, env.spriteHalf)}
+          endR={Math.max(0.01, toNumber(props.endR, env.spriteHalf))}
+          colors={toColorArray(props.colors)}
+          positions={toNumberArray(props.positions)}
+          mode={toTileMode(props.mode)}
+          transform={
+            Array.isArray(props.transform)
+              ? (props.transform as Transforms3d)
+              : undefined
+          }
+          origin={
+            props.origin !== undefined ? toPoint(props.origin) : undefined
+          }
         />
       );
 
@@ -889,6 +1170,53 @@ function renderSkiaElement(
       return <BlurMask key={key} blur={blur} style={style} />;
     }
 
+    case "Shadow":
+      return (
+        <Shadow
+          key={key}
+          dx={toNumber(props.dx, 0)}
+          dy={toNumber(props.dy, 0)}
+          blur={Math.max(0, toNumber(props.blur, 2))}
+          color={toOptionalString(props.color) ?? "rgba(255,255,255,0.65)"}
+          inner={props.inner === true ? true : undefined}
+          shadowOnly={props.shadowOnly === true ? true : undefined}
+        />
+      );
+
+    case "DashPathEffect": {
+      const intervals = toNumberArray(props.intervals);
+      if (!intervals || intervals.length < 2) {
+        throw new ParseError(
+          '<DashPathEffect> requires an "intervals" array of at least 2 numbers.',
+        );
+      }
+      return (
+        <DashPathEffect
+          key={key}
+          intervals={intervals}
+          phase={toOptionalNumber(props.phase)}
+        />
+      );
+    }
+
+    case "CornerPathEffect":
+      return (
+        <CornerPathEffect
+          key={key}
+          r={Math.max(0, toNumber(props.r, 2))}
+        />
+      );
+
+    case "DiscretePathEffect":
+      return (
+        <DiscretePathEffect
+          key={key}
+          length={Math.max(0.5, toNumber(props.length, 4))}
+          deviation={toNumber(props.deviation, 1)}
+          seed={toNumber(props.seed, 0)}
+        />
+      );
+
     default:
       throw new ParseError(
         `Unsupported tag <${tag}>. Allowed: ${Array.from(ALLOWED_TAGS).join(", ")}`,
@@ -899,12 +1227,20 @@ function renderSkiaElement(
 class SpriteJsxParser {
   private readonly src: string;
   private readonly env: EvalEnv;
+  private readonly keyState: KeyState;
+  private readonly keyPrefix: string;
   private pos = 0;
-  private keyCounter = 0;
 
-  constructor(src: string, env: EvalEnv) {
+  constructor(
+    src: string,
+    env: EvalEnv,
+    keyState: KeyState = { counter: 0 },
+    keyPrefix = "sp",
+  ) {
     this.src = src;
     this.env = env;
+    this.keyState = keyState;
+    this.keyPrefix = keyPrefix;
   }
 
   parseRoot(): ReactNode[] {
@@ -919,8 +1255,8 @@ class SpriteJsxParser {
   }
 
   private nextKey(): string {
-    this.keyCounter += 1;
-    return `sp-${this.keyCounter}`;
+    this.keyState.counter += 1;
+    return `${this.keyPrefix}-${this.keyState.counter}`;
   }
 
   private skipWhitespace(): void {
@@ -1029,7 +1365,12 @@ class SpriteJsxParser {
       const cond = new ExprParser(condExpr, this.env).parse();
       if (!cond) return null;
       if (rhsExpr.startsWith("<")) {
-        const sub = new SpriteJsxParser(rhsExpr, this.env);
+        const sub = new SpriteJsxParser(
+          rhsExpr,
+          this.env,
+          this.keyState,
+          this.keyPrefix,
+        );
         const nodes = sub.parseRoot();
         return nodes.length === 1 ? nodes[0] : nodes;
       }
@@ -1048,7 +1389,12 @@ class SpriteJsxParser {
           ? trueExpr
           : falseExpr;
         if (branch.startsWith("<")) {
-          const sub = new SpriteJsxParser(branch, this.env);
+          const sub = new SpriteJsxParser(
+            branch,
+            this.env,
+            this.keyState,
+            this.keyPrefix,
+          );
           const nodes = sub.parseRoot();
           return nodes.length === 1 ? nodes[0] : nodes;
         }
@@ -1058,7 +1404,12 @@ class SpriteJsxParser {
 
     // Allow nested `<Tag />` wrapped in `{...}`
     if (expr.startsWith("<")) {
-      const sub = new SpriteJsxParser(expr, this.env);
+      const sub = new SpriteJsxParser(
+        expr,
+        this.env,
+        this.keyState,
+        this.keyPrefix,
+      );
       const nodes = sub.parseChildren(null, isTopLevel);
       return nodes.length === 1 ? nodes[0] : nodes;
     }
@@ -1084,7 +1435,14 @@ class SpriteJsxParser {
       this.skipWhitespace();
       if (this.src.startsWith("/>", this.pos)) {
         this.pos += 2;
-        return renderSkiaElement(tag, props, [], this.nextKey(), isTopLevel);
+        return renderSkiaElement(
+          tag,
+          props,
+          [],
+          this.nextKey(),
+          isTopLevel,
+          this.env,
+        );
       }
       if (this.src[this.pos] === ">") {
         this.pos += 1;
@@ -1127,7 +1485,14 @@ class SpriteJsxParser {
       throw new ParseError(`Mismatched closing tag: expected </${tag}>, got </${closeName}>.`);
     }
 
-    return renderSkiaElement(tag, props, children, this.nextKey(), isTopLevel);
+    return renderSkiaElement(
+      tag,
+      props,
+      children,
+      this.nextKey(),
+      isTopLevel,
+      this.env,
+    );
   }
 
   private readTagName(): string {
@@ -1275,20 +1640,32 @@ export function buildPreviewSpriteSheet(
   drafts: SpriteCellDraft[],
   haloBlur: number,
   crystalBlur: number,
+  spriteSize: number = SPRITE_SIZE,
 ): SpriteSheetParseResult {
   const safeHaloBlur = Number.isFinite(haloBlur) ? Math.max(0, haloBlur) : 0;
   const safeCrystalBlur = Number.isFinite(crystalBlur)
     ? Math.max(0, crystalBlur)
     : 0;
+  const safeSpriteSize =
+    Number.isFinite(spriteSize) && spriteSize > 0 ? spriteSize : SPRITE_SIZE;
+  const spriteClipRect = Skia.XYWHRect(0, 0, safeSpriteSize, safeSpriteSize);
   const env: EvalEnv = {
     haloBlur: safeHaloBlur,
     crystalBlur: safeCrystalBlur,
+    spriteSize: safeSpriteSize,
+    spriteHalf: safeSpriteSize / 2,
+    spriteClipRect,
   };
 
   let hasErrors = false;
-  const parsedCells: ParsedSpriteCell[] = drafts.map((draft) => {
+  const parsedCells: ParsedSpriteCell[] = drafts.map((draft, index) => {
     try {
-      const parser = new SpriteJsxParser(draft.code, env);
+      const parser = new SpriteJsxParser(
+        draft.code,
+        env,
+        { counter: 0 },
+        `c${index}`,
+      );
       const nodes = parser.parseRoot();
       if (nodes.length === 0) {
         if (draft.enabled) {
@@ -1306,7 +1683,7 @@ export function buildPreviewSpriteSheet(
         id: draft.id,
         name: draft.name,
         enabled: draft.enabled,
-        element: <Group clip={SPRITE_CLIP_RECT}>{nodes}</Group>,
+        element: <Group clip={spriteClipRect}>{nodes}</Group>,
         error: null,
       };
     } catch (error) {
@@ -1333,8 +1710,8 @@ export function buildPreviewSpriteSheet(
       {activeCells.map((cell, index) => (
         <Group
           key={cell.id}
-          transform={[{ translateX: index * SPRITE_SIZE }]}
-          clip={SPRITE_CLIP_RECT}
+          transform={[{ translateX: index * safeSpriteSize }]}
+          clip={spriteClipRect}
         >
           {cell.element}
         </Group>
@@ -1350,7 +1727,12 @@ export function buildPreviewSpriteSheet(
   };
 }
 
-export function formatParticleSpritesTsx(drafts: SpriteCellDraft[]): string {
+export function formatParticleSpritesTsx(
+  drafts: SpriteCellDraft[],
+  spriteSize: number = SPRITE_SIZE,
+): string {
+  const safeSize =
+    Number.isFinite(spriteSize) && spriteSize > 0 ? Math.round(spriteSize) : 64;
   const active = drafts.filter((d) => d.enabled);
   const indent = (text: string, spaces: number) =>
     text
@@ -1380,37 +1762,82 @@ ${body}
     .map((cell, idx) => ` *  - Cell ${idx}: ${cell.name.trim() || `Sprite ${idx + 1}`}`)
     .join("\n");
 
+  const metaLines = active
+    .map((cell) => {
+      const safeName = (cell.name.trim() || "Sprite")
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"');
+      const w =
+        typeof cell.weight === "number" && Number.isFinite(cell.weight) && cell.weight > 0
+          ? Number(cell.weight.toFixed(2))
+          : 1;
+      const sm =
+        typeof cell.scaleMult === "number" && Number.isFinite(cell.scaleMult) && cell.scaleMult > 0
+          ? Number(cell.scaleMult.toFixed(2))
+          : 1;
+      const rm =
+        typeof cell.rotateMult === "number" && Number.isFinite(cell.rotateMult)
+          ? Number(cell.rotateMult.toFixed(2))
+          : 1;
+      return `  { name: "${safeName}", weight: ${w}, scaleMult: ${sm}, rotateMult: ${rm} },`;
+    })
+    .join("\n");
+
   return `import {
   BlurMask,
   Circle,
+  CornerPathEffect,
+  DashPathEffect,
+  DiscretePathEffect,
   Group,
   Line,
   LinearGradient,
+  Oval,
+  Paint,
   Path,
   RadialGradient,
   Rect,
   RoundedRect,
+  Shadow,
   Skia,
+  SweepGradient,
+  TwoPointConicalGradient,
   vec,
 } from "@shopify/react-native-skia";
 
 import { SEASONAL_PARTICLES } from "@constants/seasonalParticles";
 
-export const SPRITE_SIZE = 64;
+export interface SpriteMeta {
+  name: string;
+  weight?: number;
+  scaleMult?: number;
+  rotateMult?: number;
+}
+
+export const SPRITE_SIZE = ${safeSize};
 export const SPRITE_HALF = SPRITE_SIZE / 2;
 export const SPRITE_VARIANTS = ${Math.max(1, active.length)};
+
+export const SPRITE_META: readonly SpriteMeta[] = [
+${metaLines}
+];
 
 const SPRITE_CLIP_RECT = Skia.XYWHRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
 
 const clampNonNegative = (value: number): number =>
   Number.isFinite(value) ? Math.max(0, value) : 0;
 
+const polar = (cx: number, cy: number, r: number, angleDeg: number) => {
+  const rad = (angleDeg * Math.PI) / 180;
+  return vec(cx + Math.cos(rad) * r, cy + Math.sin(rad) * r);
+};
+
 /**
- * Builds the ${active.length}-cell (${Math.max(1, active.length) * SPRITE_SIZE}x${SPRITE_SIZE}) white-luminance sprite sheet:
+ * Builds the ${active.length}-cell (${Math.max(1, active.length) * safeSize}x${safeSize}) sprite sheet:
 ${summary}
  *
- * Draw shapes in white — tint colors come from \`SEASONAL_PARTICLES\` via
- * \`<Atlas colorBlendMode="modulate" />\`.
+ * When tintMode is "modulate", draw shapes in white — tint colors come from
+ * \`SEASONAL_PARTICLES\`. Set \`tintMode: "preserveColor"\` for multi-color sprites.
  */
 export function buildParticleSpriteSheet(
   haloBlur: number = SEASONAL_PARTICLES.haloBlur,
@@ -1418,6 +1845,7 @@ export function buildParticleSpriteSheet(
 ) {
   const safeHaloBlur = clampNonNegative(haloBlur);
   const safeCrystalBlur = clampNonNegative(crystalBlur);
+  void polar;
 
   return (
     <Group>
@@ -1428,4 +1856,249 @@ ${cellBlocks}
 
 export const PARTICLE_SPRITE_SHEET = buildParticleSpriteSheet();
 `;
+}
+
+export interface RawFileValidationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+const FORBIDDEN_RAW_PATTERNS: Array<{ re: RegExp; reason: string }> = [
+  { re: /\brequire\s*\(/, reason: "Calls to require() are not allowed." },
+  { re: /\beval\s*\(/, reason: "Calls to eval() are not allowed." },
+  { re: /\bnew\s+Function\b/, reason: "new Function() is not allowed." },
+  { re: /\bfetch\s*\(/, reason: "Network calls (fetch) are not allowed." },
+  { re: /\bXMLHttpRequest\b/, reason: "XMLHttpRequest is not allowed." },
+  { re: /\bglobalThis\b/, reason: "globalThis access is not allowed." },
+  { re: /\bprocess\s*\./, reason: "process access is not allowed." },
+  { re: /\bchild_process\b/, reason: "child_process is not allowed." },
+  { re: /\bimport\s*\(/, reason: "Dynamic import() is not allowed." },
+];
+
+const ALLOWED_RAW_IMPORTS = new Set([
+  "@shopify/react-native-skia",
+  "@constants/seasonalParticles",
+  "@constants/particleSchema",
+]);
+
+function checkBalancedDelimiters(code: string): string | null {
+  const stack: string[] = [];
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const q = ch;
+      i += 1;
+      while (i < code.length) {
+        if (code[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (code[i] === q) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (code.startsWith("//", i)) {
+      const nl = code.indexOf("\n", i + 2);
+      i = nl === -1 ? code.length : nl + 1;
+      continue;
+    }
+    if (code.startsWith("/*", i)) {
+      const end = code.indexOf("*/", i + 2);
+      if (end === -1) return "Unclosed block comment /* ... */.";
+      i = end + 2;
+      continue;
+    }
+    if (ch === "{" || ch === "(" || ch === "[") {
+      stack.push(ch);
+    } else if (ch === "}" || ch === ")" || ch === "]") {
+      const expected = ch === "}" ? "{" : ch === ")" ? "(" : "[";
+      if (stack.pop() !== expected) {
+        return `Mismatched closing delimiter "${ch}".`;
+      }
+    }
+    i += 1;
+  }
+  if (stack.length > 0) {
+    return `Unclosed delimiter "${stack[stack.length - 1]}".`;
+  }
+  return null;
+}
+
+function validateCommonRawFile(
+  code: string,
+  requiredExports: string[],
+  allowedImports: Set<string>,
+): RawFileValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const trimmed = code.trim();
+
+  if (!trimmed) {
+    return { valid: false, errors: ["Code is empty."], warnings };
+  }
+
+  for (const { re, reason } of FORBIDDEN_RAW_PATTERNS) {
+    if (re.test(trimmed)) errors.push(reason);
+  }
+
+  const importRe = /\bfrom\s+["']([^"']+)["']/g;
+  let match: RegExpExecArray | null = importRe.exec(trimmed);
+  while (match !== null) {
+    const spec = match[1];
+    if (!allowedImports.has(spec)) {
+      errors.push(`Disallowed import "${spec}".`);
+    }
+    match = importRe.exec(trimmed);
+  }
+
+  for (const exp of requiredExports) {
+    const exportRe = new RegExp(
+      `\\bexport\\s+(?:const|let|function|interface|type)\\s+${exp}\\b`,
+    );
+    if (!exportRe.test(trimmed)) {
+      errors.push(`Missing required export "${exp}".`);
+    }
+  }
+
+  const balanceErr = checkBalancedDelimiters(trimmed);
+  if (balanceErr) errors.push(balanceErr);
+
+  return { valid: errors.length === 0, errors, warnings };
+}
+
+export function validateRawSeasonalParticlesTs(
+  code: string,
+): RawFileValidationResult {
+  return validateCommonRawFile(
+    code,
+    ["RGBTuple", "SeasonalParticleConfig", "SEASONAL_PARTICLES", "SEASONAL_THEMES"],
+    new Set(["@constants/particleSchema"]),
+  );
+}
+
+export function validateRawParticleSpritesTsx(
+  code: string,
+): RawFileValidationResult {
+  const res = validateCommonRawFile(
+    code,
+    [
+      "SPRITE_SIZE",
+      "SPRITE_HALF",
+      "SPRITE_VARIANTS",
+      "buildParticleSpriteSheet",
+      "PARTICLE_SPRITE_SHEET",
+      "SPRITE_META",
+    ],
+    ALLOWED_RAW_IMPORTS,
+  );
+  if (res.valid && !/\bSpriteMeta\b/.test(code)) {
+    res.warnings.push("Consider exporting `export interface SpriteMeta` for full type clarity.");
+  }
+  return res;
+}
+
+export interface BuildAiPromptParams {
+  mode: "sandbox" | "full_files";
+  label?: string;
+  spriteSize: number;
+  config: SeasonalParticleConfig;
+  headerGradient: readonly string[];
+  activeCellCount: number;
+}
+
+export function buildThemeAiPrompt({
+  mode,
+  label = "Custom Seasonal Theme",
+  spriteSize,
+  config,
+  headerGradient,
+  activeCellCount,
+}: BuildAiPromptParams): string {
+  const tint = config.tintMode ?? "modulate";
+  const blend = config.blendMode ?? "srcOver";
+  const motionMode = config.motion?.mode ?? "drift";
+
+  if (mode === "sandbox") {
+    return `You are designing Skia particle sprite cells for a React Native / Expo Theme Studio sandbox.
+
+Generate 3 to 6 rich, layered sprite cells compatible with our sandbox JSX parser.
+Canvas cell size: ${spriteSize}x${spriteSize} (center is ${spriteSize / 2}, ${spriteSize / 2}).
+
+ALLOWED TAGS ONLY:
+Group, Paint, Circle, Oval, Path, Rect, RoundedRect, Line, RadialGradient, LinearGradient, SweepGradient, TwoPointConicalGradient, BlurMask, Shadow, DashPathEffect, CornerPathEffect, DiscretePathEffect
+
+ALLOWED VARIABLES & HELPERS:
+- SPRITE_SIZE (${spriteSize}), SPRITE_HALF (${spriteSize / 2}), SPRITE_CLIP_RECT
+- haloBlur, crystalBlur (always guard BlurMask: {haloBlur > 0 && <BlurMask blur={haloBlur} style="normal" />})
+- vec(x, y), polar(cx, cy, r, angleDeg), TAU, Math.PI, Math.sin, Math.cos, Math.sqrt, Math.abs, Math.min, Math.max, Math.round, Math.floor, Math.ceil, Math.pow, Math.atan2
+
+RULES:
+- Do NOT use import, export, loops (.map / for), const, or arrow functions.
+- Leave at least 4px padding inside 0..${spriteSize} so blur halos never clip into hard squares.
+- ${tint === "preserveColor" ? "Use vibrant multi-color fills/gradients (tintMode is preserveColor)." : "Draw in pure white luminance (#FFFFFF / rgba(255,255,255,a)) so theme colors modulate cleanly."}
+- Layer soft outer halo + crisp silhouette + inner highlight rim + bright core.
+
+Output each cell as:
+### Cell 0: <Name> (weight: 1, scaleMult: 1, rotateMult: 1)
+\`\`\`jsx
+<Group ...>
+  ...
+</Group>
+\`\`\`
+
+Theme brief: ${label}`;
+  }
+
+  return `You are designing a complete seasonal Skia particle theme for a React Native / Expo app using \`@shopify/react-native-skia\`.
+
+Generate TWO complete, drop-in TypeScript files matching these exact contracts.
+
+### File 1: \`client/src/constants/seasonalParticles.ts\`
+- Allowed import ONLY: \`@constants/particleSchema\` (types: AllowedSpriteSize, AtlasBlendMode, AtlasTintMode, MotionMode, TwinkleCurve)
+- Must export:
+  - \`export type RGBTuple = readonly [number, number, number];\` (normalized 0..1)
+  - \`export interface ParticleMotionConfig { mode: MotionMode; swayAmpRange: readonly [number, number]; swayFreqRange: readonly [number, number]; secondarySwayFreqRatio: number; secondarySwayAmpRatio: number; depthRange: readonly [number, number]; sizeFactorRange: readonly [number, number]; rotSpeedRange: readonly [number, number]; scalePulseAmp: number; scalePulseFreq: number; verticalBobAmp: number; windGustAmp: number; windGustFreq: number; }\`
+  - \`export interface ParticleFadeConfig { top: readonly [number, number]; bottom: readonly [number, number]; horizontal?: readonly [number, number]; twinkleCurve: TwinkleCurve; twinkleBase: number; twinkleAmp: number; twinkleFreq: number; }\`
+  - \`export interface SeasonalParticleConfig { ... }\`
+  - \`export const SEASONAL_PARTICLES: SeasonalParticleConfig = { ... };\`
+  - \`export const SEASONAL_THEMES = { gradient: ["#RRGGBB", ...] };\` (2 to 8 hex stops)
+- Motion modes: "drift" | "flutter" | "swirl" | "pendulum" | "rise" | "rain"
+- Twinkle curves: "none" | "sine" | "pulse" | "flicker" | "sparkle"
+- Tint modes: "modulate" (white sprites tinted by RGB) | "whiteTint" (solid silhouette tint) | "preserveColor" (multi-color sprites with animated alpha)
+- Blend modes: "srcOver" | "plus" | "screen" | "softLight"
+
+### File 2: \`client/src/constants/particleSprites.tsx\`
+- Allowed imports ONLY: \`@shopify/react-native-skia\`, \`@constants/seasonalParticles\`
+- Must export:
+  - \`export interface SpriteMeta { name: string; weight?: number; scaleMult?: number; rotateMult?: number; }\`
+  - \`export const SPRITE_SIZE = ${spriteSize};\` (allowed: 64 | 96 | 128)
+  - \`export const SPRITE_HALF = SPRITE_SIZE / 2;\`
+  - \`export const SPRITE_VARIANTS = <exact cell count>;\`
+  - \`export const SPRITE_META: readonly SpriteMeta[] = [ ... ];\` (weight controls spawn probability; rotateMult: 0 keeps lanterns/icons upright)
+  - \`export function buildParticleSpriteSheet(haloBlur: number = SEASONAL_PARTICLES.haloBlur, crystalBlur: number = SEASONAL_PARTICLES.crystalBlur)\`
+  - \`export const PARTICLE_SPRITE_SHEET = buildParticleSpriteSheet();\`
+- Rules:
+  - You MAY use \`Math.*\`, \`Array.from\`, helper functions, SVG paths, \`Skia.Path.Make()\`, \`SweepGradient\`, \`TwoPointConicalGradient\`, \`Shadow\`, \`DashPathEffect\`, \`CornerPathEffect\`, \`DiscretePathEffect\`, \`Oval\`, \`Paint\`, etc.
+  - Arrange cells horizontally: \`transform={[{ translateX: idx * SPRITE_SIZE }]}\` clipped with \`Skia.XYWHRect(0, 0, SPRITE_SIZE, SPRITE_SIZE)\`.
+  - Keep >= 4px margin inside each cell so blurs never clip flat at edges.
+  - Guard every dynamic \`<BlurMask blur={...} />\` with \`> 0\`.
+  - Do NOT use \`require\`, \`eval\`, \`new Function\`, \`fetch\`, \`process\`, \`globalThis\`, or React hooks inside \`buildParticleSpriteSheet\`.
+
+### Current Baseline
+- Label: ${label}
+- Active cells: ${activeCellCount} | Sprite size: ${spriteSize}px
+- Current motion: ${motionMode} | tintMode: ${tint} | blendMode: ${blend}
+- Current speed: ${config.speed}, baseSpeedPx: ${config.baseSpeedPx}, driftXPx: ${config.driftXPx}, count: ${config.count}
+- Current header gradient: ${JSON.stringify(headerGradient)}
+
+### My Theme Request
+Describe mood, colors, shapes, motion, and hero vs ambient cells here.
+
+Output each complete file in its own fenced code block labeled with its exact path.`;
 }

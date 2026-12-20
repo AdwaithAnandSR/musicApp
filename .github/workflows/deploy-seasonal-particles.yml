@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: deploy-seasonal-particles
@@ -17,9 +18,14 @@ jobs:
   update-particles-and-deploy:
     runs-on: ubuntu-latest
     env:
+      PUBLISH_MODE: ${{ github.event.client_payload.publish_mode }}
+      CREATE_PR: ${{ github.event.client_payload.create_pr }}
+      BASE_BRANCH: ${{ github.event.client_payload.base_branch }}
       PARTICLES_JSON: ${{ toJson(github.event.client_payload.particles_config) }}
       HEADER_GRADIENT_JSON: ${{ toJson(github.event.client_payload.header_gradient) }}
       SPRITES_JSON: ${{ toJson(github.event.client_payload.sprites_cells) }}
+      RAW_PARTICLES_TS: ${{ github.event.client_payload.raw_seasonal_particles_ts }}
+      RAW_SPRITES_TSX: ${{ github.event.client_payload.raw_particle_sprites_tsx }}
       RELEASE_LABEL: ${{ github.event.client_payload.label }}
       TARGET_FILE: client/src/constants/seasonalParticles.ts
       SPRITES_FILE: client/src/constants/particleSprites.tsx
@@ -28,7 +34,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event.client_payload.base_branch || 'main' }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -37,450 +43,671 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
 
-      - name: Validate & Update seasonalParticles.ts
+      - name: Validate & Update Particle Files
         id: update
         run: |
           node <<'EOF'
           const fs = require("node:fs");
           const path = require("node:path");
 
-          const rawCfg = process.env.PARTICLES_JSON;
-          if (!rawCfg || rawCfg === "null") {
-            throw new Error("Missing client_payload.particles_config.");
-          }
-
-          const input = JSON.parse(rawCfg);
-          if (!input || typeof input !== "object" || Array.isArray(input)) {
-            throw new Error("particles_config must be an object.");
-          }
-
-          const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
-          const roundTo = (n, d) => {
-            const f = 10 ** d;
-            return Math.round(n * f) / f;
-          };
-          const requireNum = (key, min, max, decimals = 2) => {
-            const v = input[key];
-            if (typeof v !== "number" || !Number.isFinite(v)) {
-              throw new Error(`Invalid number for "${key}".`);
-            }
-            return roundTo(clamp(v, min, max), decimals);
-          };
-          const requireRgb = (key) => {
-            const arr = input[key];
-            if (
-              !Array.isArray(arr) ||
-              arr.length !== 3 ||
-              !arr.every((n) => typeof n === "number" && Number.isFinite(n))
-            ) {
-              throw new Error(`Invalid RGB tuple for "${key}".`);
-            }
-            return arr.map((n) => roundTo(clamp(n, 0, 1), 3));
-          };
-
-          const cfg = {
-            count: Math.round(requireNum("count", 0, 250, 0)),
-            speed: requireNum("speed", 0, 3, 2),
-            swayFrequency: requireNum("swayFrequency", 0, 3, 2),
-            haloBlur: requireNum("haloBlur", 0, 16, 2),
-            crystalBlur: requireNum("crystalBlur", 0, 8, 2),
-            baseScale: requireNum("baseScale", 0.05, 0.8, 2),
-            scaleRange: requireNum("scaleRange", 0, 0.8, 2),
-            baseSpeedPx: Math.round(requireNum("baseSpeedPx", -120, 160, 0)),
-            driftXPx: Math.round(requireNum("driftXPx", -80, 80, 0)),
-            baseAlpha: requireNum("baseAlpha", 0, 1, 2),
-            alphaRange: requireNum("alphaRange", 0, 1, 2),
-            primaryColor: requireRgb("primaryColor"),
-            secondaryColor: requireRgb("secondaryColor"),
-            accentColor: requireRgb("accentColor"),
-            accentMix: requireNum("accentMix", 0, 1, 2),
-            rotateFactor: requireNum("rotateFactor", 0, 3, 2),
-          };
-
-          const hexRe = /^#[0-9a-fA-F]{6}$/;
-          let gradient = ["#C4B5FD", "#f9f8ff", "#d4c4ff"];
-          const rawGrad = process.env.HEADER_GRADIENT_JSON;
-          if (rawGrad && rawGrad !== "null") {
-            const parsedGrad = JSON.parse(rawGrad);
-            if (
-              Array.isArray(parsedGrad) &&
-              parsedGrad.length >= 2 &&
-              parsedGrad.length <= 8 &&
-              parsedGrad.every((s) => typeof s === "string" && hexRe.test(s.trim()))
-            ) {
-              gradient = parsedGrad.map((s) => s.trim());
-            } else {
-              throw new Error(
-                "header_gradient must be 2 to 8 valid #RRGGBB hex colors.",
-              );
-            }
-          }
-
-          const fmtRgb = (t) => `[${t[0]}, ${t[1]}, ${t[2]}]`;
-          const output = [
-            "export type RGBTuple = readonly [number, number, number];",
-            "",
-            "export interface SeasonalParticleConfig {",
-            "  count: number;",
-            "  speed: number;",
-            "  swayFrequency: number;",
-            "  haloBlur: number;",
-            "  crystalBlur: number;",
-            "  baseScale: number;",
-            "  scaleRange: number;",
-            "  baseSpeedPx: number;",
-            "  driftXPx: number;",
-            "  baseAlpha: number;",
-            "  alphaRange: number;",
-            "  primaryColor: RGBTuple;",
-            "  secondaryColor: RGBTuple;",
-            "  accentColor: RGBTuple;",
-            "  accentMix: number;",
-            "  rotateFactor: number;",
-            "}",
-            "",
-            "/**",
-            " * Constants for the active seasonal particle effect.",
-            " * Edit values here or publish updates via Admin -> Theme Studio.",
-            " */",
-            "export const SEASONAL_PARTICLES = {",
-            `  count: ${cfg.count},`,
-            `  speed: ${cfg.speed},`,
-            `  swayFrequency: ${cfg.swayFrequency},`,
-            `  haloBlur: ${cfg.haloBlur},`,
-            `  crystalBlur: ${cfg.crystalBlur},`,
-            `  baseScale: ${cfg.baseScale},`,
-            `  scaleRange: ${cfg.scaleRange},`,
-            `  baseSpeedPx: ${cfg.baseSpeedPx},`,
-            `  driftXPx: ${cfg.driftXPx},`,
-            `  baseAlpha: ${cfg.baseAlpha},`,
-            `  alphaRange: ${cfg.alphaRange},`,
-            `  primaryColor: ${fmtRgb(cfg.primaryColor)},`,
-            `  secondaryColor: ${fmtRgb(cfg.secondaryColor)},`,
-            `  accentColor: ${fmtRgb(cfg.accentColor)},`,
-            `  accentMix: ${cfg.accentMix},`,
-            `  rotateFactor: ${cfg.rotateFactor},`,
-            "} as const;",
-            "",
-            "export const SEASONAL_THEMES = {",
-            `  gradient: [${gradient.map((c) => `"${c}"`).join(", ")}],`,
-            "};",
-            "",
-          ].join("\n");
-
+          const publishMode = process.env.PUBLISH_MODE === "raw_files" ? "raw_files" : "cells";
+          const createPr = process.env.CREATE_PR === "true";
           const targetPath = process.env.TARGET_FILE;
-          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-          fs.writeFileSync(targetPath, output, "utf8");
-
+          const spritesPath = process.env.SPRITES_FILE;
+          let particlesUpdated = false;
           let spritesUpdated = false;
-          const rawSprites = process.env.SPRITES_JSON;
-          if (rawSprites && rawSprites !== "null" && rawSprites.trim() !== "") {
-            const spriteCells = JSON.parse(rawSprites);
-            if (
-              !Array.isArray(spriteCells) ||
-              spriteCells.length < 1 ||
-              spriteCells.length > 12
-            ) {
-              throw new Error("sprites_cells must be an array of 1 to 12 cells.");
+
+          const safeLabel =
+            (process.env.RELEASE_LABEL || "Seasonal Particles")
+              .replace(/[^a-zA-Z0-9._ '\-]/g, "")
+              .trim()
+              .slice(0, 60) || "Seasonal Particles";
+
+          const forbiddenRawPatterns = [
+            [/\brequire\s*\(/, "require() is forbidden"],
+            [/\beval\s*\(/, "eval() is forbidden"],
+            [/\bnew\s+Function\b/, "new Function() is forbidden"],
+            [/\bfetch\s*\(/, "fetch() is forbidden"],
+            [/\bXMLHttpRequest\b/, "XMLHttpRequest is forbidden"],
+            [/\bglobalThis\b/, "globalThis is forbidden"],
+            [/\bprocess\s*\./, "process access is forbidden"],
+            [/\bchild_process\b/, "child_process is forbidden"],
+            [/\bimport\s*\(/, "dynamic import() is forbidden"],
+          ];
+
+          const validateRawFile = (code, label, allowedImports, requiredExports) => {
+            if (code.length > 120000) {
+              throw new Error(`${label} exceeds 120000 chars.`);
+            }
+            for (const [re, reason] of forbiddenRawPatterns) {
+              if (re.test(code)) {
+                throw new Error(`${label}: ${reason}.`);
+              }
+            }
+            const importRe = /\bfrom\s+["']([^"']+)["']/g;
+            let m;
+            while ((m = importRe.exec(code)) !== null) {
+              if (!allowedImports.has(m[1])) {
+                throw new Error(`${label}: disallowed import "${m[1]}".`);
+              }
+            }
+            for (const exp of requiredExports) {
+              const expRe = new RegExp(`\\bexport\\s+(?:const|let|function|interface|type)\\s+${exp}\\b`);
+              if (!expRe.test(code)) {
+                throw new Error(`${label}: missing required export "${exp}".`);
+              }
+            }
+          };
+
+          if (publishMode === "raw_files") {
+            const rawParticles = (process.env.RAW_PARTICLES_TS || "").trim();
+            const rawSprites = (process.env.RAW_SPRITES_TSX || "").trim();
+
+            if (!rawParticles && !rawSprites) {
+              throw new Error("raw_files mode requires at least one file.");
             }
 
-            const allowedTags = new Set([
-              "Group",
-              "Circle",
-              "Path",
-              "Rect",
-              "RoundedRect",
-              "Line",
-              "RadialGradient",
-              "LinearGradient",
-              "BlurMask",
-            ]);
-            const forbiddenRe =
-              /\b(import|export|require|eval|Function|globalThis|process)\b/;
-            const isIdentStart = (ch) =>
-              ch !== undefined && /[a-zA-Z_$]/.test(ch);
-            const isIdentChar = (ch) =>
-              ch !== undefined && /[a-zA-Z0-9_$]/.test(ch);
+            if (rawParticles) {
+              validateRawFile(
+                rawParticles,
+                "seasonalParticles.ts",
+                new Set(["@constants/particleSchema"]),
+                ["RGBTuple", "SeasonalParticleConfig", "SEASONAL_PARTICLES", "SEASONAL_THEMES"],
+              );
+              fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+              fs.writeFileSync(targetPath, `${rawParticles}\n`, "utf8");
+              particlesUpdated = true;
+            }
 
-            const validateSpriteJsx = (code, label) => {
-              const stack = [];
-              let nonStringCode = "";
-              let i = 0;
+            if (rawSprites) {
+              validateRawFile(
+                rawSprites,
+                "particleSprites.tsx",
+                new Set([
+                  "@shopify/react-native-skia",
+                  "@constants/seasonalParticles",
+                  "@constants/particleSchema",
+                ]),
+                [
+                  "SPRITE_SIZE",
+                  "SPRITE_HALF",
+                  "SPRITE_VARIANTS",
+                  "SPRITE_META",
+                  "buildParticleSpriteSheet",
+                  "PARTICLE_SPRITE_SHEET",
+                ],
+              );
+              fs.mkdirSync(path.dirname(spritesPath), { recursive: true });
+              fs.writeFileSync(spritesPath, `${rawSprites}\n`, "utf8");
+              spritesUpdated = true;
+            }
+          } else {
+            const rawCfg = process.env.PARTICLES_JSON;
+            if (!rawCfg || rawCfg === "null") {
+              throw new Error("Missing client_payload.particles_config.");
+            }
 
-              while (i < code.length) {
-                const ch = code[i];
+            const input = JSON.parse(rawCfg);
+            if (!input || typeof input !== "object" || Array.isArray(input)) {
+              throw new Error("particles_config must be an object.");
+            }
 
-                // Skip quoted strings
-                if (ch === '"' || ch === "'") {
-                  const quote = ch;
-                  i += 1;
-                  while (i < code.length) {
-                    if (code[i] === "\\") {
-                      i += 2;
-                      continue;
-                    }
-                    if (code[i] === quote) {
-                      i += 1;
-                      break;
-                    }
-                    i += 1;
-                  }
-                  continue;
-                }
-
-                // Skip JSX block comments {/* ... */} and /* ... */
-                if (code.startsWith("/*", i)) {
-                  const end = code.indexOf("*/", i + 2);
-                  if (end === -1) {
-                    throw new Error(`Unclosed comment in sprite "${label}".`);
-                  }
-                  i = end + 2;
-                  continue;
-                }
-
-                // Skip line comments
-                if (code.startsWith("//", i)) {
-                  const nl = code.indexOf("\n", i + 2);
-                  i = nl === -1 ? code.length : nl + 1;
-                  continue;
-                }
-
-                // Validate JSX tags
-                if (code.startsWith("</", i)) {
-                  i += 2;
-                  const start = i;
-                  while (i < code.length && isIdentChar(code[i])) i += 1;
-                  const tag = code.slice(start, i);
-                  if (!allowedTags.has(tag)) {
-                    throw new Error(
-                      `Disallowed closing tag </${tag}> in sprite "${label}".`,
-                    );
-                  }
-                  const expected = stack.pop();
-                  if (expected !== tag) {
-                    throw new Error(
-                      `Mismatched closing tag </${tag}> in sprite "${label}".`,
-                    );
-                  }
-                  while (i < code.length && /\s/.test(code[i])) i += 1;
-                  if (code[i] !== ">") {
-                    throw new Error(
-                      `Expected ">" in closing tag </${tag}> in sprite "${label}".`,
-                    );
-                  }
-                  i += 1;
-                  continue;
-                }
-
-                if (ch === "<" && isIdentStart(code[i + 1])) {
-                  i += 1;
-                  const start = i;
-                  while (i < code.length && isIdentChar(code[i])) i += 1;
-                  const tag = code.slice(start, i);
-                  if (!allowedTags.has(tag)) {
-                    throw new Error(
-                      `Disallowed tag <${tag}> in sprite "${label}".`,
-                    );
-                  }
-
-                  let braceDepth = 0;
-                  let selfClosing = false;
-                  while (i < code.length) {
-                    const tc = code[i];
-                    if (tc === '"' || tc === "'") {
-                      const q = tc;
-                      i += 1;
-                      while (i < code.length) {
-                        if (code[i] === "\\") {
-                          i += 2;
-                          continue;
-                        }
-                        if (code[i] === q) {
-                          i += 1;
-                          break;
-                        }
-                        i += 1;
-                      }
-                      continue;
-                    }
-                    if (tc === "{") {
-                      braceDepth += 1;
-                      i += 1;
-                      continue;
-                    }
-                    if (tc === "}") {
-                      braceDepth = Math.max(0, braceDepth - 1);
-                      i += 1;
-                      continue;
-                    }
-                    if (braceDepth === 0 && code.startsWith("/>", i)) {
-                      selfClosing = true;
-                      i += 2;
-                      break;
-                    }
-                    if (braceDepth === 0 && tc === ">") {
-                      i += 1;
-                      break;
-                    }
-                    i += 1;
-                  }
-                  if (!selfClosing) {
-                    stack.push(tag);
-                  }
-                  continue;
-                }
-
-                nonStringCode += ch;
-                i += 1;
+            const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+            const roundTo = (n, d) => {
+              const f = 10 ** d;
+              return Math.round(n * f) / f;
+            };
+            const requireNum = (key, min, max, decimals = 2) => {
+              const v = input[key];
+              if (typeof v !== "number" || !Number.isFinite(v)) {
+                throw new Error(`Invalid number for "${key}".`);
               }
+              return roundTo(clamp(v, min, max), decimals);
+            };
+            const optNum = (obj, key, fallback, min, max, decimals = 2) => {
+              const v = obj?.[key];
+              if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+              return roundTo(clamp(v, min, max), decimals);
+            };
+            const optPair = (arr, fallback, min, max, decimals = 2) => {
+              if (!Array.isArray(arr) || arr.length !== 2) return fallback;
+              const a = typeof arr[0] === "number" && Number.isFinite(arr[0]) ? roundTo(clamp(arr[0], min, max), decimals) : fallback[0];
+              const b = typeof arr[1] === "number" && Number.isFinite(arr[1]) ? roundTo(clamp(arr[1], min, max), decimals) : fallback[1];
+              return a <= b ? [a, b] : [b, a];
+            };
+            const requireRgb = (key) => {
+              const arr = input[key];
+              if (
+                !Array.isArray(arr) ||
+                arr.length !== 3 ||
+                !arr.every((n) => typeof n === "number" && Number.isFinite(n))
+              ) {
+                throw new Error(`Invalid RGB tuple for "${key}".`);
+              }
+              return arr.map((n) => roundTo(clamp(n, 0, 1), 3));
+            };
+            const pick = (v, list, fb) => (list.includes(v) ? v : fb);
 
-              if (stack.length > 0) {
-                throw new Error(
-                  `Unclosed tag <${stack[stack.length - 1]}> in sprite "${label}".`,
-                );
-              }
-              if (forbiddenRe.test(nonStringCode)) {
-                throw new Error(
-                  `Forbidden keyword detected in sprite "${label}".`,
-                );
-              }
+            const cfg = {
+              count: Math.round(requireNum("count", 0, 400, 0)),
+              speed: requireNum("speed", 0, 4, 2),
+              swayFrequency: requireNum("swayFrequency", 0, 4, 2),
+              haloBlur: requireNum("haloBlur", 0, 24, 2),
+              crystalBlur: requireNum("crystalBlur", 0, 12, 2),
+              baseScale: requireNum("baseScale", 0.05, 1.8, 2),
+              scaleRange: requireNum("scaleRange", 0, 1.5, 2),
+              baseSpeedPx: Math.round(requireNum("baseSpeedPx", -400, 600, 0)),
+              driftXPx: Math.round(requireNum("driftXPx", -250, 250, 0)),
+              baseAlpha: requireNum("baseAlpha", 0, 1, 2),
+              alphaRange: requireNum("alphaRange", 0, 1, 2),
+              primaryColor: requireRgb("primaryColor"),
+              secondaryColor: requireRgb("secondaryColor"),
+              accentColor: requireRgb("accentColor"),
+              accentMix: requireNum("accentMix", 0, 1, 2),
+              rotateFactor: requireNum("rotateFactor", -5, 5, 2),
             };
 
-            let totalLen = 0;
-            const validated = spriteCells.map((cell, idx) => {
-              if (!cell || typeof cell !== "object" || Array.isArray(cell)) {
-                throw new Error(`Sprite cell ${idx} must be an object.`);
-              }
-              const name =
-                (typeof cell.name === "string" ? cell.name : "")
-                  .replace(/\*\/|[\r\n{}]/g, " ")
-                  .trim()
-                  .slice(0, 40) || `Sprite ${idx + 1}`;
-              const code =
-                typeof cell.code === "string" ? cell.code.trim() : "";
-              if (!code) {
-                throw new Error(`Sprite cell "${name}" is empty.`);
-              }
-              if (code.length > 8000) {
-                throw new Error(`Sprite cell "${name}" exceeds 8000 chars.`);
-              }
-              totalLen += code.length;
-              if (totalLen > 32000) {
-                throw new Error("Combined sprite code exceeds 32000 chars.");
-              }
-              validateSpriteJsx(code, name);
-              return { name, code };
-            });
+            const spriteSize = pick(input.spriteSize, [64, 96, 128], undefined);
+            const particleMargin =
+              typeof input.particleMargin === "number"
+                ? Math.round(optNum(input, "particleMargin", 48, 16, 180, 0))
+                : undefined;
+            const seed =
+              typeof input.seed === "number"
+                ? Math.round(optNum(input, "seed", 202612, 1, 999999, 0))
+                : undefined;
+            const tintMode = pick(input.tintMode, ["modulate", "whiteTint", "preserveColor"], undefined);
+            const blendMode = pick(input.blendMode, ["srcOver", "plus", "screen", "softLight"], undefined);
 
-            const indent = (text, spaces) =>
-              text
-                .trim()
-                .split("\n")
-                .map((line) => (line.trim() ? `${" ".repeat(spaces)}${line}` : ""))
-                .join("\n");
+            const optionalLines = [];
+            if (spriteSize !== undefined) optionalLines.push(`  spriteSize: ${spriteSize},`);
+            if (particleMargin !== undefined) optionalLines.push(`  particleMargin: ${particleMargin},`);
+            if (seed !== undefined) optionalLines.push(`  seed: ${seed},`);
+            if (tintMode !== undefined) optionalLines.push(`  tintMode: "${tintMode}",`);
+            if (blendMode !== undefined) optionalLines.push(`  blendMode: "${blendMode}",`);
 
-            const cellBlocks = validated
-              .map((cell, idx) => {
-                const translateExpr =
-                  idx === 0
-                    ? "0"
-                    : idx === 1
-                      ? "SPRITE_SIZE"
-                      : `SPRITE_SIZE * ${idx}`;
-                const body = indent(
-                  cell.code
-                    .replace(/\bhaloBlur\b/g, "safeHaloBlur")
-                    .replace(/\bcrystalBlur\b/g, "safeCrystalBlur"),
-                  8,
+            const fmtPair = (p) => `[${p[0]}, ${p[1]}]`;
+            if (input.motion && typeof input.motion === "object") {
+              const m = input.motion;
+              const mode = pick(m.mode, ["drift", "flutter", "swirl", "pendulum", "rise", "rain"], "drift");
+              optionalLines.push(
+                "  motion: {",
+                `    mode: "${mode}",`,
+                `    swayAmpRange: ${fmtPair(optPair(m.swayAmpRange, [12, 46], 0, 160, 0))},`,
+                `    swayFreqRange: ${fmtPair(optPair(m.swayFreqRange, [0.45, 1.65], 0, 4, 2))},`,
+                `    secondarySwayFreqRatio: ${optNum(m, "secondarySwayFreqRatio", 0.55, 0, 3, 2)},`,
+                `    secondarySwayAmpRatio: ${optNum(m, "secondarySwayAmpRatio", 0.25, 0, 1.5, 2)},`,
+                `    depthRange: ${fmtPair(optPair(m.depthRange, [0.25, 1], 0.05, 1.5, 2))},`,
+                `    sizeFactorRange: ${fmtPair(optPair(m.sizeFactorRange, [0.75, 1.35], 0.1, 2.5, 2))},`,
+                `    rotSpeedRange: ${fmtPair(optPair(m.rotSpeedRange, [-1.2, 1.2], -6, 6, 2))},`,
+                `    scalePulseAmp: ${optNum(m, "scalePulseAmp", 0, 0, 0.8, 2)},`,
+                `    scalePulseFreq: ${optNum(m, "scalePulseFreq", 1.2, 0, 6, 2)},`,
+                `    verticalBobAmp: ${Math.round(optNum(m, "verticalBobAmp", 0, 0, 80, 0))},`,
+                `    windGustAmp: ${Math.round(optNum(m, "windGustAmp", 0, 0, 140, 0))},`,
+                `    windGustFreq: ${optNum(m, "windGustFreq", 0.35, 0, 4, 2)},`,
+                "  },",
+              );
+            }
+            if (input.fade && typeof input.fade === "object") {
+              const f = input.fade;
+              const curve = pick(f.twinkleCurve, ["none", "sine", "pulse", "flicker", "sparkle"], "sine");
+              optionalLines.push(
+                "  fade: {",
+                `    top: ${fmtPair(optPair(f.top, [-0.08, 0.1], -0.3, 1.3, 2))},`,
+                `    bottom: ${fmtPair(optPair(f.bottom, [0.88, 1.08], -0.3, 1.3, 2))},`,
+                `    horizontal: ${fmtPair(optPair(f.horizontal, [-0.15, 0], -0.3, 1.3, 2))},`,
+                `    twinkleCurve: "${curve}",`,
+                `    twinkleBase: ${optNum(f, "twinkleBase", 0.78, 0, 1, 2)},`,
+                `    twinkleAmp: ${optNum(f, "twinkleAmp", 0.22, 0, 1, 2)},`,
+                `    twinkleFreq: ${optNum(f, "twinkleFreq", 0.9, 0, 8, 2)},`,
+                "  },",
+              );
+            }
+
+            const hexRe = /^#[0-9a-fA-F]{6}$/;
+            let gradient = ["#C4B5FD", "#f9f8ff", "#d4c4ff"];
+            const rawGrad = process.env.HEADER_GRADIENT_JSON;
+            if (rawGrad && rawGrad !== "null") {
+              const parsedGrad = JSON.parse(rawGrad);
+              if (
+                Array.isArray(parsedGrad) &&
+                parsedGrad.length >= 2 &&
+                parsedGrad.length <= 8 &&
+                parsedGrad.every((s) => typeof s === "string" && hexRe.test(s.trim()))
+              ) {
+                gradient = parsedGrad.map((s) => s.trim());
+              } else {
+                throw new Error(
+                  "header_gradient must be 2 to 8 valid #RRGGBB hex colors.",
                 );
-                return [
-                  `      {/* Cell ${idx}: ${cell.name} */}`,
-                  `      <Group transform={[{ translateX: ${translateExpr} }]} clip={SPRITE_CLIP_RECT}>`,
-                  body,
-                  "      </Group>",
-                ].join("\n");
-              })
-              .join("\n\n");
+              }
+            }
 
-            const summary = validated
-              .map((cell, idx) => ` *  - Cell ${idx}: ${cell.name}`)
-              .join("\n");
-
-            const spritesOutput = [
-              "import {",
-              "  BlurMask,",
-              "  Circle,",
-              "  Group,",
-              "  Line,",
-              "  LinearGradient,",
-              "  Path,",
-              "  RadialGradient,",
-              "  Rect,",
-              "  RoundedRect,",
-              "  Skia,",
-              "  vec,",
-              '} from "@shopify/react-native-skia";',
+            const fmtRgb = (t) => `[${t[0]}, ${t[1]}, ${t[2]}]`;
+            const output = [
+              "import type {",
+              "  AllowedSpriteSize,",
+              "  AtlasBlendMode,",
+              "  AtlasTintMode,",
+              "  MotionMode,",
+              "  TwinkleCurve,",
+              '} from "@constants/particleSchema";',
               "",
-              'import { SEASONAL_PARTICLES } from "@constants/seasonalParticles";',
+              "export type RGBTuple = readonly [number, number, number];",
               "",
-              "export const SPRITE_SIZE = 64;",
-              "export const SPRITE_HALF = SPRITE_SIZE / 2;",
-              `export const SPRITE_VARIANTS = ${validated.length};`,
-              "",
-              "const SPRITE_CLIP_RECT = Skia.XYWHRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);",
-              "",
-              "const clampNonNegative = (value: number): number =>",
-              "  Number.isFinite(value) ? Math.max(0, value) : 0;",
-              "",
-              "/**",
-              ` * Builds the ${validated.length}-cell (${validated.length * 64}x64) white-luminance sprite sheet:`,
-              summary,
-              " *",
-              " * Draw shapes in white — tint colors come from `SEASONAL_PARTICLES` via",
-              ' * `<Atlas colorBlendMode="modulate" />`.',
-              " */",
-              "export function buildParticleSpriteSheet(",
-              "  haloBlur: number = SEASONAL_PARTICLES.haloBlur,",
-              "  crystalBlur: number = SEASONAL_PARTICLES.crystalBlur,",
-              ") {",
-              "  const safeHaloBlur = clampNonNegative(haloBlur);",
-              "  const safeCrystalBlur = clampNonNegative(crystalBlur);",
-              "",
-              "  return (",
-              "    <Group>",
-              cellBlocks,
-              "    </Group>",
-              "  );",
+              "export interface ParticleMotionConfig {",
+              "  mode: MotionMode;",
+              "  swayAmpRange: readonly [number, number];",
+              "  swayFreqRange: readonly [number, number];",
+              "  secondarySwayFreqRatio: number;",
+              "  secondarySwayAmpRatio: number;",
+              "  depthRange: readonly [number, number];",
+              "  sizeFactorRange: readonly [number, number];",
+              "  rotSpeedRange: readonly [number, number];",
+              "  scalePulseAmp: number;",
+              "  scalePulseFreq: number;",
+              "  verticalBobAmp: number;",
+              "  windGustAmp: number;",
+              "  windGustFreq: number;",
               "}",
               "",
-              "export const PARTICLE_SPRITE_SHEET = buildParticleSpriteSheet();",
+              "export interface ParticleFadeConfig {",
+              "  top: readonly [number, number];",
+              "  bottom: readonly [number, number];",
+              "  horizontal?: readonly [number, number];",
+              "  twinkleCurve: TwinkleCurve;",
+              "  twinkleBase: number;",
+              "  twinkleAmp: number;",
+              "  twinkleFreq: number;",
+              "}",
+              "",
+              "export interface SeasonalParticleConfig {",
+              "  count: number;",
+              "  speed: number;",
+              "  swayFrequency: number;",
+              "  haloBlur: number;",
+              "  crystalBlur: number;",
+              "  baseScale: number;",
+              "  scaleRange: number;",
+              "  baseSpeedPx: number;",
+              "  driftXPx: number;",
+              "  baseAlpha: number;",
+              "  alphaRange: number;",
+              "  primaryColor: RGBTuple;",
+              "  secondaryColor: RGBTuple;",
+              "  accentColor: RGBTuple;",
+              "  accentMix: number;",
+              "  rotateFactor: number;",
+              "  spriteSize?: AllowedSpriteSize;",
+              "  particleMargin?: number;",
+              "  seed?: number;",
+              "  tintMode?: AtlasTintMode;",
+              "  blendMode?: AtlasBlendMode;",
+              "  motion?: ParticleMotionConfig;",
+              "  fade?: ParticleFadeConfig;",
+              "}",
+              "",
+              "/**",
+              " * Constants for the active seasonal particle effect.",
+              " * Edit values here or publish updates via Admin -> Theme Studio.",
+              " */",
+              "export const SEASONAL_PARTICLES: SeasonalParticleConfig = {",
+              `  count: ${cfg.count},`,
+              `  speed: ${cfg.speed},`,
+              `  swayFrequency: ${cfg.swayFrequency},`,
+              `  haloBlur: ${cfg.haloBlur},`,
+              `  crystalBlur: ${cfg.crystalBlur},`,
+              `  baseScale: ${cfg.baseScale},`,
+              `  scaleRange: ${cfg.scaleRange},`,
+              `  baseSpeedPx: ${cfg.baseSpeedPx},`,
+              `  driftXPx: ${cfg.driftXPx},`,
+              `  baseAlpha: ${cfg.baseAlpha},`,
+              `  alphaRange: ${cfg.alphaRange},`,
+              `  primaryColor: ${fmtRgb(cfg.primaryColor)},`,
+              `  secondaryColor: ${fmtRgb(cfg.secondaryColor)},`,
+              `  accentColor: ${fmtRgb(cfg.accentColor)},`,
+              `  accentMix: ${cfg.accentMix},`,
+              `  rotateFactor: ${cfg.rotateFactor},`,
+              ...optionalLines,
+              "};",
+              "",
+              "export const SEASONAL_THEMES = {",
+              `  gradient: [${gradient.map((c) => `"${c}"`).join(", ")}],`,
+              "};",
               "",
             ].join("\n");
 
-            const spritesPath = process.env.SPRITES_FILE;
-            fs.mkdirSync(path.dirname(spritesPath), { recursive: true });
-            fs.writeFileSync(spritesPath, spritesOutput, "utf8");
-            spritesUpdated = true;
+            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+            fs.writeFileSync(targetPath, output, "utf8");
+            particlesUpdated = true;
+
+            const rawSprites = process.env.SPRITES_JSON;
+            if (rawSprites && rawSprites !== "null" && rawSprites.trim() !== "") {
+              const spriteCells = JSON.parse(rawSprites);
+              if (
+                !Array.isArray(spriteCells) ||
+                spriteCells.length < 1 ||
+                spriteCells.length > 12
+              ) {
+                throw new Error("sprites_cells must be an array of 1 to 12 cells.");
+              }
+
+              const allowedTags = new Set([
+                "Group",
+                "Paint",
+                "Circle",
+                "Oval",
+                "Path",
+                "Rect",
+                "RoundedRect",
+                "Line",
+                "RadialGradient",
+                "LinearGradient",
+                "SweepGradient",
+                "TwoPointConicalGradient",
+                "BlurMask",
+                "Shadow",
+                "DashPathEffect",
+                "CornerPathEffect",
+                "DiscretePathEffect",
+              ]);
+              const forbiddenRe =
+                /\b(import|export|require|eval|Function|globalThis|process|fetch)\b/;
+              const isIdentStart = (ch) =>
+                ch !== undefined && /[a-zA-Z_$]/.test(ch);
+              const isIdentChar = (ch) =>
+                ch !== undefined && /[a-zA-Z0-9_$]/.test(ch);
+
+              const validateSpriteJsx = (code, label) => {
+                const stack = [];
+                let nonStringCode = "";
+                let i = 0;
+
+                while (i < code.length) {
+                  const ch = code[i];
+                  if (ch === '"' || ch === "'") {
+                    const quote = ch;
+                    i += 1;
+                    while (i < code.length) {
+                      if (code[i] === "\\") {
+                        i += 2;
+                        continue;
+                      }
+                      if (code[i] === quote) {
+                        i += 1;
+                        break;
+                      }
+                      i += 1;
+                    }
+                    continue;
+                  }
+                  if (code.startsWith("/*", i)) {
+                    const end = code.indexOf("*/", i + 2);
+                    if (end === -1) throw new Error(`Unclosed comment in "${label}".`);
+                    i = end + 2;
+                    continue;
+                  }
+                  if (code.startsWith("//", i)) {
+                    const nl = code.indexOf("\n", i + 2);
+                    i = nl === -1 ? code.length : nl + 1;
+                    continue;
+                  }
+                  if (code.startsWith("</", i)) {
+                    i += 2;
+                    const start = i;
+                    while (i < code.length && isIdentChar(code[i])) i += 1;
+                    const tag = code.slice(start, i);
+                    if (!allowedTags.has(tag)) {
+                      throw new Error(`Disallowed closing tag </${tag}> in "${label}".`);
+                    }
+                    if (stack.pop() !== tag) {
+                      throw new Error(`Mismatched closing tag </${tag}> in "${label}".`);
+                    }
+                    while (i < code.length && /\s/.test(code[i])) i += 1;
+                    if (code[i] !== ">") {
+                      throw new Error(`Expected ">" in closing tag </${tag}> in "${label}".`);
+                    }
+                    i += 1;
+                    continue;
+                  }
+                  if (ch === "<" && isIdentStart(code[i + 1])) {
+                    i += 1;
+                    const start = i;
+                    while (i < code.length && isIdentChar(code[i])) i += 1;
+                    const tag = code.slice(start, i);
+                    if (!allowedTags.has(tag)) {
+                      throw new Error(`Disallowed tag <${tag}> in "${label}".`);
+                    }
+                    let braceDepth = 0;
+                    let selfClosing = false;
+                    while (i < code.length) {
+                      const tc = code[i];
+                      if (tc === '"' || tc === "'") {
+                        const q = tc;
+                        i += 1;
+                        while (i < code.length) {
+                          if (code[i] === "\\") {
+                            i += 2;
+                            continue;
+                          }
+                          if (code[i] === q) {
+                            i += 1;
+                            break;
+                          }
+                          i += 1;
+                        }
+                        continue;
+                      }
+                      if (tc === "{") {
+                        braceDepth += 1;
+                        i += 1;
+                        continue;
+                      }
+                      if (tc === "}") {
+                        braceDepth = Math.max(0, braceDepth - 1);
+                        i += 1;
+                        continue;
+                      }
+                      if (braceDepth === 0 && code.startsWith("/>", i)) {
+                        selfClosing = true;
+                        i += 2;
+                        break;
+                      }
+                      if (braceDepth === 0 && tc === ">") {
+                        i += 1;
+                        break;
+                      }
+                      i += 1;
+                    }
+                    if (!selfClosing) stack.push(tag);
+                    continue;
+                  }
+                  nonStringCode += ch;
+                  i += 1;
+                }
+
+                if (stack.length > 0) {
+                  throw new Error(`Unclosed tag <${stack[stack.length - 1]}> in "${label}".`);
+                }
+                if (forbiddenRe.test(nonStringCode)) {
+                  throw new Error(`Forbidden keyword detected in "${label}".`);
+                }
+              };
+
+              let totalLen = 0;
+              const validated = spriteCells.map((cell, idx) => {
+                if (!cell || typeof cell !== "object" || Array.isArray(cell)) {
+                  throw new Error(`Sprite cell ${idx} must be an object.`);
+                }
+                const name =
+                  (typeof cell.name === "string" ? cell.name : "")
+                    .replace(/\*\/|[\r\n{}]/g, " ")
+                    .trim()
+                    .slice(0, 40) || `Sprite ${idx + 1}`;
+                const code = typeof cell.code === "string" ? cell.code.trim() : "";
+                if (!code) throw new Error(`Sprite cell "${name}" is empty.`);
+                if (code.length > 16000) throw new Error(`Sprite cell "${name}" exceeds 16000 chars.`);
+                totalLen += code.length;
+                if (totalLen > 64000) throw new Error("Combined sprite code exceeds 64000 chars.");
+                validateSpriteJsx(code, name);
+                const weight =
+                  typeof cell.weight === "number" && Number.isFinite(cell.weight) && cell.weight > 0
+                    ? roundTo(clamp(cell.weight, 0.05, 100), 2)
+                    : 1;
+                const scaleMult =
+                  typeof cell.scaleMult === "number" && Number.isFinite(cell.scaleMult) && cell.scaleMult > 0
+                    ? roundTo(clamp(cell.scaleMult, 0.1, 4), 2)
+                    : 1;
+                const rotateMult =
+                  typeof cell.rotateMult === "number" && Number.isFinite(cell.rotateMult)
+                    ? roundTo(clamp(cell.rotateMult, -5, 5), 2)
+                    : 1;
+                return { name, code, weight, scaleMult, rotateMult };
+              });
+
+              const indent = (text, spaces) =>
+                text
+                  .trim()
+                  .split("\n")
+                  .map((line) => (line.trim() ? `${" ".repeat(spaces)}${line}` : ""))
+                  .join("\n");
+
+              const resolvedSpriteSize = spriteSize ?? 64;
+              const cellBlocks = validated
+                .map((cell, idx) => {
+                  const translateExpr =
+                    idx === 0 ? "0" : idx === 1 ? "SPRITE_SIZE" : `SPRITE_SIZE * ${idx}`;
+                  const body = indent(
+                    cell.code
+                      .replace(/\bhaloBlur\b/g, "safeHaloBlur")
+                      .replace(/\bcrystalBlur\b/g, "safeCrystalBlur"),
+                    8,
+                  );
+                  return [
+                    `      {/* Cell ${idx}: ${cell.name} */}`,
+                    `      <Group transform={[{ translateX: ${translateExpr} }]} clip={SPRITE_CLIP_RECT}>`,
+                    body,
+                    "      </Group>",
+                  ].join("\n");
+                })
+                .join("\n\n");
+
+              const metaLines = validated
+                .map((cell) => {
+                  const safeName = cell.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+                  return `  { name: "${safeName}", weight: ${cell.weight}, scaleMult: ${cell.scaleMult}, rotateMult: ${cell.rotateMult} },`;
+                })
+                .join("\n");
+
+              const summary = validated
+                .map((cell, idx) => ` *  - Cell ${idx}: ${cell.name}`)
+                .join("\n");
+
+              const spritesOutput = [
+                "import {",
+                "  BlurMask,",
+                "  Circle,",
+                "  CornerPathEffect,",
+                "  DashPathEffect,",
+                "  DiscretePathEffect,",
+                "  Group,",
+                "  Line,",
+                "  LinearGradient,",
+                "  Oval,",
+                "  Paint,",
+                "  Path,",
+                "  RadialGradient,",
+                "  Rect,",
+                "  RoundedRect,",
+                "  Shadow,",
+                "  Skia,",
+                "  SweepGradient,",
+                "  TwoPointConicalGradient,",
+                "  vec,",
+                '} from "@shopify/react-native-skia";',
+                "",
+                'import { SEASONAL_PARTICLES } from "@constants/seasonalParticles";',
+                "",
+                "export interface SpriteMeta {",
+                "  name: string;",
+                "  weight?: number;",
+                "  scaleMult?: number;",
+                "  rotateMult?: number;",
+                "}",
+                "",
+                `export const SPRITE_SIZE = ${resolvedSpriteSize};`,
+                "export const SPRITE_HALF = SPRITE_SIZE / 2;",
+                `export const SPRITE_VARIANTS = ${validated.length};`,
+                "",
+                "export const SPRITE_META: readonly SpriteMeta[] = [",
+                metaLines,
+                "];",
+                "",
+                "const SPRITE_CLIP_RECT = Skia.XYWHRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);",
+                "",
+                "const clampNonNegative = (value: number): number =>",
+                "  Number.isFinite(value) ? Math.max(0, value) : 0;",
+                "",
+                "const polar = (cx: number, cy: number, r: number, angleDeg: number) => {",
+                "  const rad = (angleDeg * Math.PI) / 180;",
+                "  return vec(cx + Math.cos(rad) * r, cy + Math.sin(rad) * r);",
+                "};",
+                "",
+                "/**",
+                ` * Builds the ${validated.length}-cell (${validated.length * resolvedSpriteSize}x${resolvedSpriteSize}) sprite sheet:`,
+                summary,
+                " */",
+                "export function buildParticleSpriteSheet(",
+                "  haloBlur: number = SEASONAL_PARTICLES.haloBlur,",
+                "  crystalBlur: number = SEASONAL_PARTICLES.crystalBlur,",
+                ") {",
+                "  const safeHaloBlur = clampNonNegative(haloBlur);",
+                "  const safeCrystalBlur = clampNonNegative(crystalBlur);",
+                "  void polar;",
+                "",
+                "  return (",
+                "    <Group>",
+                cellBlocks,
+                "    </Group>",
+                "  );",
+                "}",
+                "",
+                "export const PARTICLE_SPRITE_SHEET = buildParticleSpriteSheet();",
+                "",
+              ].join("\n");
+
+              fs.mkdirSync(path.dirname(spritesPath), { recursive: true });
+              fs.writeFileSync(spritesPath, spritesOutput, "utf8");
+              spritesUpdated = true;
+            }
           }
 
-          const safeLabel = (process.env.RELEASE_LABEL || "Seasonal Particles")
-            .replace(/[^a-zA-Z0-9._ '\-]/g, "")
-            .trim()
-            .slice(0, 60) || "Seasonal Particles";
           fs.appendFileSync(
             process.env.GITHUB_OUTPUT,
-            `safe_label=${safeLabel}\nsprites_updated=${spritesUpdated}\n`,
+            `safe_label=${safeLabel}\nparticles_updated=${particlesUpdated}\nsprites_updated=${spritesUpdated}\ncreate_pr=${createPr}\n`,
           );
           EOF
 
-      - name: Commit & Push Changes
+      - name: Type-check Client (raw_files safety gate)
+        if: env.PUBLISH_MODE == 'raw_files'
+        working-directory: client
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npx tsc --noEmit
+
+      - name: Commit & Push Changes (Direct)
+        if: steps.update.outputs.create_pr != 'true'
         env:
           SAFE_LABEL: ${{ steps.update.outputs.safe_label }}
+          PARTICLES_UPDATED: ${{ steps.update.outputs.particles_updated }}
           SPRITES_UPDATED: ${{ steps.update.outputs.sprites_updated }}
+          TARGET_BRANCH: ${{ github.event.client_payload.base_branch || 'main' }}
         run: |
           git config --global user.name "Theme Engine [Bot]"
           git config --global user.email "bot@musicapp.internal"
-          git add "$TARGET_FILE"
+          if [ "$PARTICLES_UPDATED" = "true" ]; then
+            git add "$TARGET_FILE"
+          fi
           if [ "$SPRITES_UPDATED" = "true" ]; then
             git add "$SPRITES_FILE"
           fi
@@ -489,13 +716,47 @@ jobs:
             exit 0
           fi
           git commit -m "feat: deploy seasonal particles ${SAFE_LABEL}"
-          git push origin HEAD:main
+          git push origin "HEAD:${TARGET_BRANCH}"
+
+      - name: Open Pull Request
+        if: steps.update.outputs.create_pr == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAFE_LABEL: ${{ steps.update.outputs.safe_label }}
+          PARTICLES_UPDATED: ${{ steps.update.outputs.particles_updated }}
+          SPRITES_UPDATED: ${{ steps.update.outputs.sprites_updated }}
+          TARGET_BRANCH: ${{ github.event.client_payload.base_branch || 'main' }}
+        run: |
+          git config --global user.name "Theme Engine [Bot]"
+          git config --global user.email "bot@musicapp.internal"
+          if [ "$PARTICLES_UPDATED" = "true" ]; then
+            git add "$TARGET_FILE"
+          fi
+          if [ "$SPRITES_UPDATED" = "true" ]; then
+            git add "$SPRITES_FILE"
+          fi
+          if git diff --cached --quiet; then
+            echo "No particle config changes detected; skipping PR."
+            exit 0
+          fi
+          SLUG="$(echo "$SAFE_LABEL" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g' | cut -c1-32)"
+          BRANCH="theme/${SLUG:-particles}-${GITHUB_RUN_ID}"
+          git checkout -b "$BRANCH"
+          git commit -m "feat: seasonal particles ${SAFE_LABEL}"
+          git push origin "$BRANCH"
+          gh pr create \
+            --base "$TARGET_BRANCH" \
+            --head "$BRANCH" \
+            --title "feat: seasonal theme — ${SAFE_LABEL}" \
+            --body "Validated via Theme Studio CI (import/export allowlist + tsc --noEmit)."
 
       - name: Trigger Expo Workflow
+        if: steps.update.outputs.create_pr != 'true'
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           APP_ID: "8d9ab622-be69-4453-bac4-9de0e95969d4"
           SAFE_LABEL: ${{ steps.update.outputs.safe_label }}
+          TARGET_BRANCH: ${{ github.event.client_payload.base_branch || 'main' }}
         run: |
           curl --fail-with-body -X POST \
             "https://api.expo.dev/v2/workflows/dispatch" \
@@ -503,10 +764,11 @@ jobs:
             -H "Content-Type: application/json" \
             -d "$(jq -n \
               --arg appId "$APP_ID" \
+              --arg gitRef "$TARGET_BRANCH" \
               --arg label "$SAFE_LABEL" \
               '{
                 appId: $appId,
-                gitRef: "main",
+                gitRef: $gitRef,
                 fileName: "deploy-seasonal-particles.yml",
                 inputs: { label: $label }
               }')"

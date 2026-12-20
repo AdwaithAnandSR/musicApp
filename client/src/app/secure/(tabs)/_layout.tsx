@@ -604,7 +604,7 @@ const Layout = () => {
   );
 
   return (
-    <TabBarHideProvider value={barHide}>
+    <TabBarHideProvider value={barHide} >
       <View style={styles.root} onTouchStart={markActive}>
         <Tabs style={styles.tabsContainer}>
           {/* 1. Active screen content (also the Android blur source) */}
@@ -694,7 +694,7 @@ const Layout = () => {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#000000",
+    backgroundColor: "black"
   },
   tabsContainer: {
     flex: 1,

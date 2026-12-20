@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { Activity, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Clipboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StatusBar,
@@ -20,21 +21,25 @@ import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import * as Haptics from "expo-haptics";
-
-import { Canvas } from "@shopify/react-native-skia";
+import { Canvas, Group, Rect } from "@shopify/react-native-skia";
 
 import { SeasonalSkiaBackground } from "@components/SeasonalSkiaBackground";
-import { SPRITE_SIZE } from "@constants/particleSprites";
 import {
-  DEFAULT_SPRITE_CELLS,
-  SPRITE_TEMPLATES,
-  buildPreviewSpriteSheet,
-  formatParticleSpritesTsx,
-  type SpriteCellDraft,
-} from "@utils/spritePreviewParser";
+  ALLOWED_SPRITE_SIZES,
+  ATLAS_BLEND_MODES,
+  ATLAS_TINT_MODES,
+  DEFAULT_FADE_CONFIG,
+  DEFAULT_MOTION_CONFIG,
+  MOTION_MODES,
+  TWINKLE_CURVES,
+  type AllowedSpriteSize,
+} from "@constants/particleSchema";
+import { SPRITE_SIZE, type SpriteMeta } from "@constants/particleSprites";
 import {
   SEASONAL_PARTICLES,
   SEASONAL_THEMES,
+  type ParticleFadeConfig,
+  type ParticleMotionConfig,
   type SeasonalParticleConfig,
 } from "@constants/seasonalParticles";
 import Toast from "@services/Toast.js";
@@ -50,21 +55,43 @@ import {
   sanitizeHeaderGradient,
   sanitizeParticleConfig,
   type GitHubPublishResult,
+  type PublishMode,
 } from "@services/githubThemePublisher";
 import { storage } from "@services/storage.js";
 import { useAppStatus } from "@store/appState.store.js";
+import {
+  DEFAULT_SPRITE_CELLS,
+  SPRITE_TEMPLATES,
+  buildPreviewSpriteSheet,
+  buildThemeAiPrompt,
+  formatParticleSpritesTsx,
+  validateRawParticleSpritesTsx,
+  validateRawSeasonalParticlesTs,
+  type SpriteCellDraft,
+} from "@utils/spritePreviewParser";
 
 const REPO_PREFS_STORAGE_KEY = "theme_studio_github_repo_v1";
 
+type StudioTab = "animate" | "sprites";
+type SpriteEditorMode = "sandbox" | "full_files";
+
 type NumericParticleKey = Exclude<
   keyof SeasonalParticleConfig,
-  "primaryColor" | "secondaryColor" | "accentColor"
+  | "primaryColor"
+  | "secondaryColor"
+  | "accentColor"
+  | "motion"
+  | "fade"
+  | "spriteSize"
+  | "tintMode"
+  | "blendMode"
 >;
 
 interface RepoPrefs {
   owner: string;
   repo: string;
   eventType: string;
+  baseBranch: string;
 }
 
 interface ColorDrafts {
@@ -81,6 +108,30 @@ interface TuningPreset {
   gradient: string[];
 }
 
+const cloneMotion = (m?: ParticleMotionConfig): ParticleMotionConfig => {
+  const src = m ?? DEFAULT_MOTION_CONFIG;
+  return {
+    ...src,
+    swayAmpRange: [src.swayAmpRange[0], src.swayAmpRange[1]],
+    swayFreqRange: [src.swayFreqRange[0], src.swayFreqRange[1]],
+    depthRange: [src.depthRange[0], src.depthRange[1]],
+    sizeFactorRange: [src.sizeFactorRange[0], src.sizeFactorRange[1]],
+    rotSpeedRange: [src.rotSpeedRange[0], src.rotSpeedRange[1]],
+  };
+};
+
+const cloneFade = (f?: ParticleFadeConfig): ParticleFadeConfig => {
+  const src = f ?? DEFAULT_FADE_CONFIG;
+  return {
+    ...src,
+    top: [src.top[0], src.top[1]],
+    bottom: [src.bottom[0], src.bottom[1]],
+    horizontal: src.horizontal
+      ? [src.horizontal[0], src.horizontal[1]]
+      : [DEFAULT_FADE_CONFIG.horizontal[0], DEFAULT_FADE_CONFIG.horizontal[1]],
+  };
+};
+
 const cloneConfig = (cfg: SeasonalParticleConfig): SeasonalParticleConfig => ({
   ...cfg,
   primaryColor: [cfg.primaryColor[0], cfg.primaryColor[1], cfg.primaryColor[2]],
@@ -90,6 +141,13 @@ const cloneConfig = (cfg: SeasonalParticleConfig): SeasonalParticleConfig => ({
     cfg.secondaryColor[2],
   ],
   accentColor: [cfg.accentColor[0], cfg.accentColor[1], cfg.accentColor[2]],
+  motion: cloneMotion(cfg.motion),
+  fade: cloneFade(cfg.fade),
+  spriteSize: cfg.spriteSize ?? SPRITE_SIZE,
+  particleMargin: cfg.particleMargin ?? 48,
+  seed: cfg.seed ?? 202612,
+  tintMode: cfg.tintMode ?? "modulate",
+  blendMode: cfg.blendMode ?? "srcOver",
 });
 
 const cloneSpriteCells = (cells: SpriteCellDraft[]): SpriteCellDraft[] =>
@@ -129,6 +187,8 @@ const PRESETS: TuningPreset[] = [
       accentColor: [0.58, 0.77, 0.99],
       accentMix: 0.28,
       rotateFactor: 0.25,
+      motion: { ...cloneMotion(), mode: "drift" },
+      fade: { ...cloneFade(), twinkleCurve: "sine" },
     },
     gradient: ["#C4B5FD", "#F9F8FF", "#93C5FD"],
   },
@@ -152,12 +212,14 @@ const PRESETS: TuningPreset[] = [
       accentColor: [0.22, 0.74, 0.97],
       accentMix: 0.25,
       rotateFactor: 0.9,
+      motion: { ...cloneMotion(), mode: "drift", windGustAmp: 46, windGustFreq: 0.65 },
+      fade: { ...cloneFade(), twinkleCurve: "sparkle" },
     },
     gradient: ["#BAE6FD", "#FFFFFF", "#7DD3FC"],
   },
   {
     id: "sakura",
-    label: "Rose Frost",
+    label: "Rose Flutter",
     dotColor: "#FF8EC7",
     config: {
       ...INITIAL_CONFIG,
@@ -175,6 +237,8 @@ const PRESETS: TuningPreset[] = [
       accentColor: [1.0, 0.56, 0.78],
       accentMix: 0.42,
       rotateFactor: 0.55,
+      motion: { ...cloneMotion(), mode: "flutter", verticalBobAmp: 12 },
+      fade: { ...cloneFade(), twinkleCurve: "pulse" },
     },
     gradient: ["#F9A8D4", "#FFF1F7", "#C4B5FD"],
   },
@@ -198,8 +262,37 @@ const PRESETS: TuningPreset[] = [
       accentColor: [1.0, 0.54, 0.24],
       accentMix: 0.45,
       rotateFactor: 0.2,
+      blendMode: "plus",
+      motion: { ...cloneMotion(), mode: "rise", scalePulseAmp: 0.16, scalePulseFreq: 2.2 },
+      fade: { ...cloneFade(), twinkleCurve: "flicker", twinkleBase: 0.65, twinkleAmp: 0.35 },
     },
     gradient: ["#FDBA74", "#FFF7ED", "#FB923C"],
+  },
+  {
+    id: "lanterns",
+    label: "Lantern Glow",
+    dotColor: "#FBBF24",
+    config: {
+      ...INITIAL_CONFIG,
+      count: 42,
+      speed: 0.45,
+      swayFrequency: 0.65,
+      baseSpeedPx: -34,
+      driftXPx: 4,
+      baseScale: 0.36,
+      scaleRange: 0.34,
+      baseAlpha: 0.4,
+      alphaRange: 0.55,
+      primaryColor: [1.0, 0.9, 0.62],
+      secondaryColor: [1.0, 0.66, 0.24],
+      accentColor: [0.98, 0.36, 0.2],
+      accentMix: 0.3,
+      rotateFactor: 0,
+      blendMode: "screen",
+      motion: { ...cloneMotion(), mode: "pendulum", swayAmpRange: [10, 26], verticalBobAmp: 8 },
+      fade: { ...cloneFade(), twinkleCurve: "flicker", twinkleBase: 0.75, twinkleAmp: 0.25 },
+    },
+    gradient: ["#F59E0B", "#FEF3C7", "#EF4444"],
   },
 ];
 
@@ -233,6 +326,10 @@ const readRepoPrefs = (): RepoPrefs => {
           typeof parsed.eventType === "string" && parsed.eventType.trim()
             ? parsed.eventType
             : DEFAULT_DISPATCH_EVENT_TYPE,
+        baseBranch:
+          typeof parsed.baseBranch === "string" && parsed.baseBranch.trim()
+            ? parsed.baseBranch
+            : "main",
       };
     }
   } catch {
@@ -242,6 +339,7 @@ const readRepoPrefs = (): RepoPrefs => {
     owner: envOwner,
     repo: envRepo,
     eventType: DEFAULT_DISPATCH_EVENT_TYPE,
+    baseBranch: "main",
   };
 };
 
@@ -334,8 +432,73 @@ function HexColorField({
   );
 }
 
+interface ChipSelectorProps<T extends string | number> {
+  label: string;
+  options: readonly T[];
+  value: T;
+  accentColor: string;
+  onSelect: (next: T) => void;
+  formatLabel?: (item: T) => string;
+}
+
+function ChipSelector<T extends string | number>({
+  label,
+  options,
+  value,
+  accentColor,
+  onSelect,
+  formatLabel,
+}: ChipSelectorProps<T>) {
+  return (
+    <View style={styles.chipSection}>
+      <Text style={styles.inputLabel}>{label}</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipRow}
+      >
+        {options.map((opt) => {
+          const active = opt === value;
+          return (
+            <TouchableOpacity
+              key={String(opt)}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                onSelect(opt);
+              }}
+              style={[
+                styles.optionChip,
+                active && {
+                  borderColor: accentColor,
+                  backgroundColor: "rgba(255,255,255,0.09)",
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.optionChipText,
+                  active && { color: accentColor, fontWeight: "700" },
+                ]}
+              >
+                {formatLabel ? formatLabel(opt) : String(opt)}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
 const ThemeStudio = () => {
   const isAdmin = useAppStatus((state) => state.user?.role === "admin");
+
+  const [activeTab, setActiveTab] = useState<StudioTab>("animate");
+  const [spriteEditorMode, setSpriteEditorMode] =
+    useState<SpriteEditorMode>("sandbox");
+  const [showAdvancedPhysics, setShowAdvancedPhysics] = useState(false);
+  const [showPublishModal, setShowPublishModal] = useState(false);
+  const [tintThumbPreview, setTintThumbPreview] = useState(false);
 
   const [draft, setDraft] = useState<SeasonalParticleConfig>(() =>
     cloneConfig(INITIAL_CONFIG),
@@ -352,42 +515,72 @@ const ThemeStudio = () => {
   const [activePresetId, setActivePresetId] = useState<string>("default");
   const [showCode, setShowCode] = useState(false);
 
+  // GitHub publish state
   const [repoPrefs, setRepoPrefs] = useState<RepoPrefs>(() => readRepoPrefs());
   const [githubToken, setGithubToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [releaseLabel, setReleaseLabel] = useState("Solstice Winter");
   const [releaseNotes, setReleaseNotes] = useState("");
+  const [includeSpritesInPublish, setIncludeSpritesInPublish] = useState(true);
+  const [createPr, setCreatePr] = useState(false);
+  const [useDirectGitApi, setUseDirectGitApi] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishResult, setPublishResult] =
     useState<GitHubPublishResult | null>(null);
 
+  // Sandbox sprite cells
   const [spriteCells, setSpriteCells] = useState<SpriteCellDraft[]>(() =>
     cloneSpriteCells(DEFAULT_SPRITE_CELLS),
   );
   const [selectedSpriteId, setSelectedSpriteId] = useState<string>(
     () => DEFAULT_SPRITE_CELLS[0]?.id ?? "",
   );
-  const [showSpriteSandbox, setShowSpriteSandbox] = useState(true);
-  const [includeSpritesInPublish, setIncludeSpritesInPublish] = useState(false);
+
+  // Full-file AI paste drafts
+  const [rawParticlesInput, setRawParticlesInput] = useState("");
+  const [rawSpritesInput, setRawSpritesInput] = useState("");
+
+  const resolvedSpriteSize: AllowedSpriteSize = draft.spriteSize ?? SPRITE_SIZE;
+  const currentMotion = draft.motion ?? DEFAULT_MOTION_CONFIG;
+  const currentFade = draft.fade ?? DEFAULT_FADE_CONFIG;
 
   const spriteParse = useMemo(
     () =>
-      buildPreviewSpriteSheet(spriteCells, draft.haloBlur, draft.crystalBlur),
-    [spriteCells, draft.haloBlur, draft.crystalBlur],
+      buildPreviewSpriteSheet(
+        spriteCells,
+        draft.haloBlur,
+        draft.crystalBlur,
+        resolvedSpriteSize,
+      ),
+    [spriteCells, draft.haloBlur, draft.crystalBlur, resolvedSpriteSize],
+  );
+
+  const liveSpriteMeta = useMemo<SpriteMeta[]>(
+    () =>
+      spriteCells
+        .filter((c) => c.enabled)
+        .map((c) => ({
+          name: c.name,
+          weight: c.weight ?? 1,
+          scaleMult: c.scaleMult ?? 1,
+          rotateMult: c.rotateMult ?? 1,
+        })),
+    [spriteCells],
   );
 
   const spriteDraftKey = useMemo(
     () =>
-      `${draft.haloBlur}|${draft.crystalBlur}|${spriteCells
+      `${resolvedSpriteSize}|${draft.haloBlur}|${draft.crystalBlur}|${spriteCells
         .map((c) => `${c.id}:${c.enabled ? 1 : 0}:${c.code}`)
         .join("||")}`,
-    [draft.haloBlur, draft.crystalBlur, spriteCells],
+    [resolvedSpriteSize, draft.haloBlur, draft.crystalBlur, spriteCells],
   );
 
   const [liveSprites, setLiveSprites] = useState(() => ({
     sheet: spriteParse.sheet,
     count: spriteParse.activeCount,
     key: spriteDraftKey,
+    size: resolvedSpriteSize,
   }));
 
   useEffect(() => {
@@ -397,6 +590,7 @@ const ThemeStudio = () => {
         sheet: spriteParse.sheet,
         count: 0,
         key: spriteDraftKey,
+        size: resolvedSpriteSize,
       });
       return;
     }
@@ -405,9 +599,26 @@ const ThemeStudio = () => {
         sheet: spriteParse.sheet,
         count: spriteParse.activeCount,
         key: spriteDraftKey,
+        size: resolvedSpriteSize,
       });
     }
-  }, [spriteCells, spriteParse, spriteDraftKey]);
+  }, [spriteCells, spriteParse, spriteDraftKey, resolvedSpriteSize]);
+
+  const rawParticlesValidation = useMemo(
+    () =>
+      rawParticlesInput.trim()
+        ? validateRawSeasonalParticlesTs(rawParticlesInput)
+        : null,
+    [rawParticlesInput],
+  );
+
+  const rawSpritesValidation = useMemo(
+    () =>
+      rawSpritesInput.trim()
+        ? validateRawParticleSpritesTsx(rawSpritesInput)
+        : null,
+    [rawSpritesInput],
+  );
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -432,6 +643,9 @@ const ThemeStudio = () => {
   const primaryHex = rgbTupleToHex(draft.primaryColor);
   const secondaryHex = rgbTupleToHex(draft.secondaryColor);
   const generatedCode = formatSeasonalParticlesTs(draft, headerGradient);
+  const enabledSpriteCount = spriteCells.filter((c) => c.enabled).length;
+  const activePublishMode: PublishMode =
+    spriteEditorMode === "full_files" ? "raw_files" : "cells";
 
   const updateNumberField = (
     key: NumericParticleKey,
@@ -444,11 +658,32 @@ const ThemeStudio = () => {
     setDraft((prev) => ({ ...prev, [key]: rounded }));
   };
 
+  const updateMotionField = <K extends keyof ParticleMotionConfig>(
+    key: K,
+    value: ParticleMotionConfig[K],
+  ) => {
+    setActivePresetId("");
+    setDraft((prev) => ({
+      ...prev,
+      motion: { ...cloneMotion(prev.motion), [key]: value },
+    }));
+  };
+
+  const updateFadeField = <K extends keyof ParticleFadeConfig>(
+    key: K,
+    value: ParticleFadeConfig[K],
+  ) => {
+    setActivePresetId("");
+    setDraft((prev) => ({
+      ...prev,
+      fade: { ...cloneFade(prev.fade), [key]: value },
+    }));
+  };
+
   const updateColorField = (field: keyof ColorDrafts, rawText: string) => {
     setColorDrafts((prev) => ({ ...prev, [field]: rawText }));
     const trimmed = rawText.trim();
     if (!isValidHexColor(trimmed)) return;
-
     setActivePresetId("");
     const rgb = hexToRgbTuple(trimmed);
     if (!rgb) return;
@@ -467,7 +702,6 @@ const ThemeStudio = () => {
     );
     const trimmed = rawText.trim();
     if (!isValidHexColor(trimmed)) return;
-
     setActivePresetId("");
     setHeaderGradient((prev) =>
       prev.map((val, i) => (i === index ? trimmed : val)),
@@ -476,10 +710,7 @@ const ThemeStudio = () => {
 
   const addGradientStop = () => {
     if (headerGradient.length >= HEADER_GRADIENT_LIMITS.maxStops) {
-      Toast.show(
-        `Maximum ${HEADER_GRADIENT_LIMITS.maxStops} gradient stops`,
-        "info",
-      );
+      Toast.show(`Maximum ${HEADER_GRADIENT_LIMITS.maxStops} stops`, "info");
       return;
     }
     Haptics.selectionAsync().catch(() => {});
@@ -492,10 +723,7 @@ const ThemeStudio = () => {
 
   const removeGradientStop = (index: number) => {
     if (headerGradient.length <= HEADER_GRADIENT_LIMITS.minStops) {
-      Toast.show(
-        `Keep at least ${HEADER_GRADIENT_LIMITS.minStops} gradient stops`,
-        "info",
-      );
+      Toast.show(`Keep at least ${HEADER_GRADIENT_LIMITS.minStops} stops`, "info");
       return;
     }
     Haptics.selectionAsync().catch(() => {});
@@ -549,7 +777,6 @@ const ThemeStudio = () => {
   const selectedParsedSprite = selectedSprite
     ? spriteParse.cells.find((c) => c.id === selectedSprite.id) ?? null
     : null;
-  const enabledSpriteCount = spriteCells.filter((c) => c.enabled).length;
 
   const updateSelectedSprite = (patch: Partial<SpriteCellDraft>) => {
     if (!selectedSprite) return;
@@ -567,6 +794,9 @@ const ThemeStudio = () => {
       name,
       enabled: true,
       code,
+      weight: 1,
+      scaleMult: 1,
+      rotateMult: 1,
     };
     setSpriteCells((prev) => [...prev, newCell]);
     setSelectedSpriteId(newCell.id);
@@ -576,10 +806,9 @@ const ThemeStudio = () => {
     if (!selectedSprite) return;
     Haptics.selectionAsync().catch(() => {});
     const copy: SpriteCellDraft = {
+      ...selectedSprite,
       id: makeSpriteId("sprite"),
       name: `${selectedSprite.name} Copy`,
-      enabled: selectedSprite.enabled,
-      code: selectedSprite.code,
     };
     setSpriteCells((prev) => {
       const idx = prev.findIndex((c) => c.id === selectedSprite.id);
@@ -617,17 +846,48 @@ const ThemeStudio = () => {
     });
   };
 
+  const handleCopyAiPrompt = (mode: "sandbox" | "full_files") => {
+    const prompt = buildThemeAiPrompt({
+      mode,
+      label: releaseLabel.trim() || "Seasonal Theme",
+      spriteSize: resolvedSpriteSize,
+      config: draft,
+      headerGradient,
+      activeCellCount: enabledSpriteCount,
+    });
+    Clipboard.setString(prompt);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+      () => {},
+    );
+    Toast.show(
+      mode === "sandbox"
+        ? "Copied Sandbox AI Prompt"
+        : "Copied Full-File AI Prompt",
+      "success",
+    );
+  };
+
+  const handleLoadCurrentIntoRaw = () => {
+    setRawParticlesInput(generatedCode);
+    setRawSpritesInput(
+      formatParticleSpritesTsx(spriteCells, resolvedSpriteSize),
+    );
+    Toast.show("Seeded current files into editor", "info");
+  };
+
   const handleCopySpriteCell = () => {
     if (!selectedSprite) return;
     Clipboard.setString(selectedSprite.code);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
       () => {},
     );
-    Toast.show(`Copied "${selectedSprite.name}" code`, "success");
+    Toast.show(`Copied "${selectedSprite.name}"`, "success");
   };
 
   const handleCopySpritesFile = () => {
-    Clipboard.setString(formatParticleSpritesTsx(spriteCells));
+    Clipboard.setString(
+      formatParticleSpritesTsx(spriteCells, resolvedSpriteSize),
+    );
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
       () => {},
     );
@@ -697,22 +957,37 @@ const ThemeStudio = () => {
     writeRepoPrefs(repoPrefs);
 
     const sanitized = sanitizeParticleConfig(draft);
-    const spriteCellsPayload = includeSpritesInPublish
-      ? spriteCells
-          .filter((cell) => cell.enabled)
-          .map(({ name, code }) => ({ name, code }))
-      : undefined;
+    const spriteCellsPayload =
+      activePublishMode === "cells" && includeSpritesInPublish
+        ? spriteCells
+            .filter((cell) => cell.enabled)
+            .map(({ name, code, weight, scaleMult, rotateMult }) => ({
+              name,
+              code,
+              weight,
+              scaleMult,
+              rotateMult,
+            }))
+        : undefined;
 
     const result = await publishParticlesToGitHub({
       owner: repoPrefs.owner,
       repo: repoPrefs.repo,
       token: githubToken,
       eventType: repoPrefs.eventType,
+      baseBranch: repoPrefs.baseBranch,
       label: releaseLabel,
       notes: releaseNotes,
       config: sanitized,
       headerGradient,
       spriteCells: spriteCellsPayload,
+      publishMode: activePublishMode,
+      rawSeasonalParticlesTs:
+        activePublishMode === "raw_files" ? rawParticlesInput : undefined,
+      rawParticleSpritesTsx:
+        activePublishMode === "raw_files" ? rawSpritesInput : undefined,
+      createPr,
+      useDirectGitApi: activePublishMode === "raw_files" && useDirectGitApi,
     });
 
     setPublishResult(result);
@@ -722,7 +997,10 @@ const ThemeStudio = () => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
         () => {},
       );
-      Toast.show("Dispatched to GitHub!", "success");
+      Toast.show(
+        result.prUrl ? "PR opened on GitHub!" : "Published to GitHub!",
+        "success",
+      );
     } else {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
         () => {},
@@ -743,13 +1021,37 @@ const ThemeStudio = () => {
       return;
     }
 
-    if (includeSpritesInPublish) {
+    if (activePublishMode === "raw_files") {
+      if (!rawParticlesInput.trim() && !rawSpritesInput.trim()) {
+        setPublishResult({
+          ok: false,
+          status: 0,
+          message: "Paste at least one AI-generated file in Sprites → Full File.",
+        });
+        return;
+      }
+      if (rawParticlesValidation && !rawParticlesValidation.valid) {
+        setPublishResult({
+          ok: false,
+          status: 0,
+          message: `seasonalParticles.ts error: ${rawParticlesValidation.errors[0]}`,
+        });
+        return;
+      }
+      if (rawSpritesValidation && !rawSpritesValidation.valid) {
+        setPublishResult({
+          ok: false,
+          status: 0,
+          message: `particleSprites.tsx error: ${rawSpritesValidation.errors[0]}`,
+        });
+        return;
+      }
+    } else if (includeSpritesInPublish) {
       if (enabledSpriteCount === 0) {
         setPublishResult({
           ok: false,
           status: 0,
-          message:
-            "Enable at least one sprite cell before publishing with sprites.",
+          message: "Enable at least one sprite cell before publishing sprites.",
         });
         return;
       }
@@ -757,24 +1059,32 @@ const ThemeStudio = () => {
         setPublishResult({
           ok: false,
           status: 0,
-          message:
-            "Fix sprite JSX errors in the Sprite Preview Sandbox before publishing with sprites.",
+          message: "Fix sprite JSX errors before publishing sprites.",
         });
         return;
       }
     }
 
-    const targets = includeSpritesInPublish
-      ? "seasonalParticles.ts + particleSprites.tsx"
-      : "seasonalParticles.ts";
+    const targets =
+      activePublishMode === "raw_files"
+        ? [
+            rawParticlesInput.trim() ? "seasonalParticles.ts" : null,
+            rawSpritesInput.trim() ? "particleSprites.tsx" : null,
+          ]
+            .filter(Boolean)
+            .join(" + ")
+        : includeSpritesInPublish
+          ? "seasonalParticles.ts + particleSprites.tsx"
+          : "seasonalParticles.ts";
 
+    const actionLabel = createPr ? "Open PR for" : "Push";
     Alert.alert(
-      "Publish to Production",
-      `Dispatch "${releaseLabel.trim() || "Seasonal Particles"}" (${targets}) to ${cleanOwner}/${cleanRepo} (${repoPrefs.eventType || DEFAULT_DISPATCH_EVENT_TYPE})?`,
+      createPr ? "Create Pull Request" : "Publish to Production",
+      `${actionLabel} "${releaseLabel.trim() || "Seasonal Particles"}" (${targets}) on ${cleanOwner}/${cleanRepo}@${repoPrefs.baseBranch || "main"}?`,
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Publish",
+          text: createPr ? "Open PR" : "Publish",
           onPress: () => {
             void executePublish();
           },
@@ -801,31 +1111,43 @@ const ThemeStudio = () => {
         <View style={styles.topTitleWrap}>
           <Text style={styles.screenTitle}>Theme Studio</Text>
           <Text style={styles.screenSubtitle}>
-            Live particle tuner & GitHub dispatch
+            {activePublishMode === "raw_files"
+              ? "Full-file AI rewrite mode"
+              : `${currentMotion.mode} · ${draft.tintMode ?? "modulate"} · ${resolvedSpriteSize}px`}
           </Text>
         </View>
 
         <TouchableOpacity
-          onPress={handleCopyCode}
+          onPress={() =>
+            handleCopyAiPrompt(
+              spriteEditorMode === "full_files" ? "full_files" : "sandbox",
+            )
+          }
+          style={styles.iconCircleBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Copy AI prompt"
+        >
+          <Ionicons name="sparkles-outline" size={18} color={accentHex} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => setShowPublishModal(true)}
           style={[styles.copyTopBtn, { backgroundColor: accentHex }]}
           accessibilityRole="button"
-          accessibilityLabel="Copy particle constants code"
+          accessibilityLabel="Open publish drawer"
         >
-          <Text style={styles.copyTopBtnText}>Copy</Text>
+          <Text style={styles.copyTopBtnText}>Publish</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Pinned Live Particle Preview Stage */}
-      <View
-        style={[
-          styles.previewStage,
-          { borderColor: accentHex },
-        ]}
-      >
+      {/* Pinned Live Particle Preview Stage (stays mounted across Activity tabs) */}
+      <View style={[styles.previewStage, { borderColor: accentHex }]}>
         <SeasonalSkiaBackground
           config={draft}
           spriteSheet={liveSprites.sheet}
           spriteCount={liveSprites.count}
+          spriteMeta={liveSpriteMeta}
+          spriteSize={liveSprites.size}
           spriteKey={liveSprites.key}
         />
 
@@ -836,7 +1158,8 @@ const ThemeStudio = () => {
           </View>
           <View style={styles.badge}>
             <Text style={styles.metaBadgeText}>
-              {draft.count} · {draft.speed.toFixed(2)}×
+              {draft.count} · {draft.speed.toFixed(2)}× · {liveSprites.count} cell
+              {liveSprites.count === 1 ? "" : "s"}
             </Text>
           </View>
         </View>
@@ -850,842 +1173,1518 @@ const ThemeStudio = () => {
               {releaseLabel.trim() || "Seasonal Particles"}
             </Text>
             <Text numberOfLines={1} style={styles.previewMeta}>
-              fall {draft.baseSpeedPx} px/s · drift {draft.driftXPx} px/s · sway{" "}
-              {draft.swayFrequency.toFixed(2)}
+              {currentMotion.mode} · fall {draft.baseSpeedPx} · drift{" "}
+              {draft.driftXPx} · twinkle {currentFade.twinkleCurve}
             </Text>
           </View>
         </View>
       </View>
 
+      {/* 2-Tab Segmented Switcher */}
+      <View style={styles.tabBar}>
+        <TouchableOpacity
+          onPress={() => {
+            Haptics.selectionAsync().catch(() => {});
+            setActiveTab("animate");
+          }}
+          style={[
+            styles.tabBtn,
+            activeTab === "animate" && [
+              styles.tabBtnActive,
+              { borderColor: accentHex },
+            ],
+          ]}
+        >
+          <Ionicons
+            name="options-outline"
+            size={15}
+            color={activeTab === "animate" ? accentHex : "#94a3b8"}
+          />
+          <Text
+            style={[
+              styles.tabBtnText,
+              activeTab === "animate" && { color: "#FFFFFF" },
+            ]}
+          >
+            Animate
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => {
+            Haptics.selectionAsync().catch(() => {});
+            setActiveTab("sprites");
+          }}
+          style={[
+            styles.tabBtn,
+            activeTab === "sprites" && [
+              styles.tabBtnActive,
+              { borderColor: accentHex },
+            ],
+          ]}
+        >
+          <Ionicons
+            name="shapes-outline"
+            size={15}
+            color={activeTab === "sprites" ? accentHex : "#94a3b8"}
+          />
+          <Text
+            style={[
+              styles.tabBtnText,
+              activeTab === "sprites" && { color: "#FFFFFF" },
+            ]}
+          >
+            Sprites
+          </Text>
+          {spriteParse.hasErrors && spriteEditorMode === "sandbox" && (
+            <View style={styles.errorDot} />
+          )}
+        </TouchableOpacity>
+      </View>
+
+      {/* Tab Content preserved via React 19 <Activity> */}
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Presets */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.presetRow}
-          >
-            {PRESETS.map((preset) => {
-              const selected = activePresetId === preset.id;
-              return (
-                <TouchableOpacity
-                  key={preset.id}
-                  onPress={() => selectPreset(preset)}
-                  style={[
-                    styles.presetChip,
-                    selected && { borderColor: preset.dotColor },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.presetDot,
-                      { backgroundColor: preset.dotColor },
-                    ]}
-                  />
-                  <Text style={styles.presetChipText}>{preset.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          {/* Motion & Density */}
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Motion & Density</Text>
-            <SliderRow
-              label="Count"
-              value={draft.count}
-              displayValue={String(draft.count)}
-              minimumValue={PARTICLE_LIMITS.count.min}
-              maximumValue={PARTICLE_LIMITS.count.max}
-              step={PARTICLE_LIMITS.count.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("count", v, 0)}
-            />
-            <SliderRow
-              label="Speed"
-              value={draft.speed}
-              displayValue={`${draft.speed.toFixed(2)}×`}
-              minimumValue={PARTICLE_LIMITS.speed.min}
-              maximumValue={PARTICLE_LIMITS.speed.max}
-              step={PARTICLE_LIMITS.speed.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("speed", v, 2)}
-            />
-            <SliderRow
-              label="Base Fall Speed (negative rises)"
-              value={draft.baseSpeedPx}
-              displayValue={`${draft.baseSpeedPx} px/s`}
-              minimumValue={PARTICLE_LIMITS.baseSpeedPx.min}
-              maximumValue={PARTICLE_LIMITS.baseSpeedPx.max}
-              step={PARTICLE_LIMITS.baseSpeedPx.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("baseSpeedPx", v, 0)}
-            />
-            <SliderRow
-              label="Wind Drift (X)"
-              value={draft.driftXPx}
-              displayValue={`${draft.driftXPx} px/s`}
-              minimumValue={PARTICLE_LIMITS.driftXPx.min}
-              maximumValue={PARTICLE_LIMITS.driftXPx.max}
-              step={PARTICLE_LIMITS.driftXPx.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("driftXPx", v, 0)}
-            />
-            <SliderRow
-              label="Sway Frequency"
-              value={draft.swayFrequency}
-              displayValue={draft.swayFrequency.toFixed(2)}
-              minimumValue={PARTICLE_LIMITS.swayFrequency.min}
-              maximumValue={PARTICLE_LIMITS.swayFrequency.max}
-              step={PARTICLE_LIMITS.swayFrequency.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("swayFrequency", v, 2)}
-            />
-            <SliderRow
-              label="Spin Factor"
-              value={draft.rotateFactor}
-              displayValue={draft.rotateFactor.toFixed(2)}
-              minimumValue={PARTICLE_LIMITS.rotateFactor.min}
-              maximumValue={PARTICLE_LIMITS.rotateFactor.max}
-              step={PARTICLE_LIMITS.rotateFactor.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("rotateFactor", v, 2)}
-            />
-          </View>
-
-          {/* Scale, Opacity & Sprite Blur */}
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Scale, Opacity & Blur</Text>
-            <SliderRow
-              label="Base Scale"
-              value={draft.baseScale}
-              displayValue={draft.baseScale.toFixed(2)}
-              minimumValue={PARTICLE_LIMITS.baseScale.min}
-              maximumValue={PARTICLE_LIMITS.baseScale.max}
-              step={PARTICLE_LIMITS.baseScale.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("baseScale", v, 2)}
-            />
-            <SliderRow
-              label="Scale Range"
-              value={draft.scaleRange}
-              displayValue={draft.scaleRange.toFixed(2)}
-              minimumValue={PARTICLE_LIMITS.scaleRange.min}
-              maximumValue={PARTICLE_LIMITS.scaleRange.max}
-              step={PARTICLE_LIMITS.scaleRange.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("scaleRange", v, 2)}
-            />
-            <SliderRow
-              label="Base Alpha"
-              value={draft.baseAlpha}
-              displayValue={draft.baseAlpha.toFixed(2)}
-              minimumValue={PARTICLE_LIMITS.baseAlpha.min}
-              maximumValue={PARTICLE_LIMITS.baseAlpha.max}
-              step={PARTICLE_LIMITS.baseAlpha.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("baseAlpha", v, 2)}
-            />
-            <SliderRow
-              label="Alpha Range"
-              value={draft.alphaRange}
-              displayValue={draft.alphaRange.toFixed(2)}
-              minimumValue={PARTICLE_LIMITS.alphaRange.min}
-              maximumValue={PARTICLE_LIMITS.alphaRange.max}
-              step={PARTICLE_LIMITS.alphaRange.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("alphaRange", v, 2)}
-            />
-            <Text style={styles.helperNote}>
-              Sprite blur values re-bake the preview texture live and are baked
-              at launch after reload/publish.
-            </Text>
-            <SliderRow
-              label="Halo Blur"
-              value={draft.haloBlur}
-              displayValue={`${draft.haloBlur.toFixed(1)}px`}
-              minimumValue={PARTICLE_LIMITS.haloBlur.min}
-              maximumValue={PARTICLE_LIMITS.haloBlur.max}
-              step={PARTICLE_LIMITS.haloBlur.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("haloBlur", v, 1)}
-            />
-            <SliderRow
-              label="Crystal Blur"
-              value={draft.crystalBlur}
-              displayValue={`${draft.crystalBlur.toFixed(2)}px`}
-              minimumValue={PARTICLE_LIMITS.crystalBlur.min}
-              maximumValue={PARTICLE_LIMITS.crystalBlur.max}
-              step={PARTICLE_LIMITS.crystalBlur.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("crystalBlur", v, 2)}
-            />
-          </View>
-
-          {/* Particle Colors */}
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Particle Colors</Text>
-            <View style={styles.swatchRow}>
-              {ACCENT_SWATCHES.map((swatch) => (
-                <TouchableOpacity
-                  key={swatch}
-                  onPress={() => applyAccentSwatch(swatch)}
-                  style={[
-                    styles.quickSwatch,
-                    { backgroundColor: swatch },
-                    accentHex.toLowerCase() === swatch.toLowerCase() &&
-                      styles.quickSwatchSelected,
-                  ]}
-                  accessibilityLabel={`Set accent color ${swatch}`}
-                />
-              ))}
-            </View>
-
-            <HexColorField
-              label="Primary Color"
-              value={colorDrafts.primary}
-              previewColor={primaryHex}
-              onChangeText={(text) => updateColorField("primary", text)}
-            />
-            <HexColorField
-              label="Secondary Color"
-              value={colorDrafts.secondary}
-              previewColor={secondaryHex}
-              onChangeText={(text) => updateColorField("secondary", text)}
-            />
-            <HexColorField
-              label="Accent Color"
-              value={colorDrafts.accent}
-              previewColor={accentHex}
-              onChangeText={(text) => updateColorField("accent", text)}
-            />
-            <SliderRow
-              label="Accent Mix"
-              value={draft.accentMix}
-              displayValue={draft.accentMix.toFixed(2)}
-              minimumValue={PARTICLE_LIMITS.accentMix.min}
-              maximumValue={PARTICLE_LIMITS.accentMix.max}
-              step={PARTICLE_LIMITS.accentMix.step}
-              accentColor={accentHex}
-              onValueChange={(v) => updateNumberField("accentMix", v, 2)}
-            />
-          </View>
-
-          {/* Sprite Preview Sandbox (preview-only Skia JSX) */}
-          <View style={styles.card}>
-            <TouchableOpacity
-              onPress={() => setShowSpriteSandbox((prev) => !prev)}
-              style={styles.spriteHeaderRow}
-              activeOpacity={0.8}
+        <Activity mode={activeTab === "animate" ? "visible" : "hidden"}>
+          <View style={styles.flex}>
+            <ScrollView
+              style={styles.flex}
+              contentContainerStyle={styles.scrollContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
             >
-              <View style={styles.spriteHeaderLeft}>
-                <Text style={styles.sectionTitle}>Sprite Preview Sandbox</Text>
-                <View style={styles.valuePill}>
-                  <Text style={[styles.valuePillText, { color: accentHex }]}>
-                    {enabledSpriteCount} active
-                  </Text>
-                </View>
-              </View>
-              <Ionicons
-                name={showSpriteSandbox ? "chevron-up" : "chevron-down"}
-                size={18}
-                color="#94a3b8"
-              />
-            </TouchableOpacity>
-
-            <Text style={styles.helperNote}>
-              Edits here drive the live preview immediately without hot reload.
-              Copy particleSprites.tsx below or enable &quot;Include Sprite
-              Cells&quot; in Publish to update it via GitHub Dispatch.
-            </Text>
-
-            {showSpriteSandbox && (
-              <View style={styles.spriteSectionBody}>
-                {/* Zoomed cell strip */}
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.spriteStrip}
-                >
-                  {spriteCells.map((cell, idx) => {
-                    const parsed = spriteParse.cells[idx];
-                    const selected = cell.id === selectedSprite?.id;
-                    const hasError = Boolean(parsed?.error);
-                    return (
-                      <TouchableOpacity
-                        key={cell.id}
-                        onPress={() => setSelectedSpriteId(cell.id)}
-                        style={[
-                          styles.spriteThumbCard,
-                          selected && { borderColor: accentHex },
-                          hasError && styles.spriteThumbError,
-                          !cell.enabled && styles.spriteThumbDisabled,
-                        ]}
-                      >
-                        <View style={styles.spriteThumbCanvasWrap}>
-                          {parsed?.element ? (
-                            <Canvas
-                              style={{
-                                width: SPRITE_SIZE,
-                                height: SPRITE_SIZE,
-                              }}
-                            >
-                              {parsed.element}
-                            </Canvas>
-                          ) : (
-                            <Ionicons
-                              name="alert-circle-outline"
-                              size={24}
-                              color="#f87171"
-                            />
-                          )}
-                        </View>
-                        <Text numberOfLines={1} style={styles.spriteThumbName}>
-                          {cell.name.trim() || `Cell ${idx}`}
-                        </Text>
-                        <Text style={styles.spriteThumbMeta}>
-                          {!cell.enabled
-                            ? "Hidden"
-                            : hasError
-                              ? "Error"
-                              : `Cell ${idx}`}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-
-                {/* Add sprite template chips */}
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.presetRow}
-                >
-                  {SPRITE_TEMPLATES.map((tpl) => (
+              {/* Presets */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.presetRow}
+              >
+                {PRESETS.map((preset, idx) => {
+                  const selected = activePresetId === preset.id;
+                  return (
                     <TouchableOpacity
-                      key={tpl.id}
-                      onPress={() => addSpriteCell(tpl.name, tpl.code)}
-                      style={styles.spriteChip}
+                      key={`${preset.id}-${idx}`}
+                      onPress={() => selectPreset(preset)}
+                      style={[
+                        styles.presetChip,
+                        selected && { borderColor: preset.dotColor },
+                      ]}
                     >
-                      <Text style={styles.spriteChipText}>{tpl.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                  <TouchableOpacity
-                    onPress={() =>
-                      addSpriteCell(
-                        `Custom ${spriteCells.length + 1}`,
-                        `<Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={10} color="#FFFFFF" />`,
-                      )
-                    }
-                    style={styles.spriteChip}
-                  >
-                    <Text style={styles.spriteChipText}>+ Blank</Text>
-                  </TouchableOpacity>
-                </ScrollView>
-
-                {selectedSprite && (
-                  <View style={styles.spriteEditorBox}>
-                    <View style={styles.spriteMetaRow}>
-                      <TextInput
-                        style={[styles.textInput, styles.flex]}
-                        value={selectedSprite.name}
-                        onChangeText={(name) => updateSelectedSprite({ name })}
-                        placeholder="Sprite name"
-                        placeholderTextColor="#64748b"
+                      <View
+                        style={[
+                          styles.presetDot,
+                          { backgroundColor: preset.dotColor },
+                        ]}
                       />
-                      <TouchableOpacity
-                        onPress={() =>
-                          updateSelectedSprite({
-                            enabled: !selectedSprite.enabled,
-                          })
-                        }
-                        style={[
-                          styles.spriteIconBtn,
-                          selectedSprite.enabled && {
-                            borderColor: accentHex,
-                          },
-                        ]}
-                        accessibilityLabel={
-                          selectedSprite.enabled
-                            ? "Hide sprite cell"
-                            : "Show sprite cell"
-                        }
-                      >
-                        <Ionicons
-                          name={
-                            selectedSprite.enabled
-                              ? "eye-outline"
-                              : "eye-off-outline"
-                          }
-                          size={16}
-                          color={selectedSprite.enabled ? accentHex : "#64748b"}
-                        />
-                      </TouchableOpacity>
-                    </View>
+                      <Text style={styles.presetChipText}>{preset.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
 
-                    <View style={styles.spriteToolRow}>
+              {/* Motion & Blending Modes */}
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Behavior & Blending</Text>
+                <ChipSelector
+                  label="Motion Mode"
+                  options={MOTION_MODES}
+                  value={currentMotion.mode}
+                  accentColor={accentHex}
+                  onSelect={(mode) => updateMotionField("mode", mode)}
+                />
+                <ChipSelector
+                  label="Twinkle Curve"
+                  options={TWINKLE_CURVES}
+                  value={currentFade.twinkleCurve}
+                  accentColor={accentHex}
+                  onSelect={(twinkleCurve) =>
+                    updateFadeField("twinkleCurve", twinkleCurve)
+                  }
+                />
+                <ChipSelector
+                  label="Tint Mode"
+                  options={ATLAS_TINT_MODES}
+                  value={draft.tintMode ?? "modulate"}
+                  accentColor={accentHex}
+                  onSelect={(tintMode) => {
+                    setActivePresetId("");
+                    setDraft((prev) => ({ ...prev, tintMode }));
+                  }}
+                />
+                <ChipSelector
+                  label="Atlas Blend Mode"
+                  options={ATLAS_BLEND_MODES}
+                  value={draft.blendMode ?? "srcOver"}
+                  accentColor={accentHex}
+                  onSelect={(blendMode) => {
+                    setActivePresetId("");
+                    setDraft((prev) => ({ ...prev, blendMode }));
+                  }}
+                />
+              </View>
+
+              {/* Motion & Density */}
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Motion & Density</Text>
+                <SliderRow
+                  label="Count"
+                  value={draft.count}
+                  displayValue={String(draft.count)}
+                  minimumValue={PARTICLE_LIMITS.count.min}
+                  maximumValue={PARTICLE_LIMITS.count.max}
+                  step={PARTICLE_LIMITS.count.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("count", v, 0)}
+                />
+                <SliderRow
+                  label="Speed"
+                  value={draft.speed}
+                  displayValue={`${draft.speed.toFixed(2)}×`}
+                  minimumValue={PARTICLE_LIMITS.speed.min}
+                  maximumValue={PARTICLE_LIMITS.speed.max}
+                  step={PARTICLE_LIMITS.speed.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("speed", v, 2)}
+                />
+                <SliderRow
+                  label="Base Fall Speed (negative rises)"
+                  value={draft.baseSpeedPx}
+                  displayValue={`${draft.baseSpeedPx} px/s`}
+                  minimumValue={PARTICLE_LIMITS.baseSpeedPx.min}
+                  maximumValue={PARTICLE_LIMITS.baseSpeedPx.max}
+                  step={PARTICLE_LIMITS.baseSpeedPx.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("baseSpeedPx", v, 0)}
+                />
+                <SliderRow
+                  label="Wind Drift (X)"
+                  value={draft.driftXPx}
+                  displayValue={`${draft.driftXPx} px/s`}
+                  minimumValue={PARTICLE_LIMITS.driftXPx.min}
+                  maximumValue={PARTICLE_LIMITS.driftXPx.max}
+                  step={PARTICLE_LIMITS.driftXPx.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("driftXPx", v, 0)}
+                />
+                <SliderRow
+                  label="Sway Frequency"
+                  value={draft.swayFrequency}
+                  displayValue={draft.swayFrequency.toFixed(2)}
+                  minimumValue={PARTICLE_LIMITS.swayFrequency.min}
+                  maximumValue={PARTICLE_LIMITS.swayFrequency.max}
+                  step={PARTICLE_LIMITS.swayFrequency.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("swayFrequency", v, 2)}
+                />
+                <SliderRow
+                  label="Spin Factor"
+                  value={draft.rotateFactor}
+                  displayValue={draft.rotateFactor.toFixed(2)}
+                  minimumValue={PARTICLE_LIMITS.rotateFactor.min}
+                  maximumValue={PARTICLE_LIMITS.rotateFactor.max}
+                  step={PARTICLE_LIMITS.rotateFactor.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("rotateFactor", v, 2)}
+                />
+              </View>
+
+              {/* Scale, Opacity & Blur */}
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Scale, Opacity & Blur</Text>
+                <SliderRow
+                  label="Base Scale"
+                  value={draft.baseScale}
+                  displayValue={draft.baseScale.toFixed(2)}
+                  minimumValue={PARTICLE_LIMITS.baseScale.min}
+                  maximumValue={PARTICLE_LIMITS.baseScale.max}
+                  step={PARTICLE_LIMITS.baseScale.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("baseScale", v, 2)}
+                />
+                <SliderRow
+                  label="Scale Range"
+                  value={draft.scaleRange}
+                  displayValue={draft.scaleRange.toFixed(2)}
+                  minimumValue={PARTICLE_LIMITS.scaleRange.min}
+                  maximumValue={PARTICLE_LIMITS.scaleRange.max}
+                  step={PARTICLE_LIMITS.scaleRange.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("scaleRange", v, 2)}
+                />
+                <SliderRow
+                  label="Base Alpha"
+                  value={draft.baseAlpha}
+                  displayValue={draft.baseAlpha.toFixed(2)}
+                  minimumValue={PARTICLE_LIMITS.baseAlpha.min}
+                  maximumValue={PARTICLE_LIMITS.baseAlpha.max}
+                  step={PARTICLE_LIMITS.baseAlpha.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("baseAlpha", v, 2)}
+                />
+                <SliderRow
+                  label="Alpha Range"
+                  value={draft.alphaRange}
+                  displayValue={draft.alphaRange.toFixed(2)}
+                  minimumValue={PARTICLE_LIMITS.alphaRange.min}
+                  maximumValue={PARTICLE_LIMITS.alphaRange.max}
+                  step={PARTICLE_LIMITS.alphaRange.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("alphaRange", v, 2)}
+                />
+                <SliderRow
+                  label="Halo Blur"
+                  value={draft.haloBlur}
+                  displayValue={`${draft.haloBlur.toFixed(1)}px`}
+                  minimumValue={PARTICLE_LIMITS.haloBlur.min}
+                  maximumValue={PARTICLE_LIMITS.haloBlur.max}
+                  step={PARTICLE_LIMITS.haloBlur.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("haloBlur", v, 1)}
+                />
+                <SliderRow
+                  label="Crystal Blur"
+                  value={draft.crystalBlur}
+                  displayValue={`${draft.crystalBlur.toFixed(2)}px`}
+                  minimumValue={PARTICLE_LIMITS.crystalBlur.min}
+                  maximumValue={PARTICLE_LIMITS.crystalBlur.max}
+                  step={PARTICLE_LIMITS.crystalBlur.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("crystalBlur", v, 2)}
+                />
+              </View>
+
+              {/* Collapsible Advanced Physics (previously hardcoded constants) */}
+              <View style={styles.card}>
+                <TouchableOpacity
+                  onPress={() => setShowAdvancedPhysics((p) => !p)}
+                  style={styles.spriteHeaderRow}
+                >
+                  <Text style={styles.sectionTitle}>Advanced Physics</Text>
+                  <Ionicons
+                    name={showAdvancedPhysics ? "chevron-up" : "chevron-down"}
+                    size={18}
+                    color="#94a3b8"
+                  />
+                </TouchableOpacity>
+                <Text style={styles.helperNote}>
+                  Full control over margin, wind gusts, breathing pulse, sway
+                  ranges, bobbing, and twinkle envelope.
+                </Text>
+
+                {showAdvancedPhysics && (
+                  <View style={styles.advancedBody}>
+                    <SliderRow
+                      label="Screen Margin"
+                      value={draft.particleMargin ?? 48}
+                      displayValue={`${Math.round(draft.particleMargin ?? 48)}px`}
+                      minimumValue={PARTICLE_LIMITS.particleMargin.min}
+                      maximumValue={PARTICLE_LIMITS.particleMargin.max}
+                      step={PARTICLE_LIMITS.particleMargin.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateNumberField("particleMargin", v, 0)
+                      }
+                    />
+                    <SliderRow
+                      label="Max Sway Amplitude"
+                      value={currentMotion.swayAmpRange[1]}
+                      displayValue={`${Math.round(currentMotion.swayAmpRange[1])}px`}
+                      minimumValue={PARTICLE_LIMITS.swayAmp.min}
+                      maximumValue={PARTICLE_LIMITS.swayAmp.max}
+                      step={PARTICLE_LIMITS.swayAmp.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateMotionField("swayAmpRange", [
+                          Math.min(currentMotion.swayAmpRange[0], v),
+                          Math.round(v),
+                        ])
+                      }
+                    />
+                    <SliderRow
+                      label="Vertical Bob Amp"
+                      value={currentMotion.verticalBobAmp}
+                      displayValue={`${Math.round(currentMotion.verticalBobAmp)}px`}
+                      minimumValue={PARTICLE_LIMITS.verticalBobAmp.min}
+                      maximumValue={PARTICLE_LIMITS.verticalBobAmp.max}
+                      step={PARTICLE_LIMITS.verticalBobAmp.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateMotionField("verticalBobAmp", Math.round(v))
+                      }
+                    />
+                    <SliderRow
+                      label="Wind Gust Strength"
+                      value={currentMotion.windGustAmp}
+                      displayValue={`${Math.round(currentMotion.windGustAmp)} px/s`}
+                      minimumValue={PARTICLE_LIMITS.windGustAmp.min}
+                      maximumValue={PARTICLE_LIMITS.windGustAmp.max}
+                      step={PARTICLE_LIMITS.windGustAmp.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateMotionField("windGustAmp", Math.round(v))
+                      }
+                    />
+                    <SliderRow
+                      label="Wind Gust Freq"
+                      value={currentMotion.windGustFreq}
+                      displayValue={currentMotion.windGustFreq.toFixed(2)}
+                      minimumValue={PARTICLE_LIMITS.windGustFreq.min}
+                      maximumValue={PARTICLE_LIMITS.windGustFreq.max}
+                      step={PARTICLE_LIMITS.windGustFreq.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateMotionField("windGustFreq", Number(v.toFixed(2)))
+                      }
+                    />
+                    <SliderRow
+                      label="Scale Pulse Amp"
+                      value={currentMotion.scalePulseAmp}
+                      displayValue={currentMotion.scalePulseAmp.toFixed(2)}
+                      minimumValue={PARTICLE_LIMITS.scalePulseAmp.min}
+                      maximumValue={PARTICLE_LIMITS.scalePulseAmp.max}
+                      step={PARTICLE_LIMITS.scalePulseAmp.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateMotionField("scalePulseAmp", Number(v.toFixed(2)))
+                      }
+                    />
+                    <SliderRow
+                      label="Scale Pulse Freq"
+                      value={currentMotion.scalePulseFreq}
+                      displayValue={currentMotion.scalePulseFreq.toFixed(1)}
+                      minimumValue={PARTICLE_LIMITS.scalePulseFreq.min}
+                      maximumValue={PARTICLE_LIMITS.scalePulseFreq.max}
+                      step={PARTICLE_LIMITS.scalePulseFreq.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateMotionField("scalePulseFreq", Number(v.toFixed(1)))
+                      }
+                    />
+                    <SliderRow
+                      label="Twinkle Base"
+                      value={currentFade.twinkleBase}
+                      displayValue={currentFade.twinkleBase.toFixed(2)}
+                      minimumValue={PARTICLE_LIMITS.twinkleBase.min}
+                      maximumValue={PARTICLE_LIMITS.twinkleBase.max}
+                      step={PARTICLE_LIMITS.twinkleBase.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateFadeField("twinkleBase", Number(v.toFixed(2)))
+                      }
+                    />
+                    <SliderRow
+                      label="Twinkle Amplitude"
+                      value={currentFade.twinkleAmp}
+                      displayValue={currentFade.twinkleAmp.toFixed(2)}
+                      minimumValue={PARTICLE_LIMITS.twinkleAmp.min}
+                      maximumValue={PARTICLE_LIMITS.twinkleAmp.max}
+                      step={PARTICLE_LIMITS.twinkleAmp.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateFadeField("twinkleAmp", Number(v.toFixed(2)))
+                      }
+                    />
+                    <SliderRow
+                      label="Twinkle Frequency"
+                      value={currentFade.twinkleFreq}
+                      displayValue={currentFade.twinkleFreq.toFixed(1)}
+                      minimumValue={PARTICLE_LIMITS.twinkleFreq.min}
+                      maximumValue={PARTICLE_LIMITS.twinkleFreq.max}
+                      step={PARTICLE_LIMITS.twinkleFreq.step}
+                      accentColor={accentHex}
+                      onValueChange={(v) =>
+                        updateFadeField("twinkleFreq", Number(v.toFixed(1)))
+                      }
+                    />
+                  </View>
+                )}
+              </View>
+
+              {/* Particle Colors */}
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Particle Colors</Text>
+                <View style={styles.swatchRow}>
+                  {ACCENT_SWATCHES.map((swatch) => (
+                    <TouchableOpacity
+                      key={swatch}
+                      onPress={() => applyAccentSwatch(swatch)}
+                      style={[
+                        styles.quickSwatch,
+                        { backgroundColor: swatch },
+                        accentHex.toLowerCase() === swatch.toLowerCase() &&
+                          styles.quickSwatchSelected,
+                      ]}
+                      accessibilityLabel={`Set accent color ${swatch}`}
+                    />
+                  ))}
+                </View>
+
+                <HexColorField
+                  label="Primary Color"
+                  value={colorDrafts.primary}
+                  previewColor={primaryHex}
+                  onChangeText={(text) => updateColorField("primary", text)}
+                />
+                <HexColorField
+                  label="Secondary Color"
+                  value={colorDrafts.secondary}
+                  previewColor={secondaryHex}
+                  onChangeText={(text) => updateColorField("secondary", text)}
+                />
+                <HexColorField
+                  label="Accent Color"
+                  value={colorDrafts.accent}
+                  previewColor={accentHex}
+                  onChangeText={(text) => updateColorField("accent", text)}
+                />
+                <SliderRow
+                  label="Accent Mix"
+                  value={draft.accentMix}
+                  displayValue={draft.accentMix.toFixed(2)}
+                  minimumValue={PARTICLE_LIMITS.accentMix.min}
+                  maximumValue={PARTICLE_LIMITS.accentMix.max}
+                  step={PARTICLE_LIMITS.accentMix.step}
+                  accentColor={accentHex}
+                  onValueChange={(v) => updateNumberField("accentMix", v, 2)}
+                />
+              </View>
+
+              {/* Header Gradient */}
+              <View style={styles.card}>
+                <View style={styles.spriteHeaderRow}>
+                  <View style={styles.spriteHeaderLeft}>
+                    <Text style={styles.sectionTitle}>Header Gradient</Text>
+                    <View style={styles.valuePill}>
+                      <Text style={[styles.valuePillText, { color: accentHex }]}>
+                        {headerGradient.length} stops
+                      </Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity
+                    onPress={addGradientStop}
+                    disabled={
+                      headerGradient.length >= HEADER_GRADIENT_LIMITS.maxStops
+                    }
+                    style={[
+                      styles.spriteSmallBtn,
+                      { borderColor: accentHex },
+                      headerGradient.length >= HEADER_GRADIENT_LIMITS.maxStops &&
+                        styles.spriteSmallBtnDisabled,
+                    ]}
+                  >
+                    <Ionicons name="add" size={14} color={accentHex} />
+                    <Text
+                      style={[styles.spriteSmallBtnText, { color: accentHex }]}
+                    >
+                      Add Stop
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={styles.gradientPreviewBar}>
+                  <LinearGradient
+                    colors={headerGradient as [string, string, ...string[]]}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </View>
+                {headerGradient.map((stopColor, idx) => (
+                  <View
+                    key={`grad-stop-${idx}`}
+                    style={styles.gradientStopRow}
+                  >
+                    <View style={styles.flex}>
+                      <HexColorField
+                        label={`Stop ${idx + 1}`}
+                        value={gradientDrafts[idx] ?? stopColor}
+                        previewColor={stopColor}
+                        onChangeText={(text) => updateGradientStop(idx, text)}
+                      />
+                    </View>
+                    <View style={styles.gradientStopActions}>
                       <TouchableOpacity
-                        onPress={() => moveSelectedSprite(-1)}
-                        disabled={selectedSpriteIndex <= 0}
+                        onPress={() => moveGradientStop(idx, -1)}
+                        disabled={idx === 0}
                         style={[
-                          styles.spriteSmallBtn,
-                          selectedSpriteIndex <= 0 &&
+                          styles.gradientIconBtn,
+                          idx === 0 && styles.spriteSmallBtnDisabled,
+                        ]}
+                      >
+                        <Ionicons name="arrow-up" size={14} color="#cbd5e1" />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => moveGradientStop(idx, 1)}
+                        disabled={idx === headerGradient.length - 1}
+                        style={[
+                          styles.gradientIconBtn,
+                          idx === headerGradient.length - 1 &&
                             styles.spriteSmallBtnDisabled,
                         ]}
                       >
-                        <Ionicons
-                          name="arrow-back"
-                          size={14}
-                          color="#cbd5e1"
-                        />
+                        <Ionicons name="arrow-down" size={14} color="#cbd5e1" />
                       </TouchableOpacity>
                       <TouchableOpacity
-                        onPress={() => moveSelectedSprite(1)}
-                        disabled={selectedSpriteIndex >= spriteCells.length - 1}
+                        onPress={() => removeGradientStop(idx)}
+                        disabled={
+                          headerGradient.length <=
+                          HEADER_GRADIENT_LIMITS.minStops
+                        }
                         style={[
-                          styles.spriteSmallBtn,
-                          selectedSpriteIndex >= spriteCells.length - 1 &&
+                          styles.gradientIconBtn,
+                          styles.spriteDeleteBtn,
+                          headerGradient.length <=
+                            HEADER_GRADIENT_LIMITS.minStops &&
                             styles.spriteSmallBtnDisabled,
                         ]}
-                      >
-                        <Ionicons
-                          name="arrow-forward"
-                          size={14}
-                          color="#cbd5e1"
-                        />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={duplicateSelectedSprite}
-                        style={styles.spriteSmallBtn}
-                      >
-                        <Ionicons
-                          name="duplicate-outline"
-                          size={14}
-                          color="#cbd5e1"
-                        />
-                        <Text style={styles.spriteSmallBtnText}>Duplicate</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={removeSelectedSprite}
-                        style={[styles.spriteSmallBtn, styles.spriteDeleteBtn]}
                       >
                         <Ionicons
                           name="trash-outline"
                           size={14}
                           color="#fca5a5"
                         />
-                        <Text style={styles.spriteDeleteBtnText}>Remove</Text>
                       </TouchableOpacity>
                     </View>
-
-                    <Text style={styles.inputLabel}>
-                      Cell {selectedSpriteIndex} Skia JSX (64×64)
-                    </Text>
-                    <TextInput
-                      style={styles.spriteCodeInput}
-                      value={selectedSprite.code}
-                      onChangeText={(code) => updateSelectedSprite({ code })}
-                      multiline
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      spellCheck={false}
-                      textAlignVertical="top"
-                      placeholder='<Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={10} color="#FFFFFF" />'
-                      placeholderTextColor="#64748b"
-                    />
-
-                    {selectedParsedSprite?.error ? (
-                      <View style={[styles.statusBanner, styles.statusError]}>
-                        <Ionicons
-                          name="alert-circle-outline"
-                          size={16}
-                          color="#f87171"
-                        />
-                        <Text
-                          style={[
-                            styles.statusText,
-                            styles.flex,
-                            { color: "#fca5a5" },
-                          ]}
-                        >
-                          {selectedParsedSprite.error} (keeping last valid
-                          preview)
-                        </Text>
-                      </View>
-                    ) : null}
-
-                    <Text style={styles.helperNote}>
-                      Tags: Group, Circle, Path, Rect, RoundedRect, Line,
-                      RadialGradient, LinearGradient, BlurMask. Vars:{" "}
-                      SPRITE_SIZE, SPRITE_HALF, haloBlur, crystalBlur, vec(x,y).
-                    </Text>
                   </View>
-                )}
+                ))}
+              </View>
 
+              {/* Export Constants */}
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Export Constants</Text>
                 <View style={styles.actionRow}>
                   <TouchableOpacity
-                    onPress={handleCopySpriteCell}
-                    style={styles.resetBtn}
-                  >
-                    <Ionicons name="copy-outline" size={15} color="#cbd5e1" />
-                    <Text style={styles.resetBtnText}>Copy Cell</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={handleCopySpritesFile}
+                    onPress={handleCopyCode}
                     style={[
                       styles.secondaryActionBtn,
                       { borderColor: accentHex },
                     ]}
                   >
-                    <Ionicons name="code-slash-outline" size={15} color={accentHex} />
+                    <Ionicons name="copy-outline" size={16} color={accentHex} />
                     <Text
                       style={[styles.secondaryActionText, { color: accentHex }]}
                     >
-                      Copy Sprites TSX
+                      Copy TS
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={handleReset} style={styles.resetBtn}>
+                    <Ionicons name="refresh-outline" size={16} color="#cbd5e1" />
+                    <Text style={styles.resetBtnText}>Reset</Text>
+                  </TouchableOpacity>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setShowCode((prev) => !prev)}
+                  style={styles.codeToggleBtn}
+                >
+                  <Text style={styles.codeToggleText}>
+                    {showCode
+                      ? "Hide seasonalParticles.ts"
+                      : "Inspect seasonalParticles.ts"}
+                  </Text>
+                  <Ionicons
+                    name={showCode ? "chevron-up" : "chevron-down"}
+                    size={16}
+                    color="#94a3b8"
+                  />
+                </TouchableOpacity>
+                {showCode && (
+                  <View style={styles.codeBox}>
+                    <Text selectable style={styles.codeText}>
+                      {generatedCode}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </ScrollView>
+          </View>
+        </Activity>
+
+        <Activity mode={activeTab === "sprites" ? "visible" : "hidden"}>
+          <View style={styles.flex}>
+            <ScrollView
+              style={styles.flex}
+              contentContainerStyle={styles.scrollContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Mode Switcher: Sandbox vs Full-File AI Rewrite */}
+              <View style={styles.card}>
+                <View style={styles.subModeRow}>
+                  <TouchableOpacity
+                    onPress={() => setSpriteEditorMode("sandbox")}
+                    style={[
+                      styles.subModeBtn,
+                      spriteEditorMode === "sandbox" && {
+                        borderColor: accentHex,
+                        backgroundColor: "rgba(255,255,255,0.08)",
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.subModeText,
+                        spriteEditorMode === "sandbox" && { color: "#FFFFFF" },
+                      ]}
+                    >
+                      Sandbox Cells
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setSpriteEditorMode("full_files")}
+                    style={[
+                      styles.subModeBtn,
+                      spriteEditorMode === "full_files" && {
+                        borderColor: accentHex,
+                        backgroundColor: "rgba(255,255,255,0.08)",
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.subModeText,
+                        spriteEditorMode === "full_files" && {
+                          color: "#FFFFFF",
+                        },
+                      ]}
+                    >
+                      AI Full-File Rewrite
                     </Text>
                   </TouchableOpacity>
                 </View>
 
-                <TouchableOpacity
-                  onPress={handleResetSprites}
-                  style={styles.spriteResetLink}
-                >
-                  <Ionicons name="refresh-outline" size={14} color="#94a3b8" />
-                  <Text style={styles.spriteResetLinkText}>
-                    Reset preview sprites to defaults
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-
-          {/* Header Gradient (SEASONAL_THEMES.gradient) */}
-          <View style={styles.card}>
-            <View style={styles.spriteHeaderRow}>
-              <View style={styles.spriteHeaderLeft}>
-                <Text style={styles.sectionTitle}>Header Gradient</Text>
-                <View style={styles.valuePill}>
-                  <Text style={[styles.valuePillText, { color: accentHex }]}>
-                    {headerGradient.length} stops
-                  </Text>
+                <View style={styles.actionRow}>
+                  <TouchableOpacity
+                    onPress={() => handleCopyAiPrompt("sandbox")}
+                    style={styles.resetBtn}
+                  >
+                    <Ionicons
+                      name="sparkles-outline"
+                      size={14}
+                      color="#cbd5e1"
+                    />
+                    <Text style={styles.resetBtnText}>Cell Prompt</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => handleCopyAiPrompt("full_files")}
+                    style={[
+                      styles.secondaryActionBtn,
+                      { borderColor: accentHex },
+                    ]}
+                  >
+                    <Ionicons
+                      name="sparkles-outline"
+                      size={14}
+                      color={accentHex}
+                    />
+                    <Text
+                      style={[styles.secondaryActionText, { color: accentHex }]}
+                    >
+                      Full-File Prompt
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
+
+              {spriteEditorMode === "sandbox" ? (
+                <View style={styles.card}>
+                  <View style={styles.spriteHeaderRow}>
+                    <View style={styles.spriteHeaderLeft}>
+                      <Text style={styles.sectionTitle}>Sprite Cells</Text>
+                      <View style={styles.valuePill}>
+                        <Text
+                          style={[styles.valuePillText, { color: accentHex }]}
+                        >
+                          {enabledSpriteCount} active
+                        </Text>
+                      </View>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => setTintThumbPreview((p) => !p)}
+                      style={[
+                        styles.spriteSmallBtn,
+                        tintThumbPreview && { borderColor: accentHex },
+                      ]}
+                    >
+                      <Ionicons
+                        name="color-palette-outline"
+                        size={14}
+                        color={tintThumbPreview ? accentHex : "#94a3b8"}
+                      />
+                      <Text
+                        style={[
+                          styles.spriteSmallBtnText,
+                          tintThumbPreview && { color: accentHex },
+                        ]}
+                      >
+                        Tint
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <ChipSelector
+                    label="Cell Resolution"
+                    options={ALLOWED_SPRITE_SIZES}
+                    value={resolvedSpriteSize}
+                    accentColor={accentHex}
+                    formatLabel={(s) => `${s}×${s}`}
+                    onSelect={(spriteSize) => {
+                      setActivePresetId("");
+                      setDraft((prev) => ({ ...prev, spriteSize }));
+                    }}
+                  />
+
+                  {/* Zoomed cell strip */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.spriteStrip}
+                  >
+                    {spriteCells.map((cell, idx) => {
+                      const parsed = spriteParse.cells[idx];
+                      const selected = cell.id === selectedSprite?.id;
+                      const hasError = Boolean(parsed?.error);
+                      const thumbScale = 64 / resolvedSpriteSize;
+                      return (
+                        <TouchableOpacity
+                          key={cell.id}
+                          onPress={() => setSelectedSpriteId(cell.id)}
+                          style={[
+                            styles.spriteThumbCard,
+                            selected && { borderColor: accentHex },
+                            hasError && styles.spriteThumbError,
+                            !cell.enabled && styles.spriteThumbDisabled,
+                          ]}
+                        >
+                          <View style={styles.spriteThumbCanvasWrap}>
+                            {parsed?.element ? (
+                              <Canvas style={{ width: 64, height: 64 }}>
+                                <Group transform={[{ scale: thumbScale }]}>
+                                  {parsed.element}
+                                  {tintThumbPreview &&
+                                    draft.tintMode !== "preserveColor" && (
+                                      <Rect
+                                        x={0}
+                                        y={0}
+                                        width={resolvedSpriteSize}
+                                        height={resolvedSpriteSize}
+                                        color={accentHex}
+                                        blendMode="modulate"
+                                      />
+                                    )}
+                                </Group>
+                              </Canvas>
+                            ) : (
+                              <Ionicons
+                                name="alert-circle-outline"
+                                size={24}
+                                color="#f87171"
+                              />
+                            )}
+                          </View>
+                          <Text numberOfLines={1} style={styles.spriteThumbName}>
+                            {cell.name.trim() || `Cell ${idx}`}
+                          </Text>
+                          <Text style={styles.spriteThumbMeta}>
+                            {!cell.enabled
+                              ? "Hidden"
+                              : hasError
+                                ? "Error"
+                                : `w${cell.weight ?? 1} · Cell ${idx}`}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {/* Template chips */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.presetRow}
+                  >
+                    {SPRITE_TEMPLATES.map((tpl) => (
+                      <TouchableOpacity
+                        key={tpl.id}
+                        onPress={() => addSpriteCell(tpl.name, tpl.code)}
+                        style={styles.spriteChip}
+                      >
+                        <Text style={styles.spriteChipText}>{tpl.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                    <TouchableOpacity
+                      onPress={() =>
+                        addSpriteCell(
+                          `Custom ${spriteCells.length + 1}`,
+                          `<Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={10} color="#FFFFFF" />`,
+                        )
+                      }
+                      style={styles.spriteChip}
+                    >
+                      <Text style={styles.spriteChipText}>+ Blank</Text>
+                    </TouchableOpacity>
+                  </ScrollView>
+
+                  {selectedSprite && (
+                    <View style={styles.spriteEditorBox}>
+                      <View style={styles.spriteMetaRow}>
+                        <TextInput
+                          style={[styles.textInput, styles.flex]}
+                          value={selectedSprite.name}
+                          onChangeText={(name) => updateSelectedSprite({ name })}
+                          placeholder="Sprite name"
+                          placeholderTextColor="#64748b"
+                        />
+                        <TouchableOpacity
+                          onPress={() =>
+                            updateSelectedSprite({
+                              enabled: !selectedSprite.enabled,
+                            })
+                          }
+                          style={[
+                            styles.spriteIconBtn,
+                            selectedSprite.enabled && {
+                              borderColor: accentHex,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name={
+                              selectedSprite.enabled
+                                ? "eye-outline"
+                                : "eye-off-outline"
+                            }
+                            size={16}
+                            color={
+                              selectedSprite.enabled ? accentHex : "#64748b"
+                            }
+                          />
+                        </TouchableOpacity>
+                      </View>
+
+                      <View style={styles.spriteToolRow}>
+                        <TouchableOpacity
+                          onPress={() => moveSelectedSprite(-1)}
+                          disabled={selectedSpriteIndex <= 0}
+                          style={[
+                            styles.spriteSmallBtn,
+                            selectedSpriteIndex <= 0 &&
+                              styles.spriteSmallBtnDisabled,
+                          ]}
+                        >
+                          <Ionicons
+                            name="arrow-back"
+                            size={14}
+                            color="#cbd5e1"
+                          />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => moveSelectedSprite(1)}
+                          disabled={
+                            selectedSpriteIndex >= spriteCells.length - 1
+                          }
+                          style={[
+                            styles.spriteSmallBtn,
+                            selectedSpriteIndex >= spriteCells.length - 1 &&
+                              styles.spriteSmallBtnDisabled,
+                          ]}
+                        >
+                          <Ionicons
+                            name="arrow-forward"
+                            size={14}
+                            color="#cbd5e1"
+                          />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={duplicateSelectedSprite}
+                          style={styles.spriteSmallBtn}
+                        >
+                          <Ionicons
+                            name="duplicate-outline"
+                            size={14}
+                            color="#cbd5e1"
+                          />
+                          <Text style={styles.spriteSmallBtnText}>
+                            Duplicate
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={removeSelectedSprite}
+                          style={[
+                            styles.spriteSmallBtn,
+                            styles.spriteDeleteBtn,
+                          ]}
+                        >
+                          <Ionicons
+                            name="trash-outline"
+                            size={14}
+                            color="#fca5a5"
+                          />
+                          <Text style={styles.spriteDeleteBtnText}>Remove</Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {/* Per-cell spawn weight / scale / spin multipliers */}
+                      <SliderRow
+                        label="Spawn Weight"
+                        value={selectedSprite.weight ?? 1}
+                        displayValue={(selectedSprite.weight ?? 1).toFixed(1)}
+                        minimumValue={0.1}
+                        maximumValue={10}
+                        step={0.1}
+                        accentColor={accentHex}
+                        onValueChange={(v) =>
+                          updateSelectedSprite({ weight: Number(v.toFixed(1)) })
+                        }
+                      />
+                      <SliderRow
+                        label="Cell Scale Multiplier"
+                        value={selectedSprite.scaleMult ?? 1}
+                        displayValue={`${(selectedSprite.scaleMult ?? 1).toFixed(2)}×`}
+                        minimumValue={0.2}
+                        maximumValue={2.5}
+                        step={0.05}
+                        accentColor={accentHex}
+                        onValueChange={(v) =>
+                          updateSelectedSprite({
+                            scaleMult: Number(v.toFixed(2)),
+                          })
+                        }
+                      />
+                      <SliderRow
+                        label="Cell Spin Multiplier (0 = upright)"
+                        value={selectedSprite.rotateMult ?? 1}
+                        displayValue={(selectedSprite.rotateMult ?? 1).toFixed(2)}
+                        minimumValue={-2}
+                        maximumValue={2}
+                        step={0.1}
+                        accentColor={accentHex}
+                        onValueChange={(v) =>
+                          updateSelectedSprite({
+                            rotateMult: Number(v.toFixed(2)),
+                          })
+                        }
+                      />
+
+                      <Text style={styles.inputLabel}>
+                        Cell {selectedSpriteIndex} Skia JSX (
+                        {resolvedSpriteSize}×{resolvedSpriteSize})
+                      </Text>
+                      <TextInput
+                        style={styles.spriteCodeInput}
+                        value={selectedSprite.code}
+                        onChangeText={(code) => updateSelectedSprite({ code })}
+                        multiline
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        textAlignVertical="top"
+                        placeholder='<Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={10} color="#FFFFFF" />'
+                        placeholderTextColor="#64748b"
+                      />
+
+                      {selectedParsedSprite?.error ? (
+                        <View style={[styles.statusBanner, styles.statusError]}>
+                          <Ionicons
+                            name="alert-circle-outline"
+                            size={16}
+                            color="#f87171"
+                          />
+                          <Text
+                            style={[
+                              styles.statusText,
+                              styles.flex,
+                              { color: "#fca5a5" },
+                            ]}
+                          >
+                            {selectedParsedSprite.error} (keeping last valid
+                            preview)
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      <Text style={styles.helperNote}>
+                        Supports: Group, Paint, Circle, Oval, Path, Rect,
+                        RoundedRect, Line, Radial/Linear/Sweep/ConicalGradient,
+                        BlurMask, Shadow, Dash/Corner/DiscretePathEffect. Vars:
+                        SPRITE_SIZE, SPRITE_HALF, haloBlur, crystalBlur,
+                        vec(x,y), polar(cx,cy,r,deg), Math.*.
+                      </Text>
+                    </View>
+                  )}
+
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      onPress={handleCopySpriteCell}
+                      style={styles.resetBtn}
+                    >
+                      <Ionicons name="copy-outline" size={15} color="#cbd5e1" />
+                      <Text style={styles.resetBtnText}>Copy Cell</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={handleCopySpritesFile}
+                      style={[
+                        styles.secondaryActionBtn,
+                        { borderColor: accentHex },
+                      ]}
+                    >
+                      <Ionicons
+                        name="code-slash-outline"
+                        size={15}
+                        color={accentHex}
+                      />
+                      <Text
+                        style={[
+                          styles.secondaryActionText,
+                          { color: accentHex },
+                        ]}
+                      >
+                        Copy Sprites TSX
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <TouchableOpacity
+                    onPress={handleResetSprites}
+                    style={styles.spriteResetLink}
+                  >
+                    <Ionicons
+                      name="refresh-outline"
+                      size={14}
+                      color="#94a3b8"
+                    />
+                    <Text style={styles.spriteResetLinkText}>
+                      Reset preview sprites to defaults
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View style={styles.card}>
+                  <View style={styles.spriteHeaderRow}>
+                    <Text style={styles.sectionTitle}>
+                      Full-File AI Rewrite
+                    </Text>
+                    <TouchableOpacity
+                      onPress={handleLoadCurrentIntoRaw}
+                      style={styles.spriteSmallBtn}
+                    >
+                      <Ionicons
+                        name="download-outline"
+                        size={14}
+                        color="#cbd5e1"
+                      />
+                      <Text style={styles.spriteSmallBtnText}>
+                        Seed Current
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.helperNote}>
+                    Paste complete TypeScript generated from the Full-File
+                    Prompt. Files are validated client-side and in CI (import
+                    allowlist, required exports, tsc --noEmit) before pushing or
+                    opening a PR.
+                  </Text>
+
+                  <Text style={styles.inputLabel}>
+                    client/src/constants/seasonalParticles.ts
+                  </Text>
+                  <TextInput
+                    style={styles.rawFileInput}
+                    value={rawParticlesInput}
+                    onChangeText={setRawParticlesInput}
+                    multiline
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    spellCheck={false}
+                    textAlignVertical="top"
+                    placeholder="Paste full seasonalParticles.ts (leave empty to skip)"
+                    placeholderTextColor="#64748b"
+                  />
+                  {rawParticlesValidation && (
+                    <View
+                      style={[
+                        styles.statusBanner,
+                        rawParticlesValidation.valid
+                          ? styles.statusSuccess
+                          : styles.statusError,
+                      ]}
+                    >
+                      <Ionicons
+                        name={
+                          rawParticlesValidation.valid
+                            ? "checkmark-circle-outline"
+                            : "alert-circle-outline"
+                        }
+                        size={16}
+                        color={
+                          rawParticlesValidation.valid ? "#4ade80" : "#f87171"
+                        }
+                      />
+                      <Text
+                        style={[
+                          styles.statusText,
+                          styles.flex,
+                          {
+                            color: rawParticlesValidation.valid
+                              ? "#86efac"
+                              : "#fca5a5",
+                          },
+                        ]}
+                      >
+                        {rawParticlesValidation.valid
+                          ? `Valid (${rawParticlesInput.length} chars)`
+                          : rawParticlesValidation.errors.join("\n")}
+                      </Text>
+                    </View>
+                  )}
+
+                  <Text style={styles.inputLabel}>
+                    client/src/constants/particleSprites.tsx
+                  </Text>
+                  <TextInput
+                    style={styles.rawFileInput}
+                    value={rawSpritesInput}
+                    onChangeText={setRawSpritesInput}
+                    multiline
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    spellCheck={false}
+                    textAlignVertical="top"
+                    placeholder="Paste full particleSprites.tsx (leave empty to skip)"
+                    placeholderTextColor="#64748b"
+                  />
+                  {rawSpritesValidation && (
+                    <View
+                      style={[
+                        styles.statusBanner,
+                        rawSpritesValidation.valid
+                          ? styles.statusSuccess
+                          : styles.statusError,
+                      ]}
+                    >
+                      <Ionicons
+                        name={
+                          rawSpritesValidation.valid
+                            ? "checkmark-circle-outline"
+                            : "alert-circle-outline"
+                        }
+                        size={16}
+                        color={
+                          rawSpritesValidation.valid ? "#4ade80" : "#f87171"
+                        }
+                      />
+                      <Text
+                        style={[
+                          styles.statusText,
+                          styles.flex,
+                          {
+                            color: rawSpritesValidation.valid
+                              ? "#86efac"
+                              : "#fca5a5",
+                          },
+                        ]}
+                      >
+                        {rawSpritesValidation.valid
+                          ? `Valid (${rawSpritesInput.length} chars)${rawSpritesValidation.warnings.length ? `\n${rawSpritesValidation.warnings.join("\n")}` : ""}`
+                          : rawSpritesValidation.errors.join("\n")}
+                      </Text>
+                    </View>
+                  )}
+
+                  <TouchableOpacity
+                    onPress={() => setShowPublishModal(true)}
+                    style={[styles.publishBtn, { backgroundColor: accentHex }]}
+                  >
+                    <Ionicons name="logo-github" size={18} color="#05080F" />
+                    <Text style={styles.publishBtnText}>
+                      Review & Rewrite on GitHub
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </Activity>
+      </KeyboardAvoidingView>
+
+      {/* GitHub Publish Modal */}
+      <Modal
+        visible={showPublishModal}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setShowPublishModal(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <View style={styles.publishHeaderRow}>
+                <Ionicons name="logo-github" size={20} color="#FFFFFF" />
+                <Text style={styles.sectionTitle}>Publish to GitHub</Text>
+              </View>
               <TouchableOpacity
-                onPress={addGradientStop}
-                disabled={
-                  headerGradient.length >= HEADER_GRADIENT_LIMITS.maxStops
-                }
-                style={[
-                  styles.spriteSmallBtn,
-                  { borderColor: accentHex },
-                  headerGradient.length >= HEADER_GRADIENT_LIMITS.maxStops &&
-                    styles.spriteSmallBtnDisabled,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Add gradient color stop"
+                onPress={() => setShowPublishModal(false)}
+                style={styles.iconCircleBtn}
               >
-                <Ionicons name="add" size={14} color={accentHex} />
-                <Text style={[styles.spriteSmallBtnText, { color: accentHex }]}>
-                  Add Stop
-                </Text>
+                <Ionicons name="close" size={18} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
-            <View style={styles.gradientPreviewBar}>
-              <LinearGradient
-                colors={headerGradient as [string, string, ...string[]]}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={StyleSheet.absoluteFill}
-              />
-            </View>
-            {headerGradient.map((stopColor, idx) => (
-              <View key={`grad-stop-${idx}`} style={styles.gradientStopRow}>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.modalBody}
+            >
+              <Text style={styles.helperNote}>
+                Active mode:{" "}
+                <Text style={{ color: accentHex, fontWeight: "700" }}>
+                  {activePublishMode === "raw_files"
+                    ? "Full-File AI Rewrite"
+                    : "Sandbox Config + Cells"}
+                </Text>
+              </Text>
+
+              <View style={styles.rowGap}>
                 <View style={styles.flex}>
-                  <HexColorField
-                    label={`Stop ${idx + 1}`}
-                    value={gradientDrafts[idx] ?? stopColor}
-                    previewColor={stopColor}
-                    onChangeText={(text) => updateGradientStop(idx, text)}
+                  <Text style={styles.inputLabel}>Owner</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={repoPrefs.owner}
+                    onChangeText={(v) => updateRepoField("owner", v)}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="octocat"
+                    placeholderTextColor="#64748b"
                   />
                 </View>
-                <View style={styles.gradientStopActions}>
-                  <TouchableOpacity
-                    onPress={() => moveGradientStop(idx, -1)}
-                    disabled={idx === 0}
-                    style={[
-                      styles.gradientIconBtn,
-                      idx === 0 && styles.spriteSmallBtnDisabled,
-                    ]}
-                    accessibilityLabel={`Move stop ${idx + 1} up`}
-                  >
-                    <Ionicons name="arrow-up" size={14} color="#cbd5e1" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => moveGradientStop(idx, 1)}
-                    disabled={idx === headerGradient.length - 1}
-                    style={[
-                      styles.gradientIconBtn,
-                      idx === headerGradient.length - 1 &&
-                        styles.spriteSmallBtnDisabled,
-                    ]}
-                    accessibilityLabel={`Move stop ${idx + 1} down`}
-                  >
-                    <Ionicons name="arrow-down" size={14} color="#cbd5e1" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => removeGradientStop(idx)}
-                    disabled={
-                      headerGradient.length <= HEADER_GRADIENT_LIMITS.minStops
-                    }
-                    style={[
-                      styles.gradientIconBtn,
-                      styles.spriteDeleteBtn,
-                      headerGradient.length <=
-                        HEADER_GRADIENT_LIMITS.minStops &&
-                        styles.spriteSmallBtnDisabled,
-                    ]}
-                    accessibilityLabel={`Remove stop ${idx + 1}`}
-                  >
-                    <Ionicons name="trash-outline" size={14} color="#fca5a5" />
-                  </TouchableOpacity>
+                <View style={styles.flex}>
+                  <Text style={styles.inputLabel}>Repository</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={repoPrefs.repo}
+                    onChangeText={(v) => updateRepoField("repo", v)}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="musicApp"
+                    placeholderTextColor="#64748b"
+                  />
                 </View>
               </View>
-            ))}
-          </View>
 
-          {/* Copy / Reset / Inspect Code */}
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Export Constants</Text>
-            <View style={styles.actionRow}>
-              <TouchableOpacity
-                onPress={handleCopyCode}
-                style={[styles.secondaryActionBtn, { borderColor: accentHex }]}
-              >
-                <Ionicons name="copy-outline" size={16} color={accentHex} />
-                <Text style={[styles.secondaryActionText, { color: accentHex }]}>
-                  Copy Code
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={handleReset} style={styles.resetBtn}>
-                <Ionicons name="refresh-outline" size={16} color="#cbd5e1" />
-                <Text style={styles.resetBtnText}>Reset</Text>
-              </TouchableOpacity>
-            </View>
-
-            <TouchableOpacity
-              onPress={() => setShowCode((prev) => !prev)}
-              style={styles.codeToggleBtn}
-            >
-              <Text style={styles.codeToggleText}>
-                {showCode
-                  ? "Hide seasonalParticles.ts"
-                  : "Inspect seasonalParticles.ts"}
-              </Text>
-              <Ionicons
-                name={showCode ? "chevron-up" : "chevron-down"}
-                size={16}
-                color="#94a3b8"
-              />
-            </TouchableOpacity>
-
-            {showCode && (
-              <View style={styles.codeBox}>
-                <Text selectable style={styles.codeText}>
-                  {generatedCode}
-                </Text>
+              <View style={styles.rowGap}>
+                <View style={styles.flex}>
+                  <Text style={styles.inputLabel}>Base Branch</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={repoPrefs.baseBranch}
+                    onChangeText={(v) => updateRepoField("baseBranch", v)}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="main"
+                    placeholderTextColor="#64748b"
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.inputLabel}>Event Type</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={repoPrefs.eventType}
+                    onChangeText={(v) => updateRepoField("eventType", v)}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder={DEFAULT_DISPATCH_EVENT_TYPE}
+                    placeholderTextColor="#64748b"
+                  />
+                </View>
               </View>
-            )}
-          </View>
 
-          {/* GitHub Dispatch Publisher */}
-          <View style={styles.card}>
-            <View style={styles.publishHeaderRow}>
-              <Ionicons name="logo-github" size={20} color="#FFFFFF" />
-              <Text style={styles.sectionTitle}>
-                Publish via GitHub Dispatch
+              <Text style={styles.inputLabel}>
+                GitHub Access Token (memory-only)
               </Text>
-            </View>
-            <Text style={styles.helperNote}>
-              Triggers repository_dispatch to update seasonalParticles.ts
-              {includeSpritesInPublish ? " and particleSprites.tsx" : ""} and
-              ship an EAS Update.
-            </Text>
-
-            <View style={styles.rowGap}>
-              <View style={styles.flex}>
-                <Text style={styles.inputLabel}>Owner</Text>
+              <View style={styles.tokenRow}>
                 <TextInput
-                  style={styles.textInput}
-                  value={repoPrefs.owner}
-                  onChangeText={(v) => updateRepoField("owner", v)}
+                  style={[styles.textInput, styles.flex]}
+                  value={githubToken}
+                  onChangeText={setGithubToken}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  placeholder="octocat"
+                  secureTextEntry={!showToken}
+                  placeholder="ghp_... or github_pat_..."
                   placeholderTextColor="#64748b"
                 />
+                <TouchableOpacity
+                  onPress={() => setShowToken((prev) => !prev)}
+                  style={styles.eyeBtn}
+                >
+                  <Ionicons
+                    name={showToken ? "eye-off-outline" : "eye-outline"}
+                    size={18}
+                    color="#cbd5e1"
+                  />
+                </TouchableOpacity>
               </View>
-              <View style={styles.flex}>
-                <Text style={styles.inputLabel}>Repository</Text>
-                <TextInput
-                  style={styles.textInput}
-                  value={repoPrefs.repo}
-                  onChangeText={(v) => updateRepoField("repo", v)}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  placeholder="musicApp"
-                  placeholderTextColor="#64748b"
-                />
-              </View>
-            </View>
 
-            <Text style={styles.inputLabel}>Event Type</Text>
-            <TextInput
-              style={styles.textInput}
-              value={repoPrefs.eventType}
-              onChangeText={(v) => updateRepoField("eventType", v)}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder={DEFAULT_DISPATCH_EVENT_TYPE}
-              placeholderTextColor="#64748b"
-            />
-
-            <Text style={styles.inputLabel}>GitHub Access Token</Text>
-            <View style={styles.tokenRow}>
+              <Text style={styles.inputLabel}>Label</Text>
               <TextInput
-                style={[styles.textInput, styles.flex]}
-                value={githubToken}
-                onChangeText={setGithubToken}
-                autoCapitalize="none"
-                autoCorrect={false}
-                secureTextEntry={!showToken}
-                placeholder="ghp_... or github_pat_..."
+                style={styles.textInput}
+                value={releaseLabel}
+                onChangeText={setReleaseLabel}
+                placeholder="Solstice Winter"
                 placeholderTextColor="#64748b"
               />
-              <TouchableOpacity
-                onPress={() => setShowToken((prev) => !prev)}
-                style={styles.eyeBtn}
-                accessibilityLabel={showToken ? "Hide token" : "Show token"}
-              >
-                <Ionicons
-                  name={showToken ? "eye-off-outline" : "eye-outline"}
-                  size={18}
-                  color="#cbd5e1"
-                />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.helperNote}>
-              Kept in memory only (never stored on device).
-            </Text>
 
-            <Text style={styles.inputLabel}>Label</Text>
-            <TextInput
-              style={styles.textInput}
-              value={releaseLabel}
-              onChangeText={setReleaseLabel}
-              placeholder="Solstice Winter"
-              placeholderTextColor="#64748b"
-            />
-
-            <Text style={styles.inputLabel}>Release Note (optional)</Text>
-            <TextInput
-              style={styles.textInput}
-              value={releaseNotes}
-              onChangeText={setReleaseNotes}
-              placeholder="Slower frost drift"
-              placeholderTextColor="#64748b"
-            />
-
-            <View style={styles.switchRow}>
-              <View style={styles.flex}>
-                <Text style={styles.controlLabel}>
-                  Include Sprite Cells ({enabledSpriteCount} active)
-                </Text>
-                <Text style={styles.helperNote}>
-                  Also overwrite client/src/constants/particleSprites.tsx on
-                  publish.
-                </Text>
-              </View>
-              <Switch
-                value={includeSpritesInPublish}
-                onValueChange={setIncludeSpritesInPublish}
-                trackColor={{ false: "rgba(255,255,255,0.18)", true: accentHex }}
-                thumbColor="#FFFFFF"
+              <Text style={styles.inputLabel}>Release Note (optional)</Text>
+              <TextInput
+                style={styles.textInput}
+                value={releaseNotes}
+                onChangeText={setReleaseNotes}
+                placeholder="Slower frost drift"
+                placeholderTextColor="#64748b"
               />
-            </View>
-            {includeSpritesInPublish && spriteParse.hasErrors && (
-              <Text style={styles.fieldError}>
-                Fix enabled sprite JSX errors before publishing sprites.
-              </Text>
-            )}
 
-            {publishResult && (
-              <View
+              {activePublishMode === "cells" && (
+                <View style={styles.switchRow}>
+                  <View style={styles.flex}>
+                    <Text style={styles.controlLabel}>
+                      Include Sprite Cells ({enabledSpriteCount} active)
+                    </Text>
+                    <Text style={styles.helperNote}>
+                      Also update client/src/constants/particleSprites.tsx
+                    </Text>
+                  </View>
+                  <Switch
+                    value={includeSpritesInPublish}
+                    onValueChange={setIncludeSpritesInPublish}
+                    trackColor={{
+                      false: "rgba(255,255,255,0.18)",
+                      true: accentHex,
+                    }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+              )}
+
+              <View style={styles.switchRow}>
+                <View style={styles.flex}>
+                  <Text style={styles.controlLabel}>Open Pull Request</Text>
+                  <Text style={styles.helperNote}>
+                    Review diffs safely before merging & deploying to EAS.
+                  </Text>
+                </View>
+                <Switch
+                  value={createPr}
+                  onValueChange={setCreatePr}
+                  trackColor={{
+                    false: "rgba(255,255,255,0.18)",
+                    true: accentHex,
+                  }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
+
+              {activePublishMode === "raw_files" && (
+                <View style={styles.switchRow}>
+                  <View style={styles.flex}>
+                    <Text style={styles.controlLabel}>
+                      Direct Git Data API
+                    </Text>
+                    <Text style={styles.helperNote}>
+                      Atomic commit bypassing the 65 KB dispatch limit (auto-on
+                      for large files).
+                    </Text>
+                  </View>
+                  <Switch
+                    value={useDirectGitApi}
+                    onValueChange={setUseDirectGitApi}
+                    trackColor={{
+                      false: "rgba(255,255,255,0.18)",
+                      true: accentHex,
+                    }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+              )}
+
+              {publishResult && (
+                <View
+                  style={[
+                    styles.statusBanner,
+                    publishResult.ok ? styles.statusSuccess : styles.statusError,
+                  ]}
+                >
+                  <Ionicons
+                    name={
+                      publishResult.ok
+                        ? "checkmark-circle-outline"
+                        : "alert-circle-outline"
+                    }
+                    size={18}
+                    color={publishResult.ok ? "#4ade80" : "#f87171"}
+                  />
+                  <View style={styles.flex}>
+                    <Text
+                      style={[
+                        styles.statusText,
+                        { color: publishResult.ok ? "#86efac" : "#fca5a5" },
+                      ]}
+                    >
+                      {publishResult.message}
+                    </Text>
+                    {publishResult.prUrl ? (
+                      <TouchableOpacity
+                        onPress={() => {
+                          Clipboard.setString(publishResult.prUrl ?? "");
+                          Toast.show("Copied PR URL", "success");
+                        }}
+                      >
+                        <Text
+                          style={[styles.statusSubText, { color: accentHex }]}
+                        >
+                          {publishResult.prUrl} (tap to copy)
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {publishResult.publishedAt && (
+                      <Text style={styles.statusSubText}>
+                        HTTP {publishResult.status} ·{" "}
+                        {publishResult.method ?? "dispatch"} ·{" "}
+                        {publishResult.publishedAt}
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              )}
+
+              <TouchableOpacity
+                onPress={handlePublishPress}
+                disabled={isPublishing}
+                activeOpacity={0.85}
                 style={[
-                  styles.statusBanner,
-                  publishResult.ok ? styles.statusSuccess : styles.statusError,
+                  styles.publishBtn,
+                  { backgroundColor: accentHex },
+                  isPublishing && styles.publishBtnDisabled,
                 ]}
               >
-                <Ionicons
-                  name={
-                    publishResult.ok
-                      ? "checkmark-circle-outline"
-                      : "alert-circle-outline"
-                  }
-                  size={18}
-                  color={publishResult.ok ? "#4ade80" : "#f87171"}
-                />
-                <View style={styles.flex}>
-                  <Text
-                    style={[
-                      styles.statusText,
-                      { color: publishResult.ok ? "#86efac" : "#fca5a5" },
-                    ]}
-                  >
-                    {publishResult.message}
-                  </Text>
-                  {publishResult.publishedAt && (
-                    <Text style={styles.statusSubText}>
-                      HTTP {publishResult.status} · {publishResult.publishedAt}
+                {isPublishing ? (
+                  <ActivityIndicator color="#05080F" size="small" />
+                ) : (
+                  <>
+                    <Ionicons
+                      name={createPr ? "git-pull-request-outline" : "rocket-outline"}
+                      size={18}
+                      color="#05080F"
+                    />
+                    <Text style={styles.publishBtnText}>
+                      {createPr ? "Create Pull Request" : "Publish to Production"}
                     </Text>
-                  )}
-                </View>
-              </View>
-            )}
-
-            <TouchableOpacity
-              onPress={handlePublishPress}
-              disabled={isPublishing}
-              activeOpacity={0.85}
-              style={[
-                styles.publishBtn,
-                { backgroundColor: accentHex },
-                isPublishing && styles.publishBtnDisabled,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Publish particle config to GitHub"
-            >
-              {isPublishing ? (
-                <ActivityIndicator color="#05080F" size="small" />
-              ) : (
-                <>
-                  <Ionicons name="rocket-outline" size={18} color="#05080F" />
-                  <Text style={styles.publishBtnText}>
-                    Publish to Production
-                  </Text>
-                </>
-              )}
-            </TouchableOpacity>
+                  </>
+                )}
+              </TouchableOpacity>
+            </ScrollView>
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -1721,15 +2720,15 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 10,
-    gap: 12,
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 8,
+    gap: 8,
   },
   iconCircleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: "rgba(255,255,255,0.08)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.16)",
@@ -1741,12 +2740,12 @@ const styles = StyleSheet.create({
   },
   screenTitle: {
     color: "#FFFFFF",
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: "800",
   },
   screenSubtitle: {
     color: "#94a3b8",
-    fontSize: 12,
+    fontSize: 11,
     marginTop: 1,
   },
   copyTopBtn: {
@@ -1759,22 +2758,16 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
   },
-  scrollContent: {
-    paddingHorizontal: 14,
-    paddingTop: 4,
-    paddingBottom: 42,
-    gap: 14,
-  },
   previewStage: {
-    height: 184,
+    height: 176,
     marginHorizontal: 14,
-    marginBottom: 10,
-    borderRadius: 24,
+    marginBottom: 8,
+    borderRadius: 22,
     overflow: "hidden",
     backgroundColor: "#06080D",
     borderWidth: 1,
     justifyContent: "space-between",
-    padding: 14,
+    padding: 12,
   },
   previewTopRow: {
     flexDirection: "row",
@@ -1790,7 +2783,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.18)",
     borderRadius: 999,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 4,
   },
   liveDot: {
     width: 7,
@@ -1799,13 +2792,13 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     color: "#FFFFFF",
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: "700",
     letterSpacing: 0.7,
   },
   metaBadgeText: {
     color: "rgba(255,255,255,0.88)",
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: "600",
     fontVariant: ["tabular-nums"],
   },
@@ -1816,23 +2809,61 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(10,12,18,0.72)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.16)",
-    borderRadius: 16,
-    padding: 12,
+    borderRadius: 14,
+    padding: 10,
   },
   previewAccentBar: {
     width: 4,
-    height: 30,
+    height: 28,
     borderRadius: 2,
   },
   previewTitle: {
     color: "#FFFFFF",
-    fontSize: 14.5,
+    fontSize: 14,
     fontWeight: "700",
   },
   previewMeta: {
     color: "#94a3b8",
-    fontSize: 11.5,
+    fontSize: 11,
     marginTop: 2,
+  },
+  tabBar: {
+    flexDirection: "row",
+    marginHorizontal: 14,
+    marginBottom: 8,
+    gap: 8,
+  },
+  tabBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+    backgroundColor: "#0E1015",
+  },
+  tabBtnActive: {
+    backgroundColor: "rgba(255,255,255,0.08)",
+  },
+  tabBtnText: {
+    color: "#94a3b8",
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
+  errorDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: "#f87171",
+  },
+  scrollContent: {
+    paddingHorizontal: 14,
+    paddingTop: 2,
+    paddingBottom: 42,
+    gap: 12,
   },
   presetRow: {
     gap: 8,
@@ -1842,8 +2873,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.14)",
@@ -1856,21 +2887,45 @@ const styles = StyleSheet.create({
   },
   presetChipText: {
     color: "#FFFFFF",
-    fontSize: 13,
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  chipSection: {
+    gap: 4,
+  },
+  chipRow: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  optionChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#07090D",
+  },
+  optionChipText: {
+    color: "#cbd5e1",
+    fontSize: 12,
     fontWeight: "600",
   },
   card: {
     backgroundColor: "#0E1015",
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.1)",
-    padding: 16,
+    padding: 14,
     gap: 8,
   },
   sectionTitle: {
     color: "#FFFFFF",
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: "800",
+  },
+  advancedBody: {
+    gap: 4,
+    marginTop: 4,
   },
   publishHeaderRow: {
     flexDirection: "row",
@@ -1893,7 +2948,7 @@ const styles = StyleSheet.create({
   },
   controlLabel: {
     color: "#e2e8f0",
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: "600",
   },
   valuePill: {
@@ -1905,13 +2960,13 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0,0,0,0.45)",
   },
   valuePillText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
   slider: {
     width: "100%",
-    height: 36,
+    height: 34,
   },
   swatchRow: {
     flexDirection: "row",
@@ -1920,9 +2975,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   quickSwatch: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     borderWidth: 2,
     borderColor: "rgba(255,255,255,0.22)",
   },
@@ -1931,8 +2986,8 @@ const styles = StyleSheet.create({
     transform: [{ scale: 1.12 }],
   },
   gradientPreviewBar: {
-    height: 20,
-    borderRadius: 10,
+    height: 18,
+    borderRadius: 9,
     overflow: "hidden",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.16)",
@@ -1949,7 +3004,7 @@ const styles = StyleSheet.create({
   },
   gradientIconBtn: {
     width: 34,
-    height: 42,
+    height: 40,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.14)",
@@ -1975,9 +3030,9 @@ const styles = StyleSheet.create({
     borderColor: "#f87171",
   },
   colorSwatch: {
-    width: 24,
-    height: 24,
-    borderRadius: 8,
+    width: 22,
+    height: 22,
+    borderRadius: 7,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.25)",
   },
@@ -1994,12 +3049,12 @@ const styles = StyleSheet.create({
   },
   inputLabel: {
     color: "#94a3b8",
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: "600",
     textTransform: "uppercase",
-    letterSpacing: 0.6,
+    letterSpacing: 0.55,
     marginTop: 4,
-    marginBottom: 4,
+    marginBottom: 3,
   },
   rowGap: {
     flexDirection: "row",
@@ -2011,13 +3066,13 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.14)",
     borderRadius: 12,
     color: "#FFFFFF",
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    fontSize: 13.5,
   },
   actionRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: 8,
   },
   secondaryActionBtn: {
     flex: 1,
@@ -2025,13 +3080,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 11,
-    borderRadius: 14,
+    paddingVertical: 10,
+    borderRadius: 13,
     borderWidth: 1,
     backgroundColor: "rgba(255,255,255,0.05)",
   },
   secondaryActionText: {
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: "700",
   },
   resetBtn: {
@@ -2040,22 +3095,22 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 11,
-    borderRadius: 14,
+    paddingVertical: 10,
+    borderRadius: 13,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.16)",
     backgroundColor: "rgba(255,255,255,0.04)",
   },
   resetBtnText: {
     color: "#cbd5e1",
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: "700",
   },
   codeToggleBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingVertical: 8,
+    paddingVertical: 6,
     paddingHorizontal: 4,
   },
   codeToggleText: {
@@ -2072,9 +3127,27 @@ const styles = StyleSheet.create({
   },
   codeText: {
     color: "#a5f3fc",
-    fontSize: 11.5,
-    lineHeight: 16,
+    fontSize: 11,
+    lineHeight: 15.5,
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
+  subModeRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  subModeBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#07090D",
+    alignItems: "center",
+  },
+  subModeText: {
+    color: "#94a3b8",
+    fontSize: 12.5,
+    fontWeight: "700",
   },
   tokenRow: {
     flexDirection: "row",
@@ -2082,8 +3155,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   eyeBtn: {
-    width: 44,
-    height: 44,
+    width: 42,
+    height: 42,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.14)",
@@ -2097,7 +3170,7 @@ const styles = StyleSheet.create({
     gap: 8,
     borderRadius: 12,
     borderWidth: 1,
-    padding: 11,
+    padding: 10,
     marginTop: 4,
   },
   statusSuccess: {
@@ -2109,9 +3182,9 @@ const styles = StyleSheet.create({
     borderColor: "rgba(248, 113, 113, 0.45)",
   },
   statusText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "600",
-    lineHeight: 17,
+    lineHeight: 16.5,
   },
   statusSubText: {
     color: "#94a3b8",
@@ -2123,8 +3196,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    paddingVertical: 14,
-    borderRadius: 16,
+    paddingVertical: 13,
+    borderRadius: 15,
     marginTop: 6,
   },
   publishBtnDisabled: {
@@ -2132,7 +3205,7 @@ const styles = StyleSheet.create({
   },
   publishBtnText: {
     color: "#05080F",
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: "800",
   },
   spriteHeaderRow: {
@@ -2145,16 +3218,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
   },
-  spriteSectionBody: {
-    gap: 10,
-    marginTop: 2,
-  },
   spriteStrip: {
-    gap: 10,
+    gap: 8,
     paddingVertical: 2,
   },
   spriteThumbCard: {
-    width: 88,
+    width: 86,
     alignItems: "center",
     padding: 6,
     borderRadius: 14,
@@ -2170,8 +3239,8 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   spriteThumbCanvasWrap: {
-    width: SPRITE_SIZE + 2,
-    height: SPRITE_SIZE + 2,
+    width: 66,
+    height: 66,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.12)",
@@ -2188,7 +3257,7 @@ const styles = StyleSheet.create({
   },
   spriteThumbMeta: {
     color: "#64748b",
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: "600",
   },
   spriteChip: {
@@ -2218,8 +3287,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   spriteIconBtn: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.14)",
@@ -2237,7 +3306,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.14)",
@@ -2274,6 +3343,20 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
   },
+  rawFileInput: {
+    minHeight: 150,
+    maxHeight: 260,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#040609",
+    color: "#e2e8f0",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 11,
+    lineHeight: 15.5,
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
   spriteResetLink: {
     flexDirection: "row",
     alignItems: "center",
@@ -2291,13 +3374,38 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
-    marginTop: 6,
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.12)",
     backgroundColor: "#07090D",
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.72)",
+    justifyContent: "flex-end",
+  },
+  modalSheet: {
+    maxHeight: "88%",
+    backgroundColor: "#0E1015",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 24,
+    gap: 10,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  modalBody: {
+    gap: 8,
+    paddingBottom: 12,
   },
 });
 
