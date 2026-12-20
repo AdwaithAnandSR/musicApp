@@ -749,8 +749,8 @@ const ThemeStudio = () => {
               onValueChange={(v) => updateNumberField("alphaRange", v, 2)}
             />
             <Text style={styles.helperNote}>
-              Sprite blur values are baked once at app launch and apply after
-              reload/publish.
+              Sprite blur values re-bake the preview texture live and are baked
+              at launch after reload/publish.
             </Text>
             <SliderRow
               label="Halo Blur"

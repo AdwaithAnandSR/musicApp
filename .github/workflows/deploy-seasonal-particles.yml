@@ -112,54 +112,56 @@ jobs:
           }
 
           const fmtRgb = (t) => `[${t[0]}, ${t[1]}, ${t[2]}]`;
-          const output = `export type RGBTuple = readonly [number, number, number];
-
-          export interface SeasonalParticleConfig {
-            count: number;
-            speed: number;
-            swayFrequency: number;
-            haloBlur: number;
-            crystalBlur: number;
-            baseScale: number;
-            scaleRange: number;
-            baseSpeedPx: number;
-            driftXPx: number;
-            baseAlpha: number;
-            alphaRange: number;
-            primaryColor: RGBTuple;
-            secondaryColor: RGBTuple;
-            accentColor: RGBTuple;
-            accentMix: number;
-            rotateFactor: number;
-          }
-
-          /**
-           * Constants for the active seasonal particle effect.
-           * Edit values here or publish updates via Admin -> Theme Studio.
-           */
-          export const SEASONAL_PARTICLES = {
-            count: ${cfg.count},
-            speed: ${cfg.speed},
-            swayFrequency: ${cfg.swayFrequency},
-            haloBlur: ${cfg.haloBlur},
-            crystalBlur: ${cfg.crystalBlur},
-            baseScale: ${cfg.baseScale},
-            scaleRange: ${cfg.scaleRange},
-            baseSpeedPx: ${cfg.baseSpeedPx},
-            driftXPx: ${cfg.driftXPx},
-            baseAlpha: ${cfg.baseAlpha},
-            alphaRange: ${cfg.alphaRange},
-            primaryColor: ${fmtRgb(cfg.primaryColor)},
-            secondaryColor: ${fmtRgb(cfg.secondaryColor)},
-            accentColor: ${fmtRgb(cfg.accentColor)},
-            accentMix: ${cfg.accentMix},
-            rotateFactor: ${cfg.rotateFactor},
-          } as const;
-
-          export const SEASONAL_THEMES = {
-            gradient: ["${gradient[0]}", "${gradient[1]}", "${gradient[2]}"],
-          };
-          `;
+          const output = [
+            "export type RGBTuple = readonly [number, number, number];",
+            "",
+            "export interface SeasonalParticleConfig {",
+            "  count: number;",
+            "  speed: number;",
+            "  swayFrequency: number;",
+            "  haloBlur: number;",
+            "  crystalBlur: number;",
+            "  baseScale: number;",
+            "  scaleRange: number;",
+            "  baseSpeedPx: number;",
+            "  driftXPx: number;",
+            "  baseAlpha: number;",
+            "  alphaRange: number;",
+            "  primaryColor: RGBTuple;",
+            "  secondaryColor: RGBTuple;",
+            "  accentColor: RGBTuple;",
+            "  accentMix: number;",
+            "  rotateFactor: number;",
+            "}",
+            "",
+            "/**",
+            " * Constants for the active seasonal particle effect.",
+            " * Edit values here or publish updates via Admin -> Theme Studio.",
+            " */",
+            "export const SEASONAL_PARTICLES = {",
+            `  count: ${cfg.count},`,
+            `  speed: ${cfg.speed},`,
+            `  swayFrequency: ${cfg.swayFrequency},`,
+            `  haloBlur: ${cfg.haloBlur},`,
+            `  crystalBlur: ${cfg.crystalBlur},`,
+            `  baseScale: ${cfg.baseScale},`,
+            `  scaleRange: ${cfg.scaleRange},`,
+            `  baseSpeedPx: ${cfg.baseSpeedPx},`,
+            `  driftXPx: ${cfg.driftXPx},`,
+            `  baseAlpha: ${cfg.baseAlpha},`,
+            `  alphaRange: ${cfg.alphaRange},`,
+            `  primaryColor: ${fmtRgb(cfg.primaryColor)},`,
+            `  secondaryColor: ${fmtRgb(cfg.secondaryColor)},`,
+            `  accentColor: ${fmtRgb(cfg.accentColor)},`,
+            `  accentMix: ${cfg.accentMix},`,
+            `  rotateFactor: ${cfg.rotateFactor},`,
+            "} as const;",
+            "",
+            "export const SEASONAL_THEMES = {",
+            `  gradient: ["${gradient[0]}", "${gradient[1]}", "${gradient[2]}"],`,
+            "};",
+            "",
+          ].join("\n");
 
           const targetPath = process.env.TARGET_FILE;
           fs.mkdirSync(path.dirname(targetPath), { recursive: true });

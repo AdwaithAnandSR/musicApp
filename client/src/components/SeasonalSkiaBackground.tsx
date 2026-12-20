@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   AppState,
@@ -32,6 +32,7 @@ import {
   SPRITE_HALF,
   SPRITE_SIZE,
   SPRITE_VARIANTS,
+  buildParticleSpriteSheet,
 } from "@constants/particleSprites";
 import {
   SEASONAL_PARTICLES,
@@ -327,13 +328,17 @@ export function SeasonalSkiaBackground({
     ? Math.max(0, requestedSpeed)
     : 0;
 
-  const seeds = createParticleSeeds(
-    effectiveCount,
-    202612 + effectiveCount * 31,
+  const seeds = useMemo(
+    () => createParticleSeeds(effectiveCount, 202612 + effectiveCount * 31),
+    [effectiveCount],
   );
-  const sprites = Array.from(
-    { length: effectiveCount },
-    (_, idx) => SPRITE_CELL_RECTS[idx % SPRITE_VARIANTS],
+  const sprites = useMemo(
+    () =>
+      Array.from(
+        { length: effectiveCount },
+        (_, idx) => SPRITE_CELL_RECTS[idx % SPRITE_VARIANTS],
+      ),
+    [effectiveCount],
   );
 
   const canvasSize = useSharedValue<SkSize>({
@@ -369,7 +374,20 @@ export function SeasonalSkiaBackground({
     };
   }, [frameCallback, shouldAnimate]);
 
-  const spriteTexture = useTexture(PARTICLE_SPRITE_SHEET, SPRITE_SHEET_SIZE);
+  const haloBlur = config.haloBlur;
+  const crystalBlur = config.crystalBlur;
+  const spriteSheet = useMemo(
+    () =>
+      haloBlur === SEASONAL_PARTICLES.haloBlur &&
+      crystalBlur === SEASONAL_PARTICLES.crystalBlur
+        ? PARTICLE_SPRITE_SHEET
+        : buildParticleSpriteSheet(haloBlur, crystalBlur),
+    [haloBlur, crystalBlur],
+  );
+  const spriteTexture = useTexture(spriteSheet, SPRITE_SHEET_SIZE, [
+    haloBlur,
+    crystalBlur,
+  ]);
   const hasChildren = children !== undefined && children !== null;
 
   return (
