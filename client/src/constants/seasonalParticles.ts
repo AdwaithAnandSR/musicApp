@@ -24,22 +24,22 @@ export interface SeasonalParticleConfig {
  * Edit values here or publish updates via Admin -> Theme Studio.
  */
 export const SEASONAL_PARTICLES = {
-  count: 154,
-  speed: 0.3,
-  swayFrequency: 1.25,
-  haloBlur: 5.5,
-  crystalBlur: 0.65,
-  baseScale: 0.5,
-  scaleRange: 0.26,
-  baseSpeedPx: -46,
-  driftXPx: 16,
-  baseAlpha: 0.24,
-  alphaRange: 0.7,
+  count: 58,
+  speed: 0.15,
+  swayFrequency: 0.96,
+  haloBlur: 16,
+  crystalBlur: 1,
+  baseScale: 0.63,
+  scaleRange: 0.45,
+  baseSpeedPx: 38,
+  driftXPx: 13,
+  baseAlpha: 0.26,
+  alphaRange: 0.48,
   primaryColor: [1, 0.88, 0.62],
   secondaryColor: [1, 0.52, 0.24],
-  accentColor: [1, 0.54, 0.24],
-  accentMix: 0.22,
-  rotateFactor: 2,
+  accentColor: [0.769, 0.71, 0.992],
+  accentMix: 0.8,
+  rotateFactor: 3,
 } as const;
 
 export const SEASONAL_THEMES = {

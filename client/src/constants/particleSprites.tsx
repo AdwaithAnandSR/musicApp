@@ -2,8 +2,12 @@ import {
   BlurMask,
   Circle,
   Group,
+  Line,
+  LinearGradient,
   Path,
   RadialGradient,
+  Rect,
+  RoundedRect,
   Skia,
   vec,
 } from "@shopify/react-native-skia";
@@ -12,7 +16,7 @@ import { SEASONAL_PARTICLES } from "@constants/seasonalParticles";
 
 export const SPRITE_SIZE = 64;
 export const SPRITE_HALF = SPRITE_SIZE / 2;
-export const SPRITE_VARIANTS = 3;
+export const SPRITE_VARIANTS = 4;
 
 const SPRITE_CLIP_RECT = Skia.XYWHRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
 
@@ -20,10 +24,11 @@ const clampNonNegative = (value: number): number =>
   Number.isFinite(value) ? Math.max(0, value) : 0;
 
 /**
- * Builds the 3-cell (192x64) white-luminance sprite sheet for Solstice Winter:
- *  - Cell 0: Layered arctic bokeh orb (soft out-of-focus depth flake)
- *  - Cell 1: Detailed 6-axis dendritic snowflake crystal
- *  - Cell 2: Soft micro-frost halo / atmospheric snow dust
+ * Builds the 4-cell (256x64) white-luminance sprite sheet:
+ *  - Cell 0: Bokeh Orb
+ *  - Cell 1: Snowflake
+ *  - Cell 2: Frost Dust
+ *  - Cell 3: Dust
  *
  * Draw shapes in white — tint colors come from `SEASONAL_PARTICLES` via
  * `<Atlas colorBlendMode="modulate" />`.
@@ -37,121 +42,115 @@ export function buildParticleSpriteSheet(
 
   return (
     <Group>
-      {/* Cell 0: Layered Arctic Bokeh Orb */}
+      {/* Cell 0: Bokeh Orb */}
       <Group transform={[{ translateX: 0 }]} clip={SPRITE_CLIP_RECT}>
-        {/* Outer soft halo */}
-        <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={26}>
-          <RadialGradient
-            c={vec(SPRITE_HALF, SPRITE_HALF)}
-            r={26}
-            colors={[
-              "rgba(255,255,255,0.45)",
-              "rgba(255,255,255,0.18)",
-              "rgba(255,255,255,0.0)",
-            ]}
-            positions={[0, 0.55, 1]}
-          />
-          {safeHaloBlur > 0 && <BlurMask blur={safeHaloBlur} style="normal" />}
-        </Circle>
-        {/* Crisp inner ice ring (bokeh rim feel) */}
-        <Circle
-          cx={SPRITE_HALF}
-          cy={SPRITE_HALF}
-          r={14}
-          style="stroke"
-          strokeWidth={1.6}
-          color="rgba(255,255,255,0.55)"
-        >
-          <BlurMask blur={1.5} style="normal" />
-        </Circle>
-        {/* Pinpoint bright core */}
-        <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={5} color="#FFFFFF">
-          <BlurMask blur={1.2} style="normal" />
-        </Circle>
-      </Group>
-
-      {/* Cell 1: Detailed 6-Axis Dendritic Snowflake Crystal */}
-      <Group transform={[{ translateX: SPRITE_SIZE }]} clip={SPRITE_CLIP_RECT}>
-        <Group origin={vec(SPRITE_HALF, SPRITE_HALF)}>
-          {/* Main 6 spokes */}
-          <Path
-            path="M32 7 L32 57 M10.35 19.5 L53.65 44.5 M53.65 19.5 L10.35 44.5"
+        <Group>
+          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={24}>
+            <RadialGradient
+              c={vec(SPRITE_HALF, SPRITE_HALF)}
+              r={24}
+              colors={[
+                "rgba(255,255,255,0.55)",
+                "rgba(255,255,255,0.22)",
+                "rgba(255,255,255,0.0)",
+              ]}
+              positions={[0, 0.55, 1]}
+            />
+          </Circle>
+          <Circle
+            cx={SPRITE_HALF}
+            cy={SPRITE_HALF}
+            r={14}
             style="stroke"
-            strokeWidth={1.9}
-            strokeCap="round"
-            color="rgba(255,255,255,0.95)"
+            strokeWidth={1.6}
+            color="rgba(255,255,255,0.72)"
           >
-            {safeCrystalBlur > 0 && (
-              <BlurMask blur={safeCrystalBlur} style="normal" />
-            )}
-          </Path>
-
-          {/* Outer V-branches (frost ferns) */}
-          <Path
-            path={[
-              // Top
-              "M32 15 L26 10 M32 15 L38 10 M32 22 L27 18 M32 22 L37 18",
-              // Bottom
-              "M32 49 L26 54 M32 49 L38 54 M32 42 L27 46 M32 42 L37 46",
-              // Top-left
-              "M17.3 23.5 L11.5 22 M17.3 23.5 L16 17.5",
-              // Bottom-right
-              "M46.7 40.5 L52.5 42 M46.7 40.5 L48 46.5",
-              // Top-right
-              "M46.7 23.5 L52.5 22 M46.7 23.5 L48 17.5",
-              // Bottom-left
-              "M17.3 40.5 L11.5 42 M17.3 40.5 L16 46.5",
-            ].join(" ")}
-            style="stroke"
-            strokeWidth={1.45}
-            strokeCap="round"
-            color="rgba(255,255,255,0.9)"
-          >
-            {safeCrystalBlur > 0 && (
-              <BlurMask blur={safeCrystalBlur} style="normal" />
-            )}
-          </Path>
-
-          {/* Inner frost hexagon */}
-          <Path
-            path="M32 25 L38 28.5 L38 35.5 L32 39 L26 35.5 L26 28.5 Z"
-            style="stroke"
-            strokeWidth={1.3}
-            strokeJoin="round"
-            color="rgba(255,255,255,0.85)"
-          >
-            {safeCrystalBlur > 0 && (
-              <BlurMask blur={safeCrystalBlur} style="normal" />
-            )}
-          </Path>
-
-          {/* Crisp center crystal dot */}
-          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={2.8} color="#FFFFFF">
-            {safeCrystalBlur > 0 && (
-              <BlurMask blur={safeCrystalBlur} style="normal" />
-            )}
+            {safeCrystalBlur > 0 && <BlurMask blur={safeCrystalBlur} style="normal" />}
+          </Circle>
+          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={7}>
+            <RadialGradient
+              c={vec(29, 29)}
+              r={8}
+              colors={[
+                "rgba(255,255,255,1.0)",
+                "rgba(255,255,255,0.68)",
+                "rgba(255,255,255,0.0)",
+              ]}
+              positions={[0, 0.45, 1]}
+            />
           </Circle>
         </Group>
       </Group>
 
-      {/* Cell 2: Soft Micro-Frost Dust */}
-      <Group
-        transform={[{ translateX: SPRITE_SIZE * 2 }]}
-        clip={SPRITE_CLIP_RECT}
-      >
-        <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={18}>
-          <RadialGradient
-            c={vec(SPRITE_HALF, SPRITE_HALF)}
-            r={18}
-            colors={[
-              "rgba(255,255,255,0.95)",
-              "rgba(255,255,255,0.35)",
-              "rgba(255,255,255,0.0)",
-            ]}
-            positions={[0, 0.42, 1]}
+      {/* Cell 1: Snowflake */}
+      <Group transform={[{ translateX: SPRITE_SIZE }]} clip={SPRITE_CLIP_RECT}>
+        <Group>
+          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={14} color="rgba(255,255,255,0.38)">
+            {safeHaloBlur > 0 && <BlurMask blur={safeHaloBlur} style="normal" />}
+          </Circle>
+          <Path
+            path="M32 10 L51 21 L51 43 L32 54 L13 43 L13 21 Z"
+            style="stroke"
+            strokeWidth={1.8}
+            strokeJoin="round"
+            color="rgba(255,255,255,0.9)"
+          >
+            {safeCrystalBlur > 0 && <BlurMask blur={safeCrystalBlur} style="normal" />}
+          </Path>
+          <Path
+            path="M32 18 L44 25 L44 39 L32 46 L20 39 L20 25 Z"
+            style="stroke"
+            strokeWidth={1.2}
+            strokeJoin="round"
+            color="rgba(255,255,255,0.55)"
           />
-          {safeHaloBlur > 0 && <BlurMask blur={safeHaloBlur} style="normal" />}
-        </Circle>
+          <Path
+            path="M32 12 L32 52 M15 22 L49 42 M49 22 L15 42"
+            style="stroke"
+            strokeWidth={1.3}
+            strokeCap="round"
+            color="rgba(255,255,255,0.8)"
+          />
+          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={4} color="#FFFFFF" />
+        </Group>
+      </Group>
+
+      {/* Cell 2: Frost Dust */}
+      <Group transform={[{ translateX: SPRITE_SIZE * 2 }]} clip={SPRITE_CLIP_RECT}>
+        <Group>
+          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={13} color="rgba(255,255,255,0.42)">
+            {safeHaloBlur > 0 && <BlurMask blur={safeHaloBlur} style="normal" />}
+          </Circle>
+          <Path
+            path="M32 6 L34.5 27.5 L54.5 19 L37 32 L54.5 45 L34.5 36.5 L32 58 L29.5 36.5 L9.5 45 L27 32 L9.5 19 L29.5 27.5 Z"
+            color="rgba(255,255,255,0.92)"
+          >
+            {safeCrystalBlur > 0 && <BlurMask blur={safeCrystalBlur} style="normal" />}
+          </Path>
+          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={4.5} color="#FFFFFF" />
+        </Group>
+      </Group>
+
+      {/* Cell 3: Dust */}
+      <Group transform={[{ translateX: SPRITE_SIZE * 3 }]} clip={SPRITE_CLIP_RECT}>
+        <Group>
+          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={20}>
+            <RadialGradient
+              c={vec(SPRITE_HALF, SPRITE_HALF)}
+              r={20}
+              colors={[
+                "rgba(255,255,255,0.92)",
+                "rgba(255,255,255,0.34)",
+                "rgba(255,255,255,0.0)",
+              ]}
+              positions={[0, 0.42, 1]}
+            />
+          </Circle>
+          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={6} color="rgba(255,255,255,0.85)">
+            {safeHaloBlur > 0 && <BlurMask blur={safeHaloBlur} style="normal" />}
+          </Circle>
+          <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={2.5} color="#FFFFFF" />
+        </Group>
       </Group>
     </Group>
   );
