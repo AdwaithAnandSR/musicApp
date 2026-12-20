@@ -40,6 +40,7 @@ import {
 import Toast from "@services/Toast.js";
 import {
   DEFAULT_DISPATCH_EVENT_TYPE,
+  HEADER_GRADIENT_LIMITS,
   PARTICLE_LIMITS,
   formatSeasonalParticlesTs,
   hexToRgbTuple,
@@ -70,9 +71,6 @@ interface ColorDrafts {
   primary: string;
   secondary: string;
   accent: string;
-  gradient0: string;
-  gradient1: string;
-  gradient2: string;
 }
 
 interface TuningPreset {
@@ -80,7 +78,7 @@ interface TuningPreset {
   label: string;
   dotColor: string;
   config: SeasonalParticleConfig;
-  gradient: [string, string, string];
+  gradient: string[];
 }
 
 const cloneConfig = (cfg: SeasonalParticleConfig): SeasonalParticleConfig => ({
@@ -215,16 +213,10 @@ const ACCENT_SWATCHES = [
   "#F60787",
 ] as const;
 
-const createColorDrafts = (
-  cfg: SeasonalParticleConfig,
-  gradient: readonly [string, string, string],
-): ColorDrafts => ({
+const createColorDrafts = (cfg: SeasonalParticleConfig): ColorDrafts => ({
   primary: rgbTupleToHex(cfg.primaryColor),
   secondary: rgbTupleToHex(cfg.secondaryColor),
   accent: rgbTupleToHex(cfg.accentColor),
-  gradient0: gradient[0],
-  gradient1: gradient[1],
-  gradient2: gradient[2],
 });
 
 const readRepoPrefs = (): RepoPrefs => {
@@ -348,11 +340,14 @@ const ThemeStudio = () => {
   const [draft, setDraft] = useState<SeasonalParticleConfig>(() =>
     cloneConfig(INITIAL_CONFIG),
   );
-  const [headerGradient, setHeaderGradient] = useState<[string, string, string]>(
-    () => [...INITIAL_GRADIENT],
-  );
+  const [headerGradient, setHeaderGradient] = useState<string[]>(() => [
+    ...INITIAL_GRADIENT,
+  ]);
+  const [gradientDrafts, setGradientDrafts] = useState<string[]>(() => [
+    ...INITIAL_GRADIENT,
+  ]);
   const [colorDrafts, setColorDrafts] = useState<ColorDrafts>(() =>
-    createColorDrafts(INITIAL_CONFIG, INITIAL_GRADIENT),
+    createColorDrafts(INITIAL_CONFIG),
   );
   const [activePresetId, setActivePresetId] = useState<string>("default");
   const [showCode, setShowCode] = useState(false);
@@ -455,20 +450,6 @@ const ThemeStudio = () => {
     if (!isValidHexColor(trimmed)) return;
 
     setActivePresetId("");
-    if (
-      field === "gradient0" ||
-      field === "gradient1" ||
-      field === "gradient2"
-    ) {
-      const idx = field === "gradient0" ? 0 : field === "gradient1" ? 1 : 2;
-      setHeaderGradient((prev) => {
-        const next: [string, string, string] = [prev[0], prev[1], prev[2]];
-        next[idx] = trimmed;
-        return next;
-      });
-      return;
-    }
-
     const rgb = hexToRgbTuple(trimmed);
     if (!rgb) return;
     if (field === "primary") {
@@ -478,6 +459,64 @@ const ThemeStudio = () => {
     } else {
       setDraft((prev) => ({ ...prev, accentColor: rgb }));
     }
+  };
+
+  const updateGradientStop = (index: number, rawText: string) => {
+    setGradientDrafts((prev) =>
+      prev.map((val, i) => (i === index ? rawText : val)),
+    );
+    const trimmed = rawText.trim();
+    if (!isValidHexColor(trimmed)) return;
+
+    setActivePresetId("");
+    setHeaderGradient((prev) =>
+      prev.map((val, i) => (i === index ? trimmed : val)),
+    );
+  };
+
+  const addGradientStop = () => {
+    if (headerGradient.length >= HEADER_GRADIENT_LIMITS.maxStops) {
+      Toast.show(
+        `Maximum ${HEADER_GRADIENT_LIMITS.maxStops} gradient stops`,
+        "info",
+      );
+      return;
+    }
+    Haptics.selectionAsync().catch(() => {});
+    const fallbackColor =
+      headerGradient[headerGradient.length - 1] ?? "#FFFFFF";
+    setActivePresetId("");
+    setHeaderGradient((prev) => [...prev, fallbackColor]);
+    setGradientDrafts((prev) => [...prev, fallbackColor]);
+  };
+
+  const removeGradientStop = (index: number) => {
+    if (headerGradient.length <= HEADER_GRADIENT_LIMITS.minStops) {
+      Toast.show(
+        `Keep at least ${HEADER_GRADIENT_LIMITS.minStops} gradient stops`,
+        "info",
+      );
+      return;
+    }
+    Haptics.selectionAsync().catch(() => {});
+    setActivePresetId("");
+    setHeaderGradient((prev) => prev.filter((_, i) => i !== index));
+    setGradientDrafts((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const moveGradientStop = (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= headerGradient.length) return;
+    Haptics.selectionAsync().catch(() => {});
+    setActivePresetId("");
+    const reorder = (list: string[]) => {
+      const next = [...list];
+      const [item] = next.splice(index, 1);
+      next.splice(targetIdx, 0, item);
+      return next;
+    };
+    setHeaderGradient(reorder);
+    setGradientDrafts(reorder);
   };
 
   const applyAccentSwatch = (hex: string) => {
@@ -492,10 +531,11 @@ const ThemeStudio = () => {
   const selectPreset = (preset: TuningPreset) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const nextConfig = cloneConfig(preset.config);
-    const nextGradient: [string, string, string] = [...preset.gradient];
+    const nextGradient = [...preset.gradient];
     setDraft(nextConfig);
     setHeaderGradient(nextGradient);
-    setColorDrafts(createColorDrafts(nextConfig, nextGradient));
+    setGradientDrafts(nextGradient);
+    setColorDrafts(createColorDrafts(nextConfig));
     setActivePresetId(preset.id);
     setReleaseLabel(preset.label);
     setPublishResult(null);
@@ -630,10 +670,11 @@ const ThemeStudio = () => {
         style: "destructive",
         onPress: () => {
           const nextConfig = cloneConfig(INITIAL_CONFIG);
-          const nextGradient: [string, string, string] = [...INITIAL_GRADIENT];
+          const nextGradient = [...INITIAL_GRADIENT];
           setDraft(nextConfig);
           setHeaderGradient(nextGradient);
-          setColorDrafts(createColorDrafts(nextConfig, nextGradient));
+          setGradientDrafts(nextGradient);
+          setColorDrafts(createColorDrafts(nextConfig));
           setActivePresetId("default");
           setPublishResult(null);
           Toast.show("Reset to current constants", "info");
@@ -1328,33 +1369,96 @@ const ThemeStudio = () => {
 
           {/* Header Gradient (SEASONAL_THEMES.gradient) */}
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Header Gradient</Text>
+            <View style={styles.spriteHeaderRow}>
+              <View style={styles.spriteHeaderLeft}>
+                <Text style={styles.sectionTitle}>Header Gradient</Text>
+                <View style={styles.valuePill}>
+                  <Text style={[styles.valuePillText, { color: accentHex }]}>
+                    {headerGradient.length} stops
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                onPress={addGradientStop}
+                disabled={
+                  headerGradient.length >= HEADER_GRADIENT_LIMITS.maxStops
+                }
+                style={[
+                  styles.spriteSmallBtn,
+                  { borderColor: accentHex },
+                  headerGradient.length >= HEADER_GRADIENT_LIMITS.maxStops &&
+                    styles.spriteSmallBtnDisabled,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Add gradient color stop"
+              >
+                <Ionicons name="add" size={14} color={accentHex} />
+                <Text style={[styles.spriteSmallBtnText, { color: accentHex }]}>
+                  Add Stop
+                </Text>
+              </TouchableOpacity>
+            </View>
             <View style={styles.gradientPreviewBar}>
               <LinearGradient
-                colors={[headerGradient[0], headerGradient[1], headerGradient[2]]}
+                colors={headerGradient as [string, string, ...string[]]}
                 start={{ x: 0, y: 0.5 }}
                 end={{ x: 1, y: 0.5 }}
                 style={StyleSheet.absoluteFill}
               />
             </View>
-            <HexColorField
-              label="Stop 1"
-              value={colorDrafts.gradient0}
-              previewColor={headerGradient[0]}
-              onChangeText={(text) => updateColorField("gradient0", text)}
-            />
-            <HexColorField
-              label="Stop 2"
-              value={colorDrafts.gradient1}
-              previewColor={headerGradient[1]}
-              onChangeText={(text) => updateColorField("gradient1", text)}
-            />
-            <HexColorField
-              label="Stop 3"
-              value={colorDrafts.gradient2}
-              previewColor={headerGradient[2]}
-              onChangeText={(text) => updateColorField("gradient2", text)}
-            />
+            {headerGradient.map((stopColor, idx) => (
+              <View key={`grad-stop-${idx}`} style={styles.gradientStopRow}>
+                <View style={styles.flex}>
+                  <HexColorField
+                    label={`Stop ${idx + 1}`}
+                    value={gradientDrafts[idx] ?? stopColor}
+                    previewColor={stopColor}
+                    onChangeText={(text) => updateGradientStop(idx, text)}
+                  />
+                </View>
+                <View style={styles.gradientStopActions}>
+                  <TouchableOpacity
+                    onPress={() => moveGradientStop(idx, -1)}
+                    disabled={idx === 0}
+                    style={[
+                      styles.gradientIconBtn,
+                      idx === 0 && styles.spriteSmallBtnDisabled,
+                    ]}
+                    accessibilityLabel={`Move stop ${idx + 1} up`}
+                  >
+                    <Ionicons name="arrow-up" size={14} color="#cbd5e1" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => moveGradientStop(idx, 1)}
+                    disabled={idx === headerGradient.length - 1}
+                    style={[
+                      styles.gradientIconBtn,
+                      idx === headerGradient.length - 1 &&
+                        styles.spriteSmallBtnDisabled,
+                    ]}
+                    accessibilityLabel={`Move stop ${idx + 1} down`}
+                  >
+                    <Ionicons name="arrow-down" size={14} color="#cbd5e1" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => removeGradientStop(idx)}
+                    disabled={
+                      headerGradient.length <= HEADER_GRADIENT_LIMITS.minStops
+                    }
+                    style={[
+                      styles.gradientIconBtn,
+                      styles.spriteDeleteBtn,
+                      headerGradient.length <=
+                        HEADER_GRADIENT_LIMITS.minStops &&
+                        styles.spriteSmallBtnDisabled,
+                    ]}
+                    accessibilityLabel={`Remove stop ${idx + 1}`}
+                  >
+                    <Ionicons name="trash-outline" size={14} color="#fca5a5" />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))}
           </View>
 
           {/* Copy / Reset / Inspect Code */}
@@ -1832,6 +1936,26 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.16)",
+  },
+  gradientStopRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  gradientStopActions: {
+    flexDirection: "row",
+    gap: 5,
+    paddingTop: 24,
+  },
+  gradientIconBtn: {
+    width: 34,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#07090D",
+    alignItems: "center",
+    justifyContent: "center",
   },
   colorFieldWrap: {
     gap: 2,

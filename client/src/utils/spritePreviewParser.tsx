@@ -12,10 +12,7 @@ import {
   Skia,
   vec,
   type Color,
-  type PaintStyle,
   type SkPoint,
-  type StrokeCap,
-  type StrokeJoin,
   type Transforms3d,
 } from "@shopify/react-native-skia";
 
@@ -720,6 +717,15 @@ const toNumberArray = (val: unknown): number[] | undefined => {
   return undefined;
 };
 
+const toPaintStyle = (val: unknown): "fill" | "stroke" | undefined =>
+  val === "fill" || val === "stroke" ? val : undefined;
+
+const toStrokeCap = (val: unknown): "round" | "butt" | "square" | undefined =>
+  val === "round" || val === "butt" || val === "square" ? val : undefined;
+
+const toStrokeJoin = (val: unknown): "round" | "miter" | "bevel" | undefined =>
+  val === "round" || val === "miter" || val === "bevel" ? val : undefined;
+
 const isTranslateXOnlyTransform = (val: unknown): boolean => {
   if (!Array.isArray(val) || val.length !== 1) return false;
   const item = val[0];
@@ -767,7 +773,7 @@ function renderSkiaElement(
           cx={toNumber(props.cx, SPRITE_HALF)}
           cy={toNumber(props.cy, SPRITE_HALF)}
           r={Math.max(0, toNumber(props.r, 8))}
-          style={toOptionalString(props.style) as PaintStyle | undefined}
+          style={toPaintStyle(props.style)}
           strokeWidth={toOptionalNumber(props.strokeWidth)}
           color={toOptionalString(props.color)}
           opacity={toOptionalNumber(props.opacity)}
@@ -788,12 +794,10 @@ function renderSkiaElement(
         <Path
           key={key}
           path={pathStr}
-          style={toOptionalString(props.style) as PaintStyle | undefined}
+          style={toPaintStyle(props.style)}
           strokeWidth={toOptionalNumber(props.strokeWidth)}
-          strokeCap={toOptionalString(props.strokeCap) as StrokeCap | undefined}
-          strokeJoin={
-            toOptionalString(props.strokeJoin) as StrokeJoin | undefined
-          }
+          strokeCap={toStrokeCap(props.strokeCap)}
+          strokeJoin={toStrokeJoin(props.strokeJoin)}
           color={toOptionalString(props.color)}
           opacity={toOptionalNumber(props.opacity)}
         >
@@ -810,7 +814,7 @@ function renderSkiaElement(
           y={toNumber(props.y, 0)}
           width={Math.max(0, toNumber(props.width, 0))}
           height={Math.max(0, toNumber(props.height, 0))}
-          style={toOptionalString(props.style) as PaintStyle | undefined}
+          style={toPaintStyle(props.style)}
           strokeWidth={toOptionalNumber(props.strokeWidth)}
           color={toOptionalString(props.color)}
           opacity={toOptionalNumber(props.opacity)}
@@ -828,7 +832,7 @@ function renderSkiaElement(
           width={Math.max(0, toNumber(props.width, 0))}
           height={Math.max(0, toNumber(props.height, 0))}
           r={Math.max(0, toNumber(props.r, 4))}
-          style={toOptionalString(props.style) as PaintStyle | undefined}
+          style={toPaintStyle(props.style)}
           strokeWidth={toOptionalNumber(props.strokeWidth)}
           color={toOptionalString(props.color)}
           opacity={toOptionalNumber(props.opacity)}
@@ -844,7 +848,7 @@ function renderSkiaElement(
           p1={toPoint(props.p1, 0, 0)}
           p2={toPoint(props.p2, SPRITE_SIZE, SPRITE_SIZE)}
           strokeWidth={toNumber(props.strokeWidth, 1.5)}
-          strokeCap={toOptionalString(props.strokeCap) as StrokeCap | undefined}
+          strokeCap={toStrokeCap(props.strokeCap)}
           color={toOptionalString(props.color) ?? "#FFFFFF"}
           opacity={toOptionalNumber(props.opacity)}
         >

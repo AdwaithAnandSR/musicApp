@@ -22,6 +22,11 @@ export const PARTICLE_LIMITS = {
   rotateFactor: { min: 0, max: 3, step: 0.05 },
 } as const;
 
+export const HEADER_GRADIENT_LIMITS = {
+  minStops: 2,
+  maxStops: 8,
+} as const;
+
 export const SPRITE_LIMITS = {
   maxCells: 12,
   maxNameLength: 40,
@@ -43,7 +48,7 @@ export interface GitHubPublishParams {
   label?: string;
   notes?: string;
   config: SeasonalParticleConfig;
-  headerGradient: readonly [string, string, string];
+  headerGradient: readonly string[];
   /** Optional enabled sprite cells to also update `client/src/constants/particleSprites.tsx`. */
   spriteCells?: readonly SpriteCellPayload[];
   signal?: AbortSignal;
@@ -195,15 +200,14 @@ export function sanitizeParticleConfig(
   };
 }
 
-export function sanitizeHeaderGradient(
-  gradient: readonly string[],
-): [string, string, string] {
-  const fallback: [string, string, string] = ["#C4B5FD", "#f9f8ff", "#d4c4ff"];
-  return [
-    gradient[0] && isValidHexColor(gradient[0]) ? gradient[0].trim() : fallback[0],
-    gradient[1] && isValidHexColor(gradient[1]) ? gradient[1].trim() : fallback[1],
-    gradient[2] && isValidHexColor(gradient[2]) ? gradient[2].trim() : fallback[2],
-  ];
+export function sanitizeHeaderGradient(gradient: readonly string[]): string[] {
+  const fallback = ["#C4B5FD", "#f9f8ff", "#d4c4ff"];
+  const valid = gradient
+    .filter((stop): stop is string => typeof stop === "string" && isValidHexColor(stop))
+    .map((stop) => stop.trim())
+    .slice(0, HEADER_GRADIENT_LIMITS.maxStops);
+
+  return valid.length >= HEADER_GRADIENT_LIMITS.minStops ? valid : fallback;
 }
 
 export function sanitizeSpriteCells(
@@ -302,7 +306,7 @@ export const SEASONAL_PARTICLES = {
 } as const;
 
 export const SEASONAL_THEMES = {
-  gradient: ["${g[0]}", "${g[1]}", "${g[2]}"],
+  gradient: [${g.map((color) => `"${color}"`).join(", ")}],
 };
 `;
 }
