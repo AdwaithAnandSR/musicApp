@@ -104,12 +104,15 @@ jobs:
             const parsedGrad = JSON.parse(rawGrad);
             if (
               Array.isArray(parsedGrad) &&
-              parsedGrad.length === 3 &&
+              parsedGrad.length >= 2 &&
+              parsedGrad.length <= 8 &&
               parsedGrad.every((s) => typeof s === "string" && hexRe.test(s.trim()))
             ) {
               gradient = parsedGrad.map((s) => s.trim());
             } else {
-              throw new Error("header_gradient must be 3 valid #RRGGBB hex colors.");
+              throw new Error(
+                "header_gradient must be 2 to 8 valid #RRGGBB hex colors.",
+              );
             }
           }
 
@@ -160,7 +163,7 @@ jobs:
             "} as const;",
             "",
             "export const SEASONAL_THEMES = {",
-            `  gradient: ["${gradient[0]}", "${gradient[1]}", "${gradient[2]}"],`,
+            `  gradient: [${gradient.map((c) => `"${c}"`).join(", ")}],`,
             "};",
             "",
           ].join("\n");
