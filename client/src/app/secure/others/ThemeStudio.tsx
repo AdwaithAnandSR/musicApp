@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -20,7 +20,17 @@ import { router } from "expo-router";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import * as Haptics from "expo-haptics";
 
+import { Canvas } from "@shopify/react-native-skia";
+
 import { SeasonalSkiaBackground } from "@components/SeasonalSkiaBackground";
+import { SPRITE_SIZE } from "@constants/particleSprites";
+import {
+  DEFAULT_SPRITE_CELLS,
+  SPRITE_TEMPLATES,
+  buildPreviewSpriteSheet,
+  formatParticleSpritesTsx,
+  type SpriteCellDraft,
+} from "@utils/spritePreviewParser";
 import {
   SEASONAL_PARTICLES,
   SEASONAL_THEMES,
@@ -82,6 +92,12 @@ const cloneConfig = (cfg: SeasonalParticleConfig): SeasonalParticleConfig => ({
   ],
   accentColor: [cfg.accentColor[0], cfg.accentColor[1], cfg.accentColor[2]],
 });
+
+const cloneSpriteCells = (cells: SpriteCellDraft[]): SpriteCellDraft[] =>
+  cells.map((cell) => ({ ...cell }));
+
+const makeSpriteId = (prefix: string) =>
+  `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 const INITIAL_GRADIENT = sanitizeHeaderGradient(SEASONAL_THEMES.gradient);
 const INITIAL_CONFIG = cloneConfig(SEASONAL_PARTICLES);
@@ -349,6 +365,53 @@ const ThemeStudio = () => {
   const [publishResult, setPublishResult] =
     useState<GitHubPublishResult | null>(null);
 
+  const [spriteCells, setSpriteCells] = useState<SpriteCellDraft[]>(() =>
+    cloneSpriteCells(DEFAULT_SPRITE_CELLS),
+  );
+  const [selectedSpriteId, setSelectedSpriteId] = useState<string>(
+    () => DEFAULT_SPRITE_CELLS[0]?.id ?? "",
+  );
+  const [showSpriteSandbox, setShowSpriteSandbox] = useState(true);
+
+  const spriteParse = useMemo(
+    () =>
+      buildPreviewSpriteSheet(spriteCells, draft.haloBlur, draft.crystalBlur),
+    [spriteCells, draft.haloBlur, draft.crystalBlur],
+  );
+
+  const spriteDraftKey = useMemo(
+    () =>
+      `${draft.haloBlur}|${draft.crystalBlur}|${spriteCells
+        .map((c) => `${c.id}:${c.enabled ? 1 : 0}:${c.code}`)
+        .join("||")}`,
+    [draft.haloBlur, draft.crystalBlur, spriteCells],
+  );
+
+  const [liveSprites, setLiveSprites] = useState(() => ({
+    sheet: spriteParse.sheet,
+    count: spriteParse.activeCount,
+    key: spriteDraftKey,
+  }));
+
+  useEffect(() => {
+    const enabledCount = spriteCells.filter((c) => c.enabled).length;
+    if (enabledCount === 0) {
+      setLiveSprites({
+        sheet: spriteParse.sheet,
+        count: 0,
+        key: spriteDraftKey,
+      });
+      return;
+    }
+    if (!spriteParse.hasErrors && spriteParse.activeCount > 0) {
+      setLiveSprites({
+        sheet: spriteParse.sheet,
+        count: spriteParse.activeCount,
+        key: spriteDraftKey,
+      });
+    }
+  }, [spriteCells, spriteParse, spriteDraftKey]);
+
   const handleBack = () => {
     if (router.canGoBack()) {
       router.back();
@@ -434,6 +497,119 @@ const ThemeStudio = () => {
     setActivePresetId(preset.id);
     setReleaseLabel(preset.label);
     setPublishResult(null);
+  };
+
+  const selectedSpriteIndex = Math.max(
+    0,
+    spriteCells.findIndex((c) => c.id === selectedSpriteId),
+  );
+  const selectedSprite = spriteCells[selectedSpriteIndex] ?? null;
+  const selectedParsedSprite = selectedSprite
+    ? spriteParse.cells.find((c) => c.id === selectedSprite.id) ?? null
+    : null;
+  const enabledSpriteCount = spriteCells.filter((c) => c.enabled).length;
+
+  const updateSelectedSprite = (patch: Partial<SpriteCellDraft>) => {
+    if (!selectedSprite) return;
+    setSpriteCells((prev) =>
+      prev.map((cell) =>
+        cell.id === selectedSprite.id ? { ...cell, ...patch } : cell,
+      ),
+    );
+  };
+
+  const addSpriteCell = (name: string, code: string) => {
+    Haptics.selectionAsync().catch(() => {});
+    const newCell: SpriteCellDraft = {
+      id: makeSpriteId("sprite"),
+      name,
+      enabled: true,
+      code,
+    };
+    setSpriteCells((prev) => [...prev, newCell]);
+    setSelectedSpriteId(newCell.id);
+  };
+
+  const duplicateSelectedSprite = () => {
+    if (!selectedSprite) return;
+    Haptics.selectionAsync().catch(() => {});
+    const copy: SpriteCellDraft = {
+      id: makeSpriteId("sprite"),
+      name: `${selectedSprite.name} Copy`,
+      enabled: selectedSprite.enabled,
+      code: selectedSprite.code,
+    };
+    setSpriteCells((prev) => {
+      const idx = prev.findIndex((c) => c.id === selectedSprite.id);
+      if (idx === -1) return [...prev, copy];
+      const next = [...prev];
+      next.splice(idx + 1, 0, copy);
+      return next;
+    });
+    setSelectedSpriteId(copy.id);
+  };
+
+  const removeSelectedSprite = () => {
+    if (!selectedSprite) return;
+    if (spriteCells.length <= 1) {
+      Toast.show("Keep at least one sprite cell", "info");
+      return;
+    }
+    Haptics.selectionAsync().catch(() => {});
+    const remaining = spriteCells.filter((c) => c.id !== selectedSprite.id);
+    const nextIdx = Math.min(selectedSpriteIndex, remaining.length - 1);
+    setSpriteCells(remaining);
+    setSelectedSpriteId(remaining[nextIdx]?.id ?? "");
+  };
+
+  const moveSelectedSprite = (direction: -1 | 1) => {
+    if (!selectedSprite) return;
+    const targetIdx = selectedSpriteIndex + direction;
+    if (targetIdx < 0 || targetIdx >= spriteCells.length) return;
+    Haptics.selectionAsync().catch(() => {});
+    setSpriteCells((prev) => {
+      const next = [...prev];
+      const [item] = next.splice(selectedSpriteIndex, 1);
+      next.splice(targetIdx, 0, item);
+      return next;
+    });
+  };
+
+  const handleCopySpriteCell = () => {
+    if (!selectedSprite) return;
+    Clipboard.setString(selectedSprite.code);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+      () => {},
+    );
+    Toast.show(`Copied "${selectedSprite.name}" code`, "success");
+  };
+
+  const handleCopySpritesFile = () => {
+    Clipboard.setString(formatParticleSpritesTsx(spriteCells));
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+      () => {},
+    );
+    Toast.show("Copied particleSprites.tsx", "success");
+  };
+
+  const handleResetSprites = () => {
+    Alert.alert(
+      "Reset Sprites",
+      "Restore the default 3 sprite cells in the live preview?",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Reset",
+          style: "destructive",
+          onPress: () => {
+            const defaults = cloneSpriteCells(DEFAULT_SPRITE_CELLS);
+            setSpriteCells(defaults);
+            setSelectedSpriteId(defaults[0]?.id ?? "");
+            Toast.show("Sprites reset", "info");
+          },
+        },
+      ],
+    );
   };
 
   const handleCopyCode = () => {
@@ -571,7 +747,12 @@ const ThemeStudio = () => {
           { borderColor: accentHex },
         ]}
       >
-        <SeasonalSkiaBackground config={draft} />
+        <SeasonalSkiaBackground
+          config={draft}
+          spriteSheet={liveSprites.sheet}
+          spriteCount={liveSprites.count}
+          spriteKey={liveSprites.key}
+        />
 
         <View style={styles.previewTopRow} pointerEvents="none">
           <View style={styles.badge}>
@@ -821,6 +1002,294 @@ const ThemeStudio = () => {
               accentColor={accentHex}
               onValueChange={(v) => updateNumberField("accentMix", v, 2)}
             />
+          </View>
+
+          {/* Sprite Preview Sandbox (preview-only Skia JSX) */}
+          <View style={styles.card}>
+            <TouchableOpacity
+              onPress={() => setShowSpriteSandbox((prev) => !prev)}
+              style={styles.spriteHeaderRow}
+              activeOpacity={0.8}
+            >
+              <View style={styles.spriteHeaderLeft}>
+                <Text style={styles.sectionTitle}>Sprite Preview Sandbox</Text>
+                <View style={styles.valuePill}>
+                  <Text style={[styles.valuePillText, { color: accentHex }]}>
+                    {enabledSpriteCount} active
+                  </Text>
+                </View>
+              </View>
+              <Ionicons
+                name={showSpriteSandbox ? "chevron-up" : "chevron-down"}
+                size={18}
+                color="#94a3b8"
+              />
+            </TouchableOpacity>
+
+            <Text style={styles.helperNote}>
+              Edits here drive the live preview immediately without hot reload
+              and stay separate from OTA constants until you copy{" "}
+              particleSprites.tsx.
+            </Text>
+
+            {showSpriteSandbox && (
+              <View style={styles.spriteSectionBody}>
+                {/* Zoomed cell strip */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.spriteStrip}
+                >
+                  {spriteCells.map((cell, idx) => {
+                    const parsed = spriteParse.cells[idx];
+                    const selected = cell.id === selectedSprite?.id;
+                    const hasError = Boolean(parsed?.error);
+                    return (
+                      <TouchableOpacity
+                        key={cell.id}
+                        onPress={() => setSelectedSpriteId(cell.id)}
+                        style={[
+                          styles.spriteThumbCard,
+                          selected && { borderColor: accentHex },
+                          hasError && styles.spriteThumbError,
+                          !cell.enabled && styles.spriteThumbDisabled,
+                        ]}
+                      >
+                        <View style={styles.spriteThumbCanvasWrap}>
+                          {parsed?.element ? (
+                            <Canvas
+                              style={{
+                                width: SPRITE_SIZE,
+                                height: SPRITE_SIZE,
+                              }}
+                            >
+                              {parsed.element}
+                            </Canvas>
+                          ) : (
+                            <Ionicons
+                              name="alert-circle-outline"
+                              size={24}
+                              color="#f87171"
+                            />
+                          )}
+                        </View>
+                        <Text numberOfLines={1} style={styles.spriteThumbName}>
+                          {cell.name.trim() || `Cell ${idx}`}
+                        </Text>
+                        <Text style={styles.spriteThumbMeta}>
+                          {!cell.enabled
+                            ? "Hidden"
+                            : hasError
+                              ? "Error"
+                              : `Cell ${idx}`}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+
+                {/* Add sprite template chips */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.presetRow}
+                >
+                  {SPRITE_TEMPLATES.map((tpl) => (
+                    <TouchableOpacity
+                      key={tpl.id}
+                      onPress={() => addSpriteCell(tpl.name, tpl.code)}
+                      style={styles.spriteChip}
+                    >
+                      <Text style={styles.spriteChipText}>{tpl.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  <TouchableOpacity
+                    onPress={() =>
+                      addSpriteCell(
+                        `Custom ${spriteCells.length + 1}`,
+                        `<Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={10} color="#FFFFFF" />`,
+                      )
+                    }
+                    style={styles.spriteChip}
+                  >
+                    <Text style={styles.spriteChipText}>+ Blank</Text>
+                  </TouchableOpacity>
+                </ScrollView>
+
+                {selectedSprite && (
+                  <View style={styles.spriteEditorBox}>
+                    <View style={styles.spriteMetaRow}>
+                      <TextInput
+                        style={[styles.textInput, styles.flex]}
+                        value={selectedSprite.name}
+                        onChangeText={(name) => updateSelectedSprite({ name })}
+                        placeholder="Sprite name"
+                        placeholderTextColor="#64748b"
+                      />
+                      <TouchableOpacity
+                        onPress={() =>
+                          updateSelectedSprite({
+                            enabled: !selectedSprite.enabled,
+                          })
+                        }
+                        style={[
+                          styles.spriteIconBtn,
+                          selectedSprite.enabled && {
+                            borderColor: accentHex,
+                          },
+                        ]}
+                        accessibilityLabel={
+                          selectedSprite.enabled
+                            ? "Hide sprite cell"
+                            : "Show sprite cell"
+                        }
+                      >
+                        <Ionicons
+                          name={
+                            selectedSprite.enabled
+                              ? "eye-outline"
+                              : "eye-off-outline"
+                          }
+                          size={16}
+                          color={selectedSprite.enabled ? accentHex : "#64748b"}
+                        />
+                      </TouchableOpacity>
+                    </View>
+
+                    <View style={styles.spriteToolRow}>
+                      <TouchableOpacity
+                        onPress={() => moveSelectedSprite(-1)}
+                        disabled={selectedSpriteIndex <= 0}
+                        style={[
+                          styles.spriteSmallBtn,
+                          selectedSpriteIndex <= 0 &&
+                            styles.spriteSmallBtnDisabled,
+                        ]}
+                      >
+                        <Ionicons
+                          name="arrow-back"
+                          size={14}
+                          color="#cbd5e1"
+                        />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => moveSelectedSprite(1)}
+                        disabled={selectedSpriteIndex >= spriteCells.length - 1}
+                        style={[
+                          styles.spriteSmallBtn,
+                          selectedSpriteIndex >= spriteCells.length - 1 &&
+                            styles.spriteSmallBtnDisabled,
+                        ]}
+                      >
+                        <Ionicons
+                          name="arrow-forward"
+                          size={14}
+                          color="#cbd5e1"
+                        />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={duplicateSelectedSprite}
+                        style={styles.spriteSmallBtn}
+                      >
+                        <Ionicons
+                          name="duplicate-outline"
+                          size={14}
+                          color="#cbd5e1"
+                        />
+                        <Text style={styles.spriteSmallBtnText}>Duplicate</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={removeSelectedSprite}
+                        style={[styles.spriteSmallBtn, styles.spriteDeleteBtn]}
+                      >
+                        <Ionicons
+                          name="trash-outline"
+                          size={14}
+                          color="#fca5a5"
+                        />
+                        <Text style={styles.spriteDeleteBtnText}>Remove</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <Text style={styles.inputLabel}>
+                      Cell {selectedSpriteIndex} Skia JSX (64×64)
+                    </Text>
+                    <TextInput
+                      style={styles.spriteCodeInput}
+                      value={selectedSprite.code}
+                      onChangeText={(code) => updateSelectedSprite({ code })}
+                      multiline
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      spellCheck={false}
+                      textAlignVertical="top"
+                      placeholder='<Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={10} color="#FFFFFF" />'
+                      placeholderTextColor="#64748b"
+                    />
+
+                    {selectedParsedSprite?.error ? (
+                      <View style={[styles.statusBanner, styles.statusError]}>
+                        <Ionicons
+                          name="alert-circle-outline"
+                          size={16}
+                          color="#f87171"
+                        />
+                        <Text
+                          style={[
+                            styles.statusText,
+                            styles.flex,
+                            { color: "#fca5a5" },
+                          ]}
+                        >
+                          {selectedParsedSprite.error} (keeping last valid
+                          preview)
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    <Text style={styles.helperNote}>
+                      Tags: Group, Circle, Path, Rect, RoundedRect, Line,
+                      RadialGradient, LinearGradient, BlurMask. Vars:{" "}
+                      SPRITE_SIZE, SPRITE_HALF, haloBlur, crystalBlur, vec(x,y).
+                    </Text>
+                  </View>
+                )}
+
+                <View style={styles.actionRow}>
+                  <TouchableOpacity
+                    onPress={handleCopySpriteCell}
+                    style={styles.resetBtn}
+                  >
+                    <Ionicons name="copy-outline" size={15} color="#cbd5e1" />
+                    <Text style={styles.resetBtnText}>Copy Cell</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={handleCopySpritesFile}
+                    style={[
+                      styles.secondaryActionBtn,
+                      { borderColor: accentHex },
+                    ]}
+                  >
+                    <Ionicons name="code-slash-outline" size={15} color={accentHex} />
+                    <Text
+                      style={[styles.secondaryActionText, { color: accentHex }]}
+                    >
+                      Copy Sprites TSX
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <TouchableOpacity
+                  onPress={handleResetSprites}
+                  style={styles.spriteResetLink}
+                >
+                  <Ionicons name="refresh-outline" size={14} color="#94a3b8" />
+                  <Text style={styles.spriteResetLinkText}>
+                    Reset preview sprites to defaults
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
 
           {/* Header Gradient (SEASONAL_THEMES.gradient) */}
@@ -1483,6 +1952,157 @@ const styles = StyleSheet.create({
     color: "#05080F",
     fontSize: 15,
     fontWeight: "800",
+  },
+  spriteHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  spriteHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  spriteSectionBody: {
+    gap: 10,
+    marginTop: 2,
+  },
+  spriteStrip: {
+    gap: 10,
+    paddingVertical: 2,
+  },
+  spriteThumbCard: {
+    width: 88,
+    alignItems: "center",
+    padding: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#07090D",
+    gap: 3,
+  },
+  spriteThumbError: {
+    borderColor: "#f87171",
+  },
+  spriteThumbDisabled: {
+    opacity: 0.45,
+  },
+  spriteThumbCanvasWrap: {
+    width: SPRITE_SIZE + 2,
+    height: SPRITE_SIZE + 2,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+    backgroundColor: "#030508",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  spriteThumbName: {
+    color: "#e2e8f0",
+    fontSize: 11,
+    fontWeight: "700",
+    maxWidth: "100%",
+  },
+  spriteThumbMeta: {
+    color: "#64748b",
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  spriteChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.16)",
+    backgroundColor: "#141821",
+  },
+  spriteChipText: {
+    color: "#e2e8f0",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  spriteEditorBox: {
+    gap: 8,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+    backgroundColor: "#07090D",
+  },
+  spriteMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  spriteIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#0E1015",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  spriteToolRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  spriteSmallBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#0E1015",
+  },
+  spriteSmallBtnDisabled: {
+    opacity: 0.35,
+  },
+  spriteSmallBtnText: {
+    color: "#cbd5e1",
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  spriteDeleteBtn: {
+    borderColor: "rgba(248, 113, 113, 0.35)",
+    backgroundColor: "rgba(127, 29, 29, 0.25)",
+  },
+  spriteDeleteBtnText: {
+    color: "#fca5a5",
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  spriteCodeInput: {
+    minHeight: 168,
+    maxHeight: 280,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#040609",
+    color: "#a5f3fc",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
+  spriteResetLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    paddingVertical: 4,
+  },
+  spriteResetLinkText: {
+    color: "#94a3b8",
+    fontSize: 12,
+    fontWeight: "600",
   },
 });
 

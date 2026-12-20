@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   AppState,
@@ -55,6 +55,12 @@ const SPRITE_CELL_RECTS = Array.from({ length: SPRITE_VARIANTS }, (_, idx) =>
 export interface SeasonalSkiaBackgroundProps {
   /** Optional particle config override (e.g., live preview in Theme Studio). */
   config?: SeasonalParticleConfig;
+  /** Optional custom sprite sheet override for live preview (Theme Studio only). */
+  spriteSheet?: ReactElement;
+  /** Number of cells in `spriteSheet` (defaults to `SPRITE_VARIANTS`). */
+  spriteCount?: number;
+  /** Cache-busting key that triggers `useTexture` to re-bake when `spriteSheet` changes. */
+  spriteKey?: string | number;
   /** Number of particles (defaults to `config.count` / `SEASONAL_PARTICLES.count`). */
   count?: number;
   /** Speed multiplier (`>= 0`, defaults to `config.speed` / `SEASONAL_PARTICLES.speed`). `0` freezes particles. */
@@ -269,6 +275,9 @@ function SnowParticleAtlas({
 
 export function SeasonalSkiaBackground({
   config = SEASONAL_PARTICLES,
+  spriteSheet: spriteSheetOverride,
+  spriteCount: spriteCountOverride,
+  spriteKey,
   count,
   speed,
   style,
@@ -328,17 +337,51 @@ export function SeasonalSkiaBackground({
     ? Math.max(0, requestedSpeed)
     : 0;
 
+  const activeSpriteCount = useMemo(() => {
+    if (spriteSheetOverride === undefined) return SPRITE_VARIANTS;
+    if (
+      typeof spriteCountOverride === "number" &&
+      Number.isFinite(spriteCountOverride)
+    ) {
+      return Math.max(0, Math.round(spriteCountOverride));
+    }
+    return SPRITE_VARIANTS;
+  }, [spriteSheetOverride, spriteCountOverride]);
+
+  const spriteSheetSize = useMemo<SkSize>(
+    () =>
+      spriteSheetOverride === undefined
+        ? SPRITE_SHEET_SIZE
+        : {
+            width: SPRITE_SIZE * Math.max(1, activeSpriteCount),
+            height: SPRITE_SIZE,
+          },
+    [spriteSheetOverride, activeSpriteCount],
+  );
+
+  const spriteCellRects = useMemo(
+    () =>
+      spriteSheetOverride === undefined
+        ? SPRITE_CELL_RECTS
+        : Array.from({ length: Math.max(1, activeSpriteCount) }, (_, idx) =>
+            Skia.XYWHRect(idx * SPRITE_SIZE, 0, SPRITE_SIZE, SPRITE_SIZE),
+          ),
+    [spriteSheetOverride, activeSpriteCount],
+  );
+
   const seeds = useMemo(
     () => createParticleSeeds(effectiveCount, 202612 + effectiveCount * 31),
     [effectiveCount],
   );
   const sprites = useMemo(
     () =>
-      Array.from(
-        { length: effectiveCount },
-        (_, idx) => SPRITE_CELL_RECTS[idx % SPRITE_VARIANTS],
-      ),
-    [effectiveCount],
+      activeSpriteCount > 0
+        ? Array.from(
+            { length: effectiveCount },
+            (_, idx) => spriteCellRects[idx % activeSpriteCount],
+          )
+        : [],
+    [effectiveCount, activeSpriteCount, spriteCellRects],
   );
 
   const canvasSize = useSharedValue<SkSize>({
@@ -376,15 +419,17 @@ export function SeasonalSkiaBackground({
 
   const haloBlur = config.haloBlur;
   const crystalBlur = config.crystalBlur;
-  const spriteSheet = useMemo(
-    () =>
-      haloBlur === SEASONAL_PARTICLES.haloBlur &&
+  const spriteSheet = useMemo(() => {
+    if (spriteSheetOverride !== undefined) return spriteSheetOverride;
+    return haloBlur === SEASONAL_PARTICLES.haloBlur &&
       crystalBlur === SEASONAL_PARTICLES.crystalBlur
-        ? PARTICLE_SPRITE_SHEET
-        : buildParticleSpriteSheet(haloBlur, crystalBlur),
-    [haloBlur, crystalBlur],
-  );
-  const spriteTexture = useTexture(spriteSheet, SPRITE_SHEET_SIZE, [
+      ? PARTICLE_SPRITE_SHEET
+      : buildParticleSpriteSheet(haloBlur, crystalBlur);
+  }, [spriteSheetOverride, haloBlur, crystalBlur]);
+  const spriteTexture = useTexture(spriteSheet, spriteSheetSize, [
+    spriteSheetOverride !== undefined ? "override" : "default",
+    activeSpriteCount,
+    spriteKey ?? "",
     haloBlur,
     crystalBlur,
   ]);
@@ -401,9 +446,9 @@ export function SeasonalSkiaBackground({
         opaque={opaque}
         pointerEvents="none"
       >
-        {effectiveCount > 0 && (
+        {effectiveCount > 0 && activeSpriteCount > 0 && (
           <SnowParticleAtlas
-            key={effectiveCount}
+            key={`${effectiveCount}:${activeSpriteCount}`}
             count={effectiveCount}
             seeds={seeds}
             sprites={sprites}
