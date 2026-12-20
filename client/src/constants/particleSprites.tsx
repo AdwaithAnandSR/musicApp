@@ -12,7 +12,7 @@ import { SEASONAL_PARTICLES } from "@constants/seasonalParticles";
 
 export const SPRITE_SIZE = 64;
 export const SPRITE_HALF = SPRITE_SIZE / 2;
-export const SPRITE_VARIANTS = 4;
+export const SPRITE_VARIANTS = 3;
 
 const SPRITE_CLIP_RECT = Skia.XYWHRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
 
@@ -20,11 +20,10 @@ const clampNonNegative = (value: number): number =>
   Number.isFinite(value) ? Math.max(0, value) : 0;
 
 /**
- * Builds the 4-cell (256x64) white-luminance sprite sheet for Solstice Winter:
+ * Builds the 3-cell (192x64) white-luminance sprite sheet for Solstice Winter:
  *  - Cell 0: Layered arctic bokeh orb (soft out-of-focus depth flake)
- *  - Cell 1: 4-point ice glint / diamond sparkle (catches light)
- *  - Cell 2: Detailed 6-axis dendritic snowflake crystal
- *  - Cell 3: Soft micro-frost halo / atmospheric snow dust
+ *  - Cell 1: Detailed 6-axis dendritic snowflake crystal
+ *  - Cell 2: Soft micro-frost halo / atmospheric snow dust
  *
  * Draw shapes in white — tint colors come from `SEASONAL_PARTICLES` via
  * `<Atlas colorBlendMode="modulate" />`.
@@ -72,10 +71,7 @@ export function buildParticleSpriteSheet(
       </Group>
 
       {/* Cell 1: Detailed 6-Axis Dendritic Snowflake Crystal */}
-      <Group
-        transform={[{ translateX: SPRITE_SIZE * 2 }]}
-        clip={SPRITE_CLIP_RECT}
-      >
+      <Group transform={[{ translateX: SPRITE_SIZE }]} clip={SPRITE_CLIP_RECT}>
         <Group origin={vec(SPRITE_HALF, SPRITE_HALF)}>
           {/* Main 6 spokes */}
           <Path
@@ -140,7 +136,7 @@ export function buildParticleSpriteSheet(
 
       {/* Cell 2: Soft Micro-Frost Dust */}
       <Group
-        transform={[{ translateX: SPRITE_SIZE * 3 }]}
+        transform={[{ translateX: SPRITE_SIZE * 2 }]}
         clip={SPRITE_CLIP_RECT}
       >
         <Circle cx={SPRITE_HALF} cy={SPRITE_HALF} r={18}>

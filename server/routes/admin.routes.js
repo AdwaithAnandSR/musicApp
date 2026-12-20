@@ -1,5 +1,6 @@
 import express from "express";
 import mongoose from "mongoose";
+import Music from "../models/musics.js";
 
 import {
     getUnSyncedLyrics,
@@ -78,24 +79,64 @@ import { isVideoDownloadBlocked, logVideoDownload } from "../utils/videoCredits.
 
 router.post("/video-download", async (req, res) => {
     try {
-        const { songId, ytId } = req.body || {};
-        if (!songId || !ytId) {
-            return res.status(400).json({ success: false, message: "songId and ytId required" });
+        if (process.env.VERCEL) {
+            return res.status(503).json({
+                success: false,
+                message: "Video generation must be triggered on the worker server"
+            });
         }
+
+        const { songId, ytId } = req.body || {};
+        if (!songId || !mongoose.Types.ObjectId.isValid(songId)) {
+            return res.status(400).json({ success: false, message: "Valid songId required" });
+        }
+
+        const song = await Music.findById(songId)
+            .select("title ytId videoUrl")
+            .lean();
+        if (!song) {
+            return res.status(404).json({ success: false, message: "Song not found" });
+        }
+
+        if (song.videoUrl) {
+            return res.status(409).json({
+                success: false,
+                alreadyExists: true,
+                videoUrl: song.videoUrl,
+                message: "Video already exists for this song"
+            });
+        }
+
+        const resolvedYtId =
+            typeof ytId === "string" && ytId.trim() ? ytId.trim() : song.ytId;
         if (
-            !mongoose.Types.ObjectId.isValid(songId) ||
-            typeof ytId !== "string" ||
-            !/^[A-Za-z0-9_-]{11}$/.test(ytId)
+            typeof resolvedYtId !== "string" ||
+            !/^[A-Za-z0-9_-]{11}$/.test(resolvedYtId)
         ) {
-            return res.status(400).json({ success: false, message: "Invalid songId or ytId" });
+            return res.status(400).json({
+                success: false,
+                message: "Valid ytId is required for video generation"
+            });
+        }
+
+        if (global.activeVideoDownloads?.[resolvedYtId]) {
+            return res.status(409).json({
+                success: false,
+                alreadyInProgress: true,
+                message: "Video generation already in progress"
+            });
         }
 
         // Check video Cloudinary credits before starting
         const creditCheck = await isVideoDownloadBlocked();
         if (creditCheck.blocked) {
             logVideoDownload(
-                'Manual', ytId, songId, 'BLOCKED',
-                creditCheck.reason, 'individual'
+                song.title || "Manual",
+                resolvedYtId,
+                songId,
+                "BLOCKED",
+                creditCheck.reason,
+                "admin_manual"
             );
             return res.status(403).json({
                 success: false,
@@ -103,15 +144,32 @@ router.post("/video-download", async (req, res) => {
             });
         }
 
+        // Re-check after awaiting credit usage to avoid duplicate concurrent starts
+        if (global.activeVideoDownloads?.[resolvedYtId]) {
+            return res.status(409).json({
+                success: false,
+                alreadyInProgress: true,
+                message: "Video generation already in progress"
+            });
+        }
+
         // Run background download
-        processVideoDownload(songId, ytId).catch(err => {
+        processVideoDownload(songId, resolvedYtId).catch(err => {
             console.error("Background video download error:", err);
         });
 
-        res.json({ success: true, message: "Video download started" });
+        return res.json({
+            success: true,
+            message: "Video generation started",
+            songId: String(song._id),
+            ytId: resolvedYtId
+        });
     } catch (err) {
         console.error(err);
-        res.status(500).json({ success: false });
+        return res.status(500).json({
+            success: false,
+            message: "Failed to start video generation"
+        });
     }
 });
 

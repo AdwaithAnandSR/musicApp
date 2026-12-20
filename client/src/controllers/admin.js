@@ -1,4 +1,10 @@
 import axios from "@services/axios";
+import rawAxios from "axios";
+import { getToken } from "@services/storage.js";
+
+const WORKER_BASE_URL =
+    process.env.EXPO_PUBLIC_WORKER_API ??
+    "https://p01--musicapp--87699hjhjdrd.code.run";
 
 /**
  * Fetch all users (admin only).
@@ -68,6 +74,31 @@ export const saveSongsMetadata = async items => {
         "/admin/metadata/import",
         { items },
         { timeout: 60000 },
+    );
+    return res.data;
+};
+
+/**
+ * Trigger background video generation for a song (admin only).
+ * Calls the worker server because video processing uses yt-dlp and internal callbacks.
+ * @param {{ songId: string, ytId?: string }} payload
+ * @returns {Promise<{ success: boolean, message: string, songId?: string, ytId?: string }>}
+ */
+export const triggerVideoDownload = async ({ songId, ytId }) => {
+    if (!songId) {
+        throw new Error("songId is required");
+    }
+    const token = getToken();
+    const res = await rawAxios.post(
+        `${WORKER_BASE_URL}/admin/video-download`,
+        { songId, ...(ytId ? { ytId } : {}) },
+        {
+            timeout: 15000,
+            headers: {
+                "Content-Type": "application/json",
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+        },
     );
     return res.data;
 };

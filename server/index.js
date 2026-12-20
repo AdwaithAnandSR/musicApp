@@ -21,9 +21,7 @@ import statusRoutes from "./routes/status.routes.js";
 import videoStatusRoutes from "./routes/videoStatus.routes.js";
 import internalRoutes from "./routes/internal.routes.js";
 import { updateChannels } from "./scripts/channelWorker.js";
-import { syncFavoriteVideos } from "./scripts/videoSync.js";
 import { resumePendingTasks } from "./scripts/resumeTasks.js";
-import { initVideoChangeListener } from "./scripts/videoChangeListener.js";
 
 import {
     requireAuth,
@@ -90,11 +88,6 @@ if (!process.env.VERCEL) {
             console.log("[Cron] Triggering daily channel sync...");
             await updateChannels();
 
-            console.log(
-                "[Cron] Triggering daily video sync for favorited songs..."
-            );
-            await syncFavoriteVideos();
-
             console.log("[Daily Sync] Completed.");
         } catch (err) {
             console.error("[Daily Sync] Error:", err);
@@ -120,9 +113,6 @@ if (!process.env.VERCEL) {
     app.listen(PORT, "0.0.0.0", () => {
         console.log(`Server running at http://localhost:${PORT}`);
         setTimeout(resumePendingTasks, 3000);
-
-        // Start listening to real-time database changes
-        initVideoChangeListener();
     });
 }
 
