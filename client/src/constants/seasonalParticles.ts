@@ -51,7 +51,6 @@ export interface SeasonalParticleConfig {
   accentColor: RGBTuple;
   accentMix: number;
   rotateFactor: number;
-  /** Optional full-control overrides (defaults applied in SeasonalSkiaBackground). */
   spriteSize?: AllowedSpriteSize;
   particleMargin?: number;
   seed?: number;
@@ -65,12 +64,12 @@ export interface SeasonalParticleConfig {
  * Constants for the active seasonal particle effect.
  * Edit values here or publish updates via Admin -> Theme Studio.
  */
-export const SEASONAL_PARTICLES = {
-  count: 58,
+export const SEASONAL_PARTICLES: SeasonalParticleConfig = {
+  count: 50,
   speed: 0.15,
   swayFrequency: 0.96,
-  haloBlur: 16,
-  crystalBlur: 1,
+  haloBlur: 10.2,
+  crystalBlur: 0,
   baseScale: 0.63,
   scaleRange: 0.45,
   baseSpeedPx: 38,
@@ -79,10 +78,39 @@ export const SEASONAL_PARTICLES = {
   alphaRange: 0.48,
   primaryColor: [1, 0.88, 0.62],
   secondaryColor: [1, 0.52, 0.24],
-  accentColor: [0.769, 0.71, 0.992],
-  accentMix: 0.8,
-  rotateFactor: 3,
-} as const;
+  accentColor: [0, 0.898, 1],
+  accentMix: 0.6,
+  rotateFactor: 2.9,
+  spriteSize: 64,
+  particleMargin: 48,
+  seed: 202612,
+  tintMode: "modulate",
+  blendMode: "softLight",
+  motion: {
+    mode: "swirl",
+    swayAmpRange: [12, 46],
+    swayFreqRange: [0.45, 1.65],
+    secondarySwayFreqRatio: 0.55,
+    secondarySwayAmpRatio: 0.25,
+    depthRange: [0.25, 1],
+    sizeFactorRange: [0.75, 1.35],
+    rotSpeedRange: [-1.2, 1.2],
+    scalePulseAmp: 0,
+    scalePulseFreq: 1.2,
+    verticalBobAmp: 0,
+    windGustAmp: 0,
+    windGustFreq: 0.35,
+  },
+  fade: {
+    top: [-0.08, 0.1],
+    bottom: [0.88, 1.08],
+    horizontal: [-0.15, 0],
+    twinkleCurve: "sine",
+    twinkleBase: 0.78,
+    twinkleAmp: 0.22,
+    twinkleFreq: 0.9,
+  },
+};
 
 export const SEASONAL_THEMES = {
   gradient: ["#FDBA74", "#FFF7ED", "#FB923C"],
