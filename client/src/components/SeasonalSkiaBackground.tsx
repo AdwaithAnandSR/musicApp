@@ -968,6 +968,7 @@ export function SeasonalSkiaBackground({
 const styles = StyleSheet.create({
   container: {
     ...StyleSheet.absoluteFill,
+    backgroundColor: "black"
   },
 });
 

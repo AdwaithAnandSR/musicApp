@@ -6,7 +6,10 @@ const _layout = () => {
             initialRouteName="Search"
             screenOptions={{
                 headerShown: false,
-                animation: "slide_from_right"
+                animation: "slide_from_right",
+                contentStyle: {
+      backgroundColor: "transparent",
+    },
             }}
         />
     );

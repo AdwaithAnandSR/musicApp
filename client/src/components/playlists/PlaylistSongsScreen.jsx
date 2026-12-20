@@ -879,7 +879,7 @@ const PlaylistSongsScreen = () => {
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: "black",
+    backgroundColor: "transparent",
     height: "100%",
   },
   searchContainer: {

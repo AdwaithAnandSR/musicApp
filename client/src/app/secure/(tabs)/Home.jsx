@@ -99,7 +99,7 @@ const Home = () => {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: "black" }}>
+    <View style={{ flex: 1, backgroundColor: "transparent" }}>
       <Header
         title="Musics"
         scrollY={scrollY}
