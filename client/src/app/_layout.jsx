@@ -13,6 +13,7 @@ import {
   updateMusicWidgetSnapshot,
 } from "@services/widgetService";
 import { usePlayer } from "@store/player";
+import { startWidgetBridge } from "@services/widgetBridge";
 
 const Layout = () => {
   const isAuthenticated = useAppStatus((state) => state.user?.isVerified);
@@ -24,6 +25,7 @@ const Layout = () => {
     verify();
 
     const widgetSub = initWidgetInteractionListener();
+    const stopWidgetBridge = startWidgetBridge();
 
     // Sync initial widget state without wiping persisted track on cold launch
     const playerState = usePlayer.getState();
@@ -38,6 +40,7 @@ const Layout = () => {
 
     return () => {
       widgetSub?.remove?.();
+      stopWidgetBridge?.();
     };
   }, []);
 

@@ -9,3 +9,6 @@ node_modules/
 expo-env.d.ts
 # @end expo-cli
 .env
+
+# local expo modules: their android/ folders are source, not generated
+!modules/*/android/

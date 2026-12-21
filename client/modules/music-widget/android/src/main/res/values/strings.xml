@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mw_hero_label">Music Hero (v2)</string>
+    <string name="mw_hero_description">Full-artwork player with controls</string>
+    <string name="mw_cd_prev">Previous track</string>
+    <string name="mw_cd_play">Play</string>
+    <string name="mw_cd_pause">Pause</string>
+    <string name="mw_cd_next">Next track</string>
+    <string name="mw_default_title">Nothing playing</string>
+    <string name="mw_default_artist">Tap to open Music</string>
+    <string name="mw_unknown_title">Unknown title</string>
+    <string name="mw_unknown_artist">Unknown artist</string>
+</resources>
