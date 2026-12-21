@@ -1,0 +1,845 @@
+
+=== git ===
+?? AGENTS.md
+?? widget-recon/
+main
+106c98b feat: deploy seasonal particles Solstice Winter
+
+=== node / npm ===
+v24.17.0
+11.17.0
+
+=== package versions ===
+expo: 58.1.3
+react-native: 0.88.2
+expo-audio: 58.0.12
+expo-modules-core: 58.2.2
+react-native-android-widget: 0.24.0
+react-native-mmkv: 3.3.3
+
+=== app root listing ===
+total 631
+drwx------.  12 u0_a420 u0_a420   3452 Dec 21 00:22 .
+drwx------.   8 u0_a420 u0_a420   3452 Dec 21 00:04 ..
+drwx------.   3 u0_a420 u0_a420   3452 Dec 12 08:58 .eas
+drwx------.   5 u0_a420 u0_a420   3452 Dec 20 20:01 .expo
+-rw-------.   1 u0_a420 u0_a420    186 Dec 12 08:58 .gitignore
+-rw-------.   1 u0_a420 u0_a420     22 Dec 12 08:58 .npmrc
+-rw-------.   1 u0_a420 u0_a420   1017 Dec 21 00:21 AGENTS.md
+drwx------.   4 u0_a420 u0_a420   3452 Dec 12 10:31 android
+-rw-------.   1 u0_a420 u0_a420   2716 Dec 21 00:16 app.json
+-rw-------.   1 u0_a420 u0_a420    108 Dec 12 08:58 babel.config.js
+-rw-------.   1 u0_a420 u0_a420   1272 Dec 19 19:55 eas.json
+-rw-------.   1 u0_a420 u0_a420    407 Dec 19 15:53 eslint.config.js
+-rw-------.   1 u0_a420 u0_a420    110 Dec 20 18:06 expo-env.d.ts
+-rw-------.   1 u0_a420 u0_a420    217 Dec 12 08:58 index.js
+drwx------.   4 u0_a420 u0_a420   3452 Dec 12 10:31 ios
+-rw-------.   1 u0_a420 u0_a420    552 Dec 19 22:57 metro.config.js
+drwx------. 585 u0_a420 u0_a420  53248 Dec 19 15:13 node_modules
+-rw-------.   1 u0_a420 u0_a420 512584 Dec 19 15:53 package-lock.json
+-rw-------.   1 u0_a420 u0_a420   2801 Dec 19 19:21 package.json
+drwx------.   2 u0_a420 u0_a420   3452 Dec 19 15:53 patches
+drwx------.   2 u0_a420 u0_a420   3452 Dec 16 13:06 plugins
+drwx------.  13 u0_a420 u0_a420   3452 Dec 19 22:57 src
+drwx------.   4 u0_a420 u0_a420   3452 Dec 12 08:58 test
+-rw-------.   1 u0_a420 u0_a420    798 Dec 12 08:58 tsconfig.json
+drwx------.   2 u0_a420 u0_a420   3452 Dec 21 00:22 widget-recon
+
+=== native projects present? ===
+app
+build.gradle
+gradle
+gradle.properties
+gradlew
+gradlew.bat
+settings.gradle
+Music
+Music.xcodeproj
+Podfile
+Podfile.properties.json
+
+=== gradle files (only if android/ exists) ===
+--- android/build.gradle ---
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+buildscript {
+  repositories {
+    google()
+    mavenCentral()
+  }
+  dependencies {
+    classpath('com.android.tools.build:gradle')
+    classpath('com.facebook.react:react-native-gradle-plugin')
+    def kotlinVersion = findProperty('android.kotlinVersion')
+    classpath(kotlinVersion ? "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion" : 'org.jetbrains.kotlin:kotlin-gradle-plugin')
+  }
+}
+
+allprojects {
+  repositories {
+    google()
+    mavenCentral()
+    maven { url 'https://www.jitpack.io' }
+  }
+}
+
+apply plugin: "expo-root-project"
+apply plugin: "com.facebook.react.rootproject"
+--- android/settings.gradle ---
+pluginManagement {
+  def reactNativeGradlePlugin = new File(
+    providers.exec {
+      workingDir(rootDir)
+      commandLine("node", "--print", "require.resolve('@react-native/gradle-plugin/package.json', { paths: [require.resolve('react-native/package.json')] })")
+    }.standardOutput.asText.get().trim()
+  ).getParentFile().absolutePath
+  includeBuild(reactNativeGradlePlugin)
+  
+  def expoPluginsPath = new File(
+    providers.exec {
+      workingDir(rootDir)
+      commandLine("node", "--print", "require.resolve('expo-modules-autolinking/package.json', { paths: [require.resolve('expo/package.json')] })")
+    }.standardOutput.asText.get().trim(),
+    "../android/expo-gradle-plugin"
+  ).absolutePath
+  includeBuild(expoPluginsPath)
+}
+
+plugins {
+  id("com.facebook.react.settings")
+  id("expo-autolinking-settings")
+}
+
+extensions.configure(com.facebook.react.ReactSettingsExtension) { ex ->
+  if (System.getenv('EXPO_USE_COMMUNITY_AUTOLINKING') == '1') {
+    ex.autolinkLibrariesFromCommand()
+  } else {
+    ex.autolinkLibrariesFromCommand(expoAutolinking.rnConfigCommand)
+  }
+}
+expoAutolinking.useExpoModules()
+
+rootProject.name = 'Music'
+
+expoAutolinking.useExpoVersionCatalog()
+
+include ':app'
+includeBuild(expoAutolinking.reactNativeGradlePlugin)
+--- android/gradle.properties ---
+# Project-wide Gradle settings.
+
+# IDE (e.g. Android Studio) users:
+# Gradle settings configured through the IDE *will override*
+# any settings specified in this file.
+
+# For more details on how to configure your build environment visit
+# http://www.gradle.org/docs/current/userguide/build_environment.html
+
+# Specifies the JVM arguments used for the daemon process.
+# The setting is particularly useful for tweaking memory settings.
+# Default value: -Xmx512m -XX:MaxMetaspaceSize=256m
+org.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m
+
+# When configured, Gradle will run in incubating parallel mode.
+# This option should only be used with decoupled projects. More details, visit
+# http://www.gradle.org/docs/current/userguide/multi_project_builds.html#sec:decoupled_projects
+org.gradle.parallel=true
+
+# AndroidX package structure to make it clearer which packages are bundled with the
+# Android operating system, and which are packaged with your app's APK
+# https://developer.android.com/topic/libraries/support-library/androidx-rn
+android.useAndroidX=true
+
+# Enable AAPT2 PNG crunching
+android.enablePngCrunchInReleaseBuilds=true
+
+# Enable R8 in release builds to shrink, optimize and obfuscate the Java/Kotlin code.
+# The app is optimized using the `proguard-android-optimize.txt` preset.
+# Add custom keep rules to android/app/proguard-rules.pro.
+# See https://developer.android.com/topic/performance/app-optimization/enable-app-optimization
+android.enableMinifyInReleaseBuilds=true
+
+# Use this property to specify which architecture you want to build.
+# You can also override it from the CLI using
+# ./gradlew <task> -PreactNativeArchitectures=x86_64
+reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64
+
+# Use this property to enable support to the new architecture.
+# This will allow you to use TurboModules and the Fabric render in
+# your application. You should enable this flag either if you want
+# to write custom TurboModules/Fabric components OR use libraries that
+# are providing them.
+newArchEnabled=true
+
+# Use this property to enable or disable the Hermes JS engine.
+# If set to false, you will be using JSC instead.
+hermesEnabled=true
+
+# Use this property to enable edge-to-edge display support.
+# This allows your app to draw behind system bars for an immersive UI.
+# Note: Only works with ReactActivity and should not be used with custom Activity.
+edgeToEdgeEnabled=true
+
+# Enable GIF support in React Native's <Image> component.
+# Disable to reduce app size if you only render GIFs via expo-image.
+# See https://docs.expo.dev/distribution/app-size/
+expo.gif.enabled=true
+# Enable WebP support in React Native's <Image> component.
+# Disable to reduce app size if you only render WebP via expo-image.
+# See https://docs.expo.dev/distribution/app-size/
+expo.webp.enabled=true
+# Enable animated WebP support in React Native's <Image> component.
+# Disabled by default because iOS doesn't support animated WebP.
+expo.webp.animated=false
+
+# Enable network inspector
+EX_DEV_CLIENT_NETWORK_INSPECTOR=true
+
+# Use legacy packaging to compress native libraries in the resulting APK.
+expo.useLegacyPackaging=false
+
+# Opt out of built-in kotlin and new DSL behavior that ships with AGP 9.
+# Starting from AGP 10.x these opt outs will be removed.
+android.builtInKotlin=false
+android.newDsl=false
+
+expo.inlineModules.watchedDirectories=[]--- android/gradle/wrapper/gradle-wrapper.properties ---
+distributionBase=GRADLE_USER_HOME
+distributionPath=wrapper/dists
+distributionUrl=https\://services.gradle.org/distributions/gradle-9.4.1-bin.zip
+networkTimeout=10000
+validateDistributionUrl=true
+zipStoreBase=GRADLE_USER_HOME
+zipStorePath=wrapper/dists
+--- android/app/build.gradle (first 120 lines) ---
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
+
+/**
+ * This is the configuration block to customize your React Native Android app.
+ * By default you don't need to apply any configuration, just uncomment the lines you need.
+ */
+react {
+    entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')", projectRoot, "android", "absolute"].execute(null, rootDir).text.trim())
+    reactNativeDir = new File(["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootDir).text.trim()).getParentFile().getAbsoluteFile()
+    hermesCommand = new File(["node", "--print", "require.resolve('hermes-compiler/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim()).getParentFile().getAbsolutePath() + "/hermesc/%OS-BIN%/hermesc"
+    codegenDir = new File(["node", "--print", "require.resolve('@react-native/codegen/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim()).getParentFile().getAbsoluteFile()
+
+    enableBundleCompression = (findProperty('android.enableBundleCompression') ?: false).toBoolean()
+    // Use Expo CLI to bundle the app, this ensures the Metro config
+    // works correctly with Expo projects.
+    cliFile = new File(["node", "--print", "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"].execute(null, rootDir).text.trim())
+    bundleCommand = "export:embed"
+
+    /* Folders */
+     //   The root of your project, i.e. where "package.json" lives. Default is '../..'
+    // root = file("../../")
+    //   The folder where the react-native NPM package is. Default is ../../node_modules/react-native
+    // reactNativeDir = file("../../node_modules/react-native")
+    //   The folder where the react-native Codegen package is. Default is ../../node_modules/@react-native/codegen
+    // codegenDir = file("../../node_modules/@react-native/codegen")
+
+    /* Variants */
+    //   The list of variants to that are debuggable. For those we're going to
+    //   skip the bundling of the JS bundle and the assets. By default is just 'debug'.
+    //   If you add flavors like lite, prod, etc. you'll have to list your debuggableVariants.
+    // debuggableVariants = ["liteDebug", "prodDebug"]
+
+    /* Bundling */
+    //   A list containing the node command and its flags. Default is just 'node'.
+    // nodeExecutableAndArgs = ["node"]
+
+    //
+    //   The path to the CLI configuration file. Default is empty.
+    // bundleConfig = file(../rn-cli.config.js)
+    //
+    //   The name of the generated asset file containing your JS bundle
+    // bundleAssetName = "MyApplication.android.bundle"
+    //
+    //   The entry file for bundle generation. Default is 'index.android.js' or 'index.js'
+    // entryFile = file("../js/MyApplication.android.js")
+    //
+    //   A list of extra flags to pass to the 'bundle' commands.
+    //   See https://github.com/react-native-community/cli/blob/main/docs/commands.md#bundle
+    // extraPackagerArgs = []
+
+    /* Hermes Commands */
+    //   The hermes compiler command to run. By default it is 'hermesc'
+    // hermesCommand = "$rootDir/my-custom-hermesc/bin/hermesc"
+    //
+    //   The list of flags to pass to the Hermes compiler. By default is "-O", "-output-source-map"
+    // hermesFlags = ["-O", "-output-source-map"]
+
+    /* Autolinking */
+    autolinkLibrariesWithApp()
+}
+
+/**
+ * Set this to true in release builds to optimize the app using [R8](https://developer.android.com/topic/performance/app-optimization/enable-app-optimization).
+ */
+def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBuilds') ?: false).toBoolean()
+
+/**
+ * The preferred build flavor of JavaScriptCore (JSC)
+ *
+ * For example, to use the international variant, you can use:
+ * `def jscFlavor = 'org.webkit:android-jsc-intl:+'`
+ *
+ * The international variant includes ICU i18n library and necessary data
+ * allowing to use e.g. `Date.toLocaleString` and `String.localeCompare` that
+ * give correct results when using with locales other than en-US. Note that
+ * this variant is about 6MiB larger per architecture than default.
+ */
+def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
+
+android {
+    ndkVersion rootProject.ext.ndkVersion
+
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    namespace 'com.adwaithananddev.music'
+    defaultConfig {
+        applicationId 'com.adwaithananddev.music'
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "2.4.0"
+
+        buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
+    }
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            // Caution! In production, you need to generate your own keystore file.
+            // see https://reactnative.dev/docs/signed-apk-android.
+            signingConfig signingConfigs.debug
+            def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
+            shrinkResources enableShrinkResources.toBoolean()
+            minifyEnabled enableMinifyInReleaseBuilds
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            def enablePngCrunchInRelease = findProperty('android.enablePngCrunchInReleaseBuilds') ?: 'true'
+
+=== expo-audio android sources ===
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioExceptions.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPreloadManager.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecorder.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioStream.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioStreamFileWriter.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioUtils.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/PlayRequestingPlayer.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/Playable.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/RingerModeReceiver.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioPlaybackServiceConnection.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioRecordingService.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioRecordingServiceConnection.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/BaseServiceConnection.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/SeekInterval.kt
+--- manifest ---
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+</manifest>
+--- build.gradle ---
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.audio'
+version = '58.0.12'
+
+android {
+  namespace "expo.modules.audio"
+  defaultConfig {
+    versionCode 1
+    versionName "58.0.12"
+  }
+
+  compileOptions {
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+}
+
+repositories {
+  mavenCentral()
+}
+
+dependencies {
+  implementation 'androidx.appcompat:appcompat:1.7.1'
+  implementation 'androidx.core:core-ktx:1.15.0'
+
+  def androidxMedia3Version = "1.9.1"
+  implementation "androidx.media3:media3-session:$androidxMedia3Version"
+  implementation "androidx.media3:media3-exoplayer:$androidxMedia3Version"
+  implementation "androidx.media3:media3-exoplayer-dash:$androidxMedia3Version"
+  implementation "androidx.media3:media3-datasource:$androidxMedia3Version"
+  implementation "androidx.media3:media3-datasource-okhttp:$androidxMedia3Version"
+  implementation "androidx.media3:media3-exoplayer-hls:$androidxMedia3Version"
+  implementation "androidx.media3:media3-exoplayer-smoothstreaming:$androidxMedia3Version"
+
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'io.mockk:mockk:1.14.9'
+}
+
+=== expo-audio media session usage ===
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt:18:import androidx.media3.session.MediaSession
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt:69:  override var mediaSession: MediaSession = buildBasicMediaSession(context, ref) { requestPlay() }
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt:203:  override fun assignBasicMediaSession() {
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt:205:    mediaSession = buildBasicMediaSession(context, ref) { requestPlay() }
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt:12:import androidx.media3.session.MediaSession
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt:46:  override var mediaSession: MediaSession = buildBasicMediaSession(context, ref) { requestPlay() }
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt:255:  override fun assignBasicMediaSession() {
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt:257:    mediaSession = buildBasicMediaSession(appContext?.reactContext ?: return, ref) { requestPlay() }
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioUtils.kt:9:import androidx.media3.session.MediaSession
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioUtils.kt:37:fun buildBasicMediaSession(context: Context, player: Player, onPlay: () -> Unit): MediaSession {
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioUtils.kt:38:  return MediaSession.Builder(context, PlayRequestingPlayer(player, onPlay))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioUtils.kt:39:    .setId("ExpoAudioBasicMediaSession_${player.hashCode()}")
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt:5:import androidx.media3.session.MediaSession
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt:14:  var mediaSession: MediaSession
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt:23:  fun assignBasicMediaSession()
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/PlayRequestingPlayer.kt:7:// A media session calls `play()` on its player directly, and a Media3 `MediaController` can also
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:21:import androidx.media3.session.CommandButton
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:22:import androidx.media3.session.MediaSession
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:23:import androidx.media3.session.MediaSessionService
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:25:import androidx.media3.session.SessionCommand
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:42:class AudioControlsService : MediaSessionService() {
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:45:  private var mediaSession: MediaSession? = null
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:273:    5.0 -> CommandButton.ICON_SKIP_BACK_5
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:274:    10.0 -> CommandButton.ICON_SKIP_BACK_10
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:275:    15.0 -> CommandButton.ICON_SKIP_BACK_15
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:276:    30.0 -> CommandButton.ICON_SKIP_BACK_30
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:277:    else -> CommandButton.ICON_SKIP_BACK
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:281:    5.0 -> CommandButton.ICON_SKIP_FORWARD_5
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:282:    10.0 -> CommandButton.ICON_SKIP_FORWARD_10
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:283:    15.0 -> CommandButton.ICON_SKIP_FORWARD_15
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:284:    30.0 -> CommandButton.ICON_SKIP_FORWARD_30
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:285:    else -> CommandButton.ICON_SKIP_FORWARD
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:290:    val mediaButtons = mutableListOf<CommandButton>()
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:296:        CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:299:          .setSessionCommand(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:300:          .setSlots(CommandButton.SLOT_BACK)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:306:        CommandButton.Builder(skipBackIcon(backwardSeconds))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:309:          .setSessionCommand(SessionCommand(ACTION_SEEK_BACKWARD, Bundle.EMPTY))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:310:          .setSlots(CommandButton.SLOT_BACK)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:316:      CommandButton.Builder(
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:318:          CommandButton.ICON_PAUSE
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:320:          CommandButton.ICON_PLAY
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:332:        .setSlots(CommandButton.SLOT_CENTRAL)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:338:        CommandButton.Builder(CommandButton.ICON_NEXT)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:341:          .setSessionCommand(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:342:          .setSlots(CommandButton.SLOT_FORWARD)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:348:        CommandButton.Builder(skipForwardIcon(forwardSeconds))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:351:          .setSessionCommand(SessionCommand(ACTION_SEEK_FORWARD, Bundle.EMPTY))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:352:          .setSlots(CommandButton.SLOT_FORWARD)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:399:  override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:458:        // `buildBasicMediaSession` (and from sessions for other players); two
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:459:        // MediaSession instances with the empty default ID throw on construction.
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:460:        val session = MediaSession.Builder(context, sessionPlayer)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:462:          .setCallback(AudioMediaSessionCallback(this@AudioControlsService))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:505:    playable?.assignBasicMediaSession()
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:510:  override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:540:        val session = MediaSession.Builder(context, sessionPlayer)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:542:          .setCallback(AudioMediaSessionCallback(this@AudioControlsService))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:7:import androidx.media3.session.MediaSession
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:8:import androidx.media3.session.SessionCommand
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:14:class AudioMediaSessionCallback(
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:16:) : MediaSession.Callback {
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:18:    session: MediaSession,
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:19:    controller: MediaSession.ControllerInfo
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:20:  ): MediaSession.ConnectionResult {
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:22:      val availablePlayerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:38:      val availableSessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:39:        .add(SessionCommand(AudioControlsService.ACTION_SEEK_BACKWARD, Bundle.EMPTY))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:40:        .add(SessionCommand(AudioControlsService.ACTION_SEEK_FORWARD, Bundle.EMPTY))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:43:            add(SessionCommand(AudioControlsService.ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:46:            add(SessionCommand(AudioControlsService.ACTION_NEXT_TRACK, Bundle.EMPTY))
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:51:      return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:53:        .setAvailableSessionCommands(availableSessionCommands)
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:56:      return MediaSession.ConnectionResult.reject()
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:61:    session: MediaSession,
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:62:    controller: MediaSession.ControllerInfo,
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:63:    command: SessionCommand,
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioPlaybackServiceConnection.kt:7:import androidx.media3.session.MediaSessionService.SERVICE_INTERFACE
+node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt:25:// MediaSession reads artwork from Player.mediaMetadata, but expo-audio lock-screen metadata can
+
+=== expo-audio service class source ===
+--- node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt ---
+package expo.modules.audio.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaStyleNotificationHelper
+import androidx.media3.session.SessionCommand
+import expo.modules.audio.AudioLockScreenOptions
+import expo.modules.audio.LockScreenPlayable
+import expo.modules.audio.Metadata
+import expo.modules.audio.PlayRequestingPlayer
+import expo.modules.audio.getPlaybackServiceErrorMessage
+import expo.modules.kotlin.AppContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
+import java.net.URL
+
+@OptIn(UnstableApi::class)
+class AudioControlsService : MediaSessionService() {
+  private lateinit var audioManager: AudioManager
+  private val binder = AudioPlaybackServiceBinder(this)
+  private var mediaSession: MediaSession? = null
+  private var sessionMetadataPlayer: MetadataInjectingPlayer? = null
+  private var currentMetadata: Metadata? = null
+  private var currentPlayable: LockScreenPlayable? = null
+  private var currentOptions: AudioLockScreenOptions? = null
+  private val scope = CoroutineScope(Dispatchers.IO)
+  private var currentArtworkUrl: URL? = null
+  private var currentArtwork: Bitmap? = null
+  private var artworkLoadJob: Job? = null
+  private val notificationId: Int
+    get() = currentPlayable?.hashCode() ?: CHANNEL_ID.hashCode()
+
+  private var weakContext: WeakReference<AppContext>? = null
+  var appContext: AppContext?
+    get() = weakContext?.get()
+    set(value) {
+      weakContext = value?.let { WeakReference(it) }
+    }
+
+  var playsInSilentMode: Boolean = true
+  var playbackListener: Player.Listener? = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    ensureForegroundNotification()
+
+    val playable = currentPlayable
+    val currentPlayer = playable?.player
+    val context = appContext
+    if (playable == null || currentPlayer == null || context == null) {
+      stopForeground(STOP_FOREGROUND_REMOVE)
+      return super.onStartCommand(intent, flags, startId)
+    }
+
+    context.mainQueue.launch {
+      when (intent?.action) {
+        ACTION_PLAY -> {
+          if (shouldPlayInSilentMode()) {
+            playable.requestPlay()
+          }
+        }
+        ACTION_PAUSE -> currentPlayer.pause()
+        ACTION_TOGGLE ->
+          if (currentPlayer.isPlaying) {
+            currentPlayer.pause()
+          } else if (shouldPlayInSilentMode()) {
+            playable.requestPlay()
+          }
+
+        ACTION_SEEK_FORWARD -> seekForward()
+        ACTION_SEEK_BACKWARD -> seekBackward()
+        ACTION_NEXT_TRACK -> nextTrack()
+        ACTION_PREVIOUS_TRACK -> previousTrack()
+      }
+    }
+
+    postOrStartForegroundNotification(startInForeground = false)
+    return super.onStartCommand(intent, flags, startId)
+  }
+
+  private fun ensureForegroundNotification() {
+    val notification = buildNotification() ?: buildPlaceholderNotification()
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        startForeground(
+          notificationId,
+          notification,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        )
+      } else {
+        startForeground(notificationId, notification)
+      }
+    } catch (e: Exception) {
+      appContext?.jsLogger?.error(
+        getPlaybackServiceErrorMessage("Failed to promote the expo-audio playback service to foreground"),
+        e
+      )
+    }
+  }
+
+  private fun buildPlaceholderNotification(): Notification =
+    NotificationCompat.Builder(this, CHANNEL_ID)
+      .setSmallIcon(androidx.media3.session.R.drawable.media3_icon_circular_play)
+      .setContentTitle("‎")
+      .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+      .setSilent(true)
+      .setShowWhen(false)
+      .build()
+
+  override fun onCreate() {
+    super.onCreate()
+    audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+    createNotificationChannelIfNeeded()
+  }
+
+  private fun shouldPlayInSilentMode(): Boolean {
+    return playsInSilentMode || audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL
+  }
+
+  private fun createNotificationChannelIfNeeded() {
+    val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
+        notificationManager.createNotificationChannel(
+          NotificationChannel(
+            CHANNEL_ID,
+            CHANNEL_ID,
+            NotificationManager.IMPORTANCE_LOW
+          )
+        )
+      }
+    }
+  }
+
+  private fun buildContentIntent(): PendingIntent? {
+    val appIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return null
+    return PendingIntent.getActivity(
+      this,
+      0,
+      appIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+  }
+
+  private fun buildActionPendingIntent(action: String): PendingIntent {
+    val intent = Intent(this, AudioControlsService::class.java).setAction(action)
+    return PendingIntent.getService(
+      this,
+      action.hashCode(),
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+  }
+
+  private fun buildNotification(): Notification? {
+    val session = mediaSession ?: return null
+
+    val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+      .setSmallIcon(androidx.media3.session.R.drawable.media3_icon_circular_play)
+      // If the title is null or empty string android sets the notification to "<AppName> is running..." we want to keep the notification empty so we \u200E to keep the text empty.
+      .setContentTitle(currentMetadata?.title ?: "\u200E")
+      .setContentText(currentMetadata?.artist)
+      .setSubText(currentMetadata?.albumTitle)
+      .setLargeIcon(currentArtwork)
+      .setContentIntent(buildContentIntent())
+      .setAutoCancel(false)
+      .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+
+    val style = MediaStyleNotificationHelper.MediaStyle(session)
+
+    // Older Android system UI expects explicit notification actions for transport controls.
+    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+      val compactViewIndices = mutableListOf<Int>()
+      var currentIndex = 0
+
+      if (currentOptions?.showPreviousTrack == true && currentPlayable?.supportsPreviousTrack == true) {
+        builder.addAction(
+--- node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioPlaybackServiceConnection.kt ---
+package expo.modules.audio.service
+
+import android.content.ComponentName
+import android.os.IBinder
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSessionService.SERVICE_INTERFACE
+import expo.modules.audio.LockScreenPlayable
+import expo.modules.audio.getPlaybackServiceErrorMessage
+import expo.modules.kotlin.AppContext
+import java.lang.ref.WeakReference
+
+class AudioPlaybackServiceBinder(val service: AudioControlsService) : android.os.Binder()
+
+@OptIn(UnstableApi::class)
+class AudioPlaybackServiceConnection(
+  val playable: WeakReference<LockScreenPlayable>,
+  appContext: AppContext
+) : BaseServiceConnection<AudioPlaybackServiceBinder>(appContext) {
+  var playbackServiceBinder: AudioPlaybackServiceBinder? = null
+    private set
+
+  var playsInSilentMode: Boolean = true
+
+  @Volatile
+  private var isReleased = false
+
+  fun release() {
+    isReleased = true
+  }
+
+  fun bindWithService() {
+    if (bindingState == ServiceBindingState.BOUND || bindingState == ServiceBindingState.BINDING || bindingState == ServiceBindingState.UNBINDING) {
+      return
+    }
+
+    if (bindingState == ServiceBindingState.UNBOUND || bindingState == ServiceBindingState.FAILED) {
+      val reactContext = appContext.reactContext ?: run {
+        onBindingFailed("Binding with the expo-audio playback service failed: React context lost")
+        return
+      }
+      val serviceStarted = startServiceAndBind(appContext, reactContext, this, AudioControlsService::class.java, SERVICE_INTERFACE)
+
+      if (!serviceStarted) {
+        onBindingFailed("Failed to start the expo-audio playback service.")
+        return
+      }
+
+      transitionToState(ServiceBindingState.BINDING)
+    }
+  }
+
+  override fun onServiceConnected(componentName: ComponentName, binder: IBinder) {
+    val playable = playable.get()
+    if (playable == null || isReleased) {
+      transitionToState(ServiceBindingState.FAILED)
+      return
+    }
+
+    val serviceBinder: AudioPlaybackServiceBinder = binder as? AudioPlaybackServiceBinder ?: run {
+      onBindingFailed("Could not bind to the playback service - invalid binder type")
+      transitionToState(ServiceBindingState.FAILED)
+      return
+    }
+
+    transitionToState(ServiceBindingState.BOUND)
+
+    playbackServiceBinder = serviceBinder
+    serviceBinder.service.appContext = appContext
+    serviceBinder.service.playsInSilentMode = playsInSilentMode
+
+    if (playable.isActiveForLockScreen) {
+      serviceBinder.service.setPlayableOptions(playable, playable.metadata, playable.lockScreenOptions)
+    }
+  }
+
+  override fun onServiceDisconnected(componentName: ComponentName) {
+    playbackServiceBinder?.service?.let { service ->
+      service.playbackListener?.let { listener ->
+        val playable = playable.get()
+        if (playable != null && !isReleased) {
+          playable.player.removeListener(listener)
+        }
+      }
+      service.playbackListener = null
+    }
+
+    playbackServiceBinder = null
+    super.onServiceDisconnected(componentName)
+  }
+
+  override fun onServiceDied() {
+    super.onServiceDied()
+  }
+
+  override fun onServiceConnectedInternal(binder: AudioPlaybackServiceBinder) {
+    // NOOP
+  }
+
+  override fun getServiceErrorMessage(message: String): String {
+    return getPlaybackServiceErrorMessage(message)
+  }
+}
+
+=== local modules and autolinking ===
+ls: cannot access 'modules': No such file or directory
+expo-audio+58.0.12.patch
+81:    "autolinking": {
+82-      "android": {
+83-        "buildFromSource": [
+84-          "expo-audio"
+85-        ]
+86-      }
+87-    }
+88-  },
+89-  "private": true
+
+=== app.json android block and plugin names ===
+{
+  "adaptiveIcon": {
+    "foregroundImage": "./src/assets/icons/adaptive-icon.png",
+    "backgroundColor": "#000000"
+  },
+  "package": "com.adwaithananddev.music",
+  "permissions": [
+    "INTERNET",
+    "FOREGROUND_SERVICE",
+    "android.permission.RECORD_AUDIO",
+    "android.permission.MODIFY_AUDIO_SETTINGS",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+  ]
+}
+["expo-router","expo-splash-screen","expo-font","expo-asset","expo-audio","expo-image","expo-status-bar","@preeternal/react-native-cookie-manager","expo-video","@react-native-vector-icons/ionicons","@react-native-vector-icons/entypo","@react-native-vector-icons/material-design-icons","@react-native-vector-icons/feather","@react-native-vector-icons/ant-design","@react-native-vector-icons/material-icons","react-native-android-widget","expo-observe","./plugins/withMediaSearchIntent.js"]
+
+=== existing widget references ===
+MusicWidget.tsx
+widgetTaskHandler.tsx
+./app.json:64:        "react-native-android-widget",
+./index.js:2:import { registerWidgetTaskHandler } from 'react-native-android-widget';
+./package-lock.json:53:        "react-native-android-widget": "^0.24.0",
+./package-lock.json:11797:      "resolved": "https://registry.npmjs.org/react-native-android-widget/-/react-native-android-widget-0.24.0.tgz",
+./package.json:56:    "react-native-android-widget": "^0.24.0",
+./src/services/widgetService.js:5:import { requestWidgetUpdate } from "react-native-android-widget";
+./src/services/widgetService.js:902:      // clickAction="OPEN_APP" is handled natively by react-native-android-widget
+./src/widgets/MusicWidget.tsx:11:} from "react-native-android-widget";
+./src/widgets/widgetTaskHandler.tsx:3:import type { WidgetTaskHandlerProps } from 'react-native-android-widget';
+
+=== tools ===
+widget-recon/recon.sh: line 65: java: command not found
+ANDROID_HOME=
+ANDROID_SDK_ROOT=
+ls: cannot access '/platforms': No such file or directory
+/data/data/com.termux/files/usr/bin/adb
+List of devices attached
+

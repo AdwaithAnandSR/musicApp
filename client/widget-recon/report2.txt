@@ -1,0 +1,815 @@
+
+=== fingerprints (lines, md5 first 8) ===
+src/widgets/MusicWidget.tsx  730 lines  6180357b
+src/widgets/widgetTaskHandler.tsx  40 lines  96c0767b
+src/services/widgetService.js  1141 lines  c6b466e7
+src/store/player.js  614 lines  7825d4eb
+src/player/audioEngine.js  1075 lines  6766c737
+src/player/queueManager.js  1810 lines  56c9be91
+src/player/sleepTimer.js  60 lines  2d33c7c1
+src/app/_layout.jsx  71 lines  0775f682
+index.js  5 lines  295bc046
+app.json  103 lines  852d4bca
+package.json  90 lines  050d3a5b
+eas.json  47 lines  e55de27c
+src/app/secure/others/AddPlaylist.jsx  237 lines  b67b10bd
+
+=== package.json ===
+{
+  "name": "music",
+  "main": "index.js",
+  "version": "2.0.1",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web",
+    "lint": "expo lint",
+    "test": "node --experimental-vm-modules --test test/*/*.test.mjs",
+    "postinstall": "patch-package"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "~58.0.19",
+    "@expo/ui": "~58.1.2",
+    "@preeternal/react-native-cookie-manager": "^6.4.0",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-community/slider": "5.2.1",
+    "@react-native-vector-icons/ant-design": "13.1.4",
+    "@react-native-vector-icons/entypo": "13.1.4",
+    "@react-native-vector-icons/feather": "13.1.4",
+    "@react-native-vector-icons/ionicons": "13.1.4",
+    "@react-native-vector-icons/material-design-icons": "13.1.4",
+    "@react-native-vector-icons/material-icons": "13.1.4",
+    "@react-navigation/bottom-tabs": "^7.2.0",
+    "@react-navigation/native": "^7.0.14",
+    "@shopify/flash-list": "2.3.2",
+    "@shopify/react-native-skia": "2.14.0",
+    "@tanstack/react-query": "^5.90.21",
+    "axios": "^1.21.1",
+    "expo": "~58.1.3",
+    "expo-asset": "~58.0.16",
+    "expo-audio": "~58.0.12",
+    "expo-blur": "~58.0.6",
+    "expo-constants": "~58.0.13",
+    "expo-dev-client": "~58.0.23",
+    "expo-file-system": "~58.0.9",
+    "expo-font": "~58.0.10",
+    "expo-haptics": "~58.0.8",
+    "expo-image": "~58.0.19",
+    "expo-linear-gradient": "~58.0.4",
+    "expo-linking": "~58.0.17",
+    "expo-observe": "~58.1.2",
+    "expo-router": "~58.1.0",
+    "expo-splash-screen": "~58.0.15",
+    "expo-status-bar": "~58.0.6",
+    "expo-symbols": "~58.0.5",
+    "expo-system-ui": "~58.0.7",
+    "expo-updates": "~58.0.23",
+    "expo-video": "~58.0.14",
+    "lottie-react-native": "~7.5.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-android-widget": "^0.24.0",
+    "react-native-gesture-handler": "~3.3.0",
+    "react-native-image-colors": "^2.4.0",
+    "react-native-mmkv": "^3.2.0",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-webview": "14.0.1",
+    "react-native-worklets": "0.13.0",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@types/react": "~19.3.0",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~58.0.4",
+    "patch-package": "^8.0.1",
+    "sharp": "^0.35.3",
+    "typescript": "~6.0.3"
+  },
+  "overrides": {
+    "zod-validation-error": "^4.0.0"
+  },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-audio"
+        ]
+      }
+    }
+  },
+  "private": true
+}
+
+=== git history ===
+106c98b feat: deploy seasonal particles Solstice Winter
+452bbaa merge conflit fix
+34dab12 feat: deploy seasonal particles Solstice Winter
+6d32423 seasonal background to underneath without losing tabbar glass effect
+caf3681     feat(theme-studio): add full particle/sprite controls,     Activity tabs, AI full-file rewrite, and fix duplicate Skia     keys
+c8d15d2 Merge branch 'main' of github.com:AdwaithAnandSR/musicApp
+af0096f (feat) wired up sprint with github actions
+2718360 allow to add/remove color for header gradient
+1e339a7 (feat) wired up sprint with github actions
+f2c52b8 (feat) srpit preview sandox
+d506e03 moved video generation login out of liking a video
+a00d7f4 ..
+67d0023 feat: deploy seasonal particles Solstice Winter
+7bc4914 Merge branch 'main' of github.com:AdwaithAnandSR/musicApp
+0b7b81c simplified seasional theme workflow
+f99fcdd feat: deploy seasonal particles Rising Sparks
+7aa94a2 Merge branch 'main' of github.com:AdwaithAnandSR/musicApp
+b5ae5d3 ..
+cdd707b feat: deploy seasonal particles Solstice Winter
+5a0bc7b ..
+  fix-prod
+  fix/player-management
+* main
+  seasonal-theme
+  widget
+  remotes/origin/HEAD -> origin/main
+  remotes/origin/fix-client
+  remotes/origin/fix/player-queue-and-perf
+  remotes/origin/main
+  remotes/origin/router
+  remotes/origin/sdk58
+  remotes/origin/seasonal-theme
+  remotes/origin/widget
+  remotes/origin/yt
+/data/data/com.termux/files/home/musicApp
+
+=== source tree (no assets) ===
+src/app/_layout.jsx
+src/app/index.jsx
+src/app/play.tsx
+src/app/secure/(tabs)/AdminPanel.jsx
+src/app/secure/(tabs)/Home.jsx
+src/app/secure/(tabs)/_layout.tsx
+src/app/secure/(tabs)/playlists/ArtistsPlaylists.jsx
+src/app/secure/(tabs)/playlists/DownloadedPlaylistSongs.jsx
+src/app/secure/(tabs)/playlists/DownloadedPlaylists.jsx
+src/app/secure/(tabs)/playlists/PlaylistSongs.jsx
+src/app/secure/(tabs)/playlists/Playlists.jsx
+src/app/secure/(tabs)/playlists/_layout.jsx
+src/app/secure/(tabs)/search/PlaylistSongs.jsx
+src/app/secure/(tabs)/search/Search.jsx
+src/app/secure/(tabs)/search/_layout.jsx
+src/app/secure/(trackFullView)/TrackControllerFullView.jsx
+src/app/secure/_layout.jsx
+src/app/secure/others/AddPlaylist.jsx
+src/app/secure/others/ColorExtractor.jsx
+src/app/secure/others/SongMetadata.jsx
+src/app/secure/others/ThemeStudio.tsx
+src/app/secure/others/Youtube.jsx
+src/components/AccountMenuButton.jsx
+src/components/Equalizer.jsx
+src/components/ExpoBottomSheet.jsx
+src/components/HighlightedTitle.jsx
+src/components/ListFeedbackState.jsx
+src/components/ListHeader.jsx
+src/components/ListItem.jsx
+src/components/MiniPlayerSpacer.jsx
+src/components/PopUpOptions.jsx
+src/components/SeasonalSkiaBackground.tsx
+src/components/Toast.jsx
+src/components/TrackControllerMinView.jsx
+src/components/admin/AdminFilterBar.jsx
+src/components/admin/UserRowCard.jsx
+src/components/fullView/CardPreview.jsx
+src/components/fullView/ControllersContainer.jsx
+src/components/fullView/CoverArtwork.jsx
+src/components/fullView/Footer.jsx
+src/components/fullView/LyricRenderItem.jsx
+src/components/fullView/LyricsView.jsx
+src/components/fullView/NavBar.jsx
+src/components/fullView/OptionsContainer.jsx
+src/components/fullView/PlaylistBottomSheet.jsx
+src/components/fullView/RecommendedNextSection.jsx
+src/components/fullView/SideSpeedZone.jsx
+src/components/fullView/SleepTimerPopup.jsx
+src/components/fullView/SliderContainer.jsx
+src/components/fullView/SpeedControlOverlay.jsx
+src/components/fullView/SwipeUnderlayCard.jsx
+src/components/fullView/TrackTitle.jsx
+src/components/fullView/VideoBackground.jsx
+src/components/fullView/cardSwipeMotion.js
+src/components/fullView/fullViewLayout.js
+src/components/listHeader/PlaylistActionBar.jsx
+src/components/listHeader/SelectionActionBar.jsx
+src/components/listItem/DownloadProgressText.jsx
+src/components/listItem/PlayingIndicator.jsx
+src/components/listItem/SelectionCheckmark.jsx
+src/components/listItem/TrackTitleRow.jsx
+src/components/playlists/AddPlaylist.jsx
+src/components/playlists/BatchPlaylistPickerModal.jsx
+src/components/playlists/CreatePlaylistCard.jsx
+src/components/playlists/DestinationPickerModal.jsx
+src/components/playlists/DownloadOptionsModal.jsx
+src/components/playlists/ListItem.jsx
+src/components/playlists/LongPressOptions.jsx
+src/components/playlists/PlaylistSongsScreen.jsx
+src/components/popup/PopUpOptionsSheet.jsx
+src/components/search/SearchSelectionBar.jsx
+src/components/search/SmartPlaylistCarousel.jsx
+src/components/voice/GeminiSparkle.tsx
+src/components/voice/GeminiVoiceBackdrop.tsx
+src/components/voice/VoiceStatusOverlay.tsx
+src/constants/particleSchema.ts
+src/constants/particleSprites.tsx
+src/constants/seasonalParticles.ts
+src/controllers/admin.js
+src/controllers/adminActions.js
+src/controllers/auth/checkIsAuth.js
+src/controllers/auth/login.js
+src/controllers/auth/logout.js
+src/controllers/auth/register.js
+src/controllers/downloads/downloadActions.js
+src/controllers/handleMinViewSwipes.js
+src/controllers/playlists/addSongsToPlaylist.js
+src/controllers/playlists/batchSongActions.js
+src/controllers/playlists/fetch.js
+src/controllers/playlists/handleCreatePlaylist.js
+src/controllers/playlists/handleDeletePlaylist.js
+src/controllers/playlists/handleToggleFavourite.js
+src/controllers/playlists/removeSong.js
+src/controllers/search.controller.js
+src/controllers/song.controller.js
+src/hooks/fullView/useFullViewGestures.js
+src/hooks/fullView/useTrackTheme.js
+src/hooks/usePlaylistControllerRegistration.js
+src/hooks/useTabBarScroll.tsx
+src/hooks/useVoiceCommandRunner.ts
+src/player/audioEngine.js
+src/player/favouriteState.js
+src/player/queueManager.js
+src/player/sleepTimer.js
+src/player/trackNormalizer.js
+src/services/Toast.js
+src/services/axios.js
+src/services/colors.js
+src/services/downloads/downloadQueries.js
+src/services/downloads/downloadService.js
+src/services/githubThemePublisher.ts
+src/services/lruCache.js
+src/services/lyricsService.js
+src/services/queryClient.js
+src/services/storage.js
+src/services/trackColorsService.js
+src/services/widgetService.js
+src/store/appState.store.js
+src/store/player.js
+src/utils/lyricsUtils.js
+src/utils/playlistUtils.js
+src/utils/smartSearchUtils.js
+src/utils/spritePreviewParser.tsx
+src/utils/timeUtils.js
+src/utils/voiceCommandParser.ts
+src/widgets/MusicWidget.tsx
+src/widgets/widgetTaskHandler.tsx
+
+=== todo.txt ===
+cat: todo.txt: No such file or directory
+
+=== eas.json ===
+{
+  "cli": {
+    "version": ">= 16.3.3",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "channel": "development",
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleDebug -PreactNativeArchitectures=arm64-v8a --max-workers=2"
+      },
+      "env": {
+        "GRADLE_OPTS": "-Xmx2048m -XX:MaxMetaspaceSize=512m"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "channel": "preview",
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=2 --no-parallel"
+      },
+      "env": {
+        "GRADLE_OPTS": "-Xmx2048m -XX:MaxMetaspaceSize=512m",
+        "CMAKE_BUILD_PARALLEL_LEVEL": "2"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=2 --no-parallel"
+      },
+      "env": {
+        "GRADLE_OPTS": "-Xmx2048m -XX:MaxMetaspaceSize=512m",
+        "CMAKE_BUILD_PARALLEL_LEVEL": "2"
+      },
+      "channel": "production"
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}
+
+=== widget references in src ===
+src/app/_layout.jsx
+src/player/queueManager.js
+src/player/sleepTimer.js
+src/services/widgetService.js
+src/store/player.js
+src/widgets/MusicWidget.tsx
+src/widgets/widgetTaskHandler.tsx
+
+=== widget usage in AddPlaylist.jsx ===
+
+=== expo-audio pristine source from npm ===
+expo-audio version in package.json: 58.0.12
+npm notice
+expo-audio-58.0.12.tgz
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioExceptions.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioModule.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPreloadManager.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioRecorder.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioRecords.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioStream.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioStreamFileWriter.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioUtils.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/PlayRequestingPlayer.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/Playable.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/RingerModeReceiver.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioPlaybackServiceConnection.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioRecordingService.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioRecordingServiceConnection.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/BaseServiceConnection.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/SeekInterval.kt
+--- manifest ---
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+</manifest>
+--- build.gradle ---
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.audio'
+version = '58.0.12'
+
+android {
+  namespace "expo.modules.audio"
+  defaultConfig {
+    versionCode 1
+    versionName "58.0.12"
+  }
+
+  compileOptions {
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+}
+
+repositories {
+  mavenCentral()
+}
+
+dependencies {
+  implementation 'androidx.appcompat:appcompat:1.7.1'
+  implementation 'androidx.core:core-ktx:1.15.0'
+
+  def androidxMedia3Version = "1.9.1"
+  implementation "androidx.media3:media3-session:$androidxMedia3Version"
+  implementation "androidx.media3:media3-exoplayer:$androidxMedia3Version"
+  implementation "androidx.media3:media3-exoplayer-dash:$androidxMedia3Version"
+  implementation "androidx.media3:media3-datasource:$androidxMedia3Version"
+  implementation "androidx.media3:media3-datasource-okhttp:$androidxMedia3Version"
+  implementation "androidx.media3:media3-exoplayer-hls:$androidxMedia3Version"
+  implementation "androidx.media3:media3-exoplayer-smoothstreaming:$androidxMedia3Version"
+
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'io.mockk:mockk:1.14.9'
+}
+--- media session usage ---
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlayer.kt:18:import androidx.media3.session.MediaSession
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlayer.kt:69:  override var mediaSession: MediaSession = buildBasicMediaSession(context, ref) { requestPlay() }
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlayer.kt:203:  override fun assignBasicMediaSession() {
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlayer.kt:205:    mediaSession = buildBasicMediaSession(context, ref) { requestPlay() }
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlaylist.kt:12:import androidx.media3.session.MediaSession
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlaylist.kt:46:  override var mediaSession: MediaSession = buildBasicMediaSession(context, ref) { requestPlay() }
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlaylist.kt:199:  override fun assignBasicMediaSession() {
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioPlaylist.kt:201:    mediaSession = buildBasicMediaSession(appContext?.reactContext ?: return, ref) { requestPlay() }
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioUtils.kt:9:import androidx.media3.session.MediaSession
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioUtils.kt:37:fun buildBasicMediaSession(context: Context, player: Player, onPlay: () -> Unit): MediaSession {
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioUtils.kt:38:  return MediaSession.Builder(context, PlayRequestingPlayer(player, onPlay))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/AudioUtils.kt:39:    .setId("ExpoAudioBasicMediaSession_${player.hashCode()}")
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt:5:import androidx.media3.session.MediaSession
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt:14:  var mediaSession: MediaSession
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt:23:  fun assignBasicMediaSession()
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/PlayRequestingPlayer.kt:7:// A media session calls `play()` on its player directly, and a Media3 `MediaController` can also
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:21:import androidx.media3.session.CommandButton
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:22:import androidx.media3.session.MediaSession
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:23:import androidx.media3.session.MediaSessionService
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:25:import androidx.media3.session.SessionCommand
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:42:class AudioControlsService : MediaSessionService() {
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:45:  private var mediaSession: MediaSession? = null
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:273:    5.0 -> CommandButton.ICON_SKIP_BACK_5
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:274:    10.0 -> CommandButton.ICON_SKIP_BACK_10
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:275:    15.0 -> CommandButton.ICON_SKIP_BACK_15
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:276:    30.0 -> CommandButton.ICON_SKIP_BACK_30
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:277:    else -> CommandButton.ICON_SKIP_BACK
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:281:    5.0 -> CommandButton.ICON_SKIP_FORWARD_5
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:282:    10.0 -> CommandButton.ICON_SKIP_FORWARD_10
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:283:    15.0 -> CommandButton.ICON_SKIP_FORWARD_15
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:284:    30.0 -> CommandButton.ICON_SKIP_FORWARD_30
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:285:    else -> CommandButton.ICON_SKIP_FORWARD
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:290:    val mediaButtons = mutableListOf<CommandButton>()
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:296:        CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:299:          .setSessionCommand(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:300:          .setSlots(CommandButton.SLOT_BACK)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:306:        CommandButton.Builder(skipBackIcon(backwardSeconds))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:309:          .setSessionCommand(SessionCommand(ACTION_SEEK_BACKWARD, Bundle.EMPTY))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:310:          .setSlots(CommandButton.SLOT_BACK)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:316:      CommandButton.Builder(
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:318:          CommandButton.ICON_PAUSE
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:320:          CommandButton.ICON_PLAY
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:332:        .setSlots(CommandButton.SLOT_CENTRAL)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:338:        CommandButton.Builder(CommandButton.ICON_NEXT)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:341:          .setSessionCommand(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:342:          .setSlots(CommandButton.SLOT_FORWARD)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:348:        CommandButton.Builder(skipForwardIcon(forwardSeconds))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:351:          .setSessionCommand(SessionCommand(ACTION_SEEK_FORWARD, Bundle.EMPTY))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:352:          .setSlots(CommandButton.SLOT_FORWARD)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:399:  override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:458:        // `buildBasicMediaSession` (and from sessions for other players); two
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:459:        // MediaSession instances with the empty default ID throw on construction.
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:460:        val session = MediaSession.Builder(context, sessionPlayer)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:462:          .setCallback(AudioMediaSessionCallback(this@AudioControlsService))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:505:    playable?.assignBasicMediaSession()
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:510:  override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:540:        val session = MediaSession.Builder(context, sessionPlayer)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt:542:          .setCallback(AudioMediaSessionCallback(this@AudioControlsService))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:7:import androidx.media3.session.MediaSession
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:8:import androidx.media3.session.SessionCommand
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:14:class AudioMediaSessionCallback(
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:16:) : MediaSession.Callback {
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:18:    session: MediaSession,
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:19:    controller: MediaSession.ControllerInfo
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:20:  ): MediaSession.ConnectionResult {
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:22:      val availablePlayerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:38:      val availableSessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:39:        .add(SessionCommand(AudioControlsService.ACTION_SEEK_BACKWARD, Bundle.EMPTY))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:40:        .add(SessionCommand(AudioControlsService.ACTION_SEEK_FORWARD, Bundle.EMPTY))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:43:            add(SessionCommand(AudioControlsService.ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:46:            add(SessionCommand(AudioControlsService.ACTION_NEXT_TRACK, Bundle.EMPTY))
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:51:      return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:53:        .setAvailableSessionCommands(availableSessionCommands)
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:56:      return MediaSession.ConnectionResult.reject()
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:61:    session: MediaSession,
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:62:    controller: MediaSession.ControllerInfo,
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt:63:    command: SessionCommand,
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioPlaybackServiceConnection.kt:7:import androidx.media3.session.MediaSessionService.SERVICE_INTERFACE
+/data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt:14:// MediaSession reads artwork from Player.mediaMetadata, but expo-audio lock-screen metadata can
+--- service class source ---
+--- /data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt ---
+package expo.modules.audio.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaStyleNotificationHelper
+import androidx.media3.session.SessionCommand
+import expo.modules.audio.AudioLockScreenOptions
+import expo.modules.audio.LockScreenPlayable
+import expo.modules.audio.Metadata
+import expo.modules.audio.PlayRequestingPlayer
+import expo.modules.audio.getPlaybackServiceErrorMessage
+import expo.modules.kotlin.AppContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
+import java.net.URL
+
+@OptIn(UnstableApi::class)
+class AudioControlsService : MediaSessionService() {
+  private lateinit var audioManager: AudioManager
+  private val binder = AudioPlaybackServiceBinder(this)
+  private var mediaSession: MediaSession? = null
+  private var sessionMetadataPlayer: MetadataInjectingPlayer? = null
+  private var currentMetadata: Metadata? = null
+  private var currentPlayable: LockScreenPlayable? = null
+  private var currentOptions: AudioLockScreenOptions? = null
+  private val scope = CoroutineScope(Dispatchers.IO)
+  private var currentArtworkUrl: URL? = null
+  private var currentArtwork: Bitmap? = null
+  private var artworkLoadJob: Job? = null
+  private val notificationId: Int
+    get() = currentPlayable?.hashCode() ?: CHANNEL_ID.hashCode()
+
+  private var weakContext: WeakReference<AppContext>? = null
+  var appContext: AppContext?
+    get() = weakContext?.get()
+    set(value) {
+      weakContext = value?.let { WeakReference(it) }
+    }
+
+  var playsInSilentMode: Boolean = true
+  var playbackListener: Player.Listener? = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    ensureForegroundNotification()
+
+    val playable = currentPlayable
+    val currentPlayer = playable?.player
+    val context = appContext
+    if (playable == null || currentPlayer == null || context == null) {
+      stopForeground(STOP_FOREGROUND_REMOVE)
+      return super.onStartCommand(intent, flags, startId)
+    }
+
+    context.mainQueue.launch {
+      when (intent?.action) {
+        ACTION_PLAY -> {
+          if (shouldPlayInSilentMode()) {
+            playable.requestPlay()
+          }
+        }
+        ACTION_PAUSE -> currentPlayer.pause()
+        ACTION_TOGGLE ->
+          if (currentPlayer.isPlaying) {
+            currentPlayer.pause()
+          } else if (shouldPlayInSilentMode()) {
+            playable.requestPlay()
+          }
+
+        ACTION_SEEK_FORWARD -> seekForward()
+        ACTION_SEEK_BACKWARD -> seekBackward()
+        ACTION_NEXT_TRACK -> nextTrack()
+        ACTION_PREVIOUS_TRACK -> previousTrack()
+      }
+    }
+
+    postOrStartForegroundNotification(startInForeground = false)
+    return super.onStartCommand(intent, flags, startId)
+  }
+
+  private fun ensureForegroundNotification() {
+    val notification = buildNotification() ?: buildPlaceholderNotification()
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        startForeground(
+          notificationId,
+          notification,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        )
+      } else {
+        startForeground(notificationId, notification)
+      }
+    } catch (e: Exception) {
+      appContext?.jsLogger?.error(
+        getPlaybackServiceErrorMessage("Failed to promote the expo-audio playback service to foreground"),
+        e
+      )
+    }
+  }
+
+  private fun buildPlaceholderNotification(): Notification =
+    NotificationCompat.Builder(this, CHANNEL_ID)
+      .setSmallIcon(androidx.media3.session.R.drawable.media3_icon_circular_play)
+      .setContentTitle("‎")
+      .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+      .setSilent(true)
+      .setShowWhen(false)
+      .build()
+
+  override fun onCreate() {
+    super.onCreate()
+    audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+    createNotificationChannelIfNeeded()
+  }
+
+  private fun shouldPlayInSilentMode(): Boolean {
+    return playsInSilentMode || audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL
+  }
+
+  private fun createNotificationChannelIfNeeded() {
+    val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
+        notificationManager.createNotificationChannel(
+          NotificationChannel(
+            CHANNEL_ID,
+            CHANNEL_ID,
+            NotificationManager.IMPORTANCE_LOW
+          )
+        )
+      }
+    }
+  }
+
+  private fun buildContentIntent(): PendingIntent? {
+    val appIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return null
+    return PendingIntent.getActivity(
+      this,
+      0,
+      appIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+  }
+
+  private fun buildActionPendingIntent(action: String): PendingIntent {
+    val intent = Intent(this, AudioControlsService::class.java).setAction(action)
+    return PendingIntent.getService(
+      this,
+      action.hashCode(),
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+  }
+
+  private fun buildNotification(): Notification? {
+    val session = mediaSession ?: return null
+
+    val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+      .setSmallIcon(androidx.media3.session.R.drawable.media3_icon_circular_play)
+      // If the title is null or empty string android sets the notification to "<AppName> is running..." we want to keep the notification empty so we \u200E to keep the text empty.
+      .setContentTitle(currentMetadata?.title ?: "\u200E")
+      .setContentText(currentMetadata?.artist)
+      .setSubText(currentMetadata?.albumTitle)
+      .setLargeIcon(currentArtwork)
+      .setContentIntent(buildContentIntent())
+      .setAutoCancel(false)
+      .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+
+    val style = MediaStyleNotificationHelper.MediaStyle(session)
+
+    // Older Android system UI expects explicit notification actions for transport controls.
+    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+      val compactViewIndices = mutableListOf<Int>()
+      var currentIndex = 0
+
+      if (currentOptions?.showPreviousTrack == true && currentPlayable?.supportsPreviousTrack == true) {
+        builder.addAction(
+          NotificationCompat.Action(
+            androidx.media3.session.R.drawable.media3_icon_previous,
+            "Previous Track",
+            buildActionPendingIntent(ACTION_PREVIOUS_TRACK)
+          )
+        )
+        compactViewIndices.add(currentIndex)
+        currentIndex++
+      } else if (currentOptions?.showSeekBackward == true) {
+        builder.addAction(
+          NotificationCompat.Action(
+            androidx.media3.session.R.drawable.media3_icon_skip_back,
+            "Seek Backward",
+            buildActionPendingIntent(ACTION_SEEK_BACKWARD)
+          )
+        )
+        compactViewIndices.add(currentIndex)
+        currentIndex++
+      }
+
+--- /data/data/com.termux/files/usr/tmp/ea/package/android/src/main/java/expo/modules/audio/service/AudioPlaybackServiceConnection.kt ---
+package expo.modules.audio.service
+
+import android.content.ComponentName
+import android.os.IBinder
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSessionService.SERVICE_INTERFACE
+import expo.modules.audio.LockScreenPlayable
+import expo.modules.audio.getPlaybackServiceErrorMessage
+import expo.modules.kotlin.AppContext
+import java.lang.ref.WeakReference
+
+class AudioPlaybackServiceBinder(val service: AudioControlsService) : android.os.Binder()
+
+@OptIn(UnstableApi::class)
+class AudioPlaybackServiceConnection(
+  val playable: WeakReference<LockScreenPlayable>,
+  appContext: AppContext
+) : BaseServiceConnection<AudioPlaybackServiceBinder>(appContext) {
+  var playbackServiceBinder: AudioPlaybackServiceBinder? = null
+    private set
+
+  var playsInSilentMode: Boolean = true
+
+  @Volatile
+  private var isReleased = false
+
+  fun release() {
+    isReleased = true
+  }
+
+  fun bindWithService() {
+    if (bindingState == ServiceBindingState.BOUND || bindingState == ServiceBindingState.BINDING || bindingState == ServiceBindingState.UNBINDING) {
+      return
+    }
+
+    if (bindingState == ServiceBindingState.UNBOUND || bindingState == ServiceBindingState.FAILED) {
+      val reactContext = appContext.reactContext ?: run {
+        onBindingFailed("Binding with the expo-audio playback service failed: React context lost")
+        return
+      }
+      val serviceStarted = startServiceAndBind(appContext, reactContext, this, AudioControlsService::class.java, SERVICE_INTERFACE)
+
+      if (!serviceStarted) {
+        onBindingFailed("Failed to start the expo-audio playback service.")
+        return
+      }
+
+      transitionToState(ServiceBindingState.BINDING)
+    }
+  }
+
+  override fun onServiceConnected(componentName: ComponentName, binder: IBinder) {
+    val playable = playable.get()
+    if (playable == null || isReleased) {
+      transitionToState(ServiceBindingState.FAILED)
+      return
+    }
+
+    val serviceBinder: AudioPlaybackServiceBinder = binder as? AudioPlaybackServiceBinder ?: run {
+      onBindingFailed("Could not bind to the playback service - invalid binder type")
+      transitionToState(ServiceBindingState.FAILED)
+      return
+    }
+
+    transitionToState(ServiceBindingState.BOUND)
+
+    playbackServiceBinder = serviceBinder
+    serviceBinder.service.appContext = appContext
+    serviceBinder.service.playsInSilentMode = playsInSilentMode
+
+    if (playable.isActiveForLockScreen) {
+      serviceBinder.service.setPlayableOptions(playable, playable.metadata, playable.lockScreenOptions)
+    }
+  }
+
+  override fun onServiceDisconnected(componentName: ComponentName) {
+    playbackServiceBinder?.service?.let { service ->
+      service.playbackListener?.let { listener ->
+        val playable = playable.get()
+        if (playable != null && !isReleased) {
+          playable.player.removeListener(listener)
+        }
+      }
+      service.playbackListener = null
+    }
+
+    playbackServiceBinder = null
+    super.onServiceDisconnected(componentName)
+  }
+
+  override fun onServiceDied() {
+    super.onServiceDied()
+  }
+
+  override fun onServiceConnectedInternal(binder: AudioPlaybackServiceBinder) {
+    // NOOP
+  }
+
+  override fun getServiceErrorMessage(message: String): String {
+    return getPlaybackServiceErrorMessage(message)
+  }
+}
