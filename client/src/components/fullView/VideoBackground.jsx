@@ -96,6 +96,7 @@ const ActiveVideoBackground = ({ videoUrl }) => {
                 style={[StyleSheet.absoluteFill, styles.fill]}
                 contentFit="cover"
                 nativeControls={false}
+		allowsPictureInPicture
             />
             <View
                 style={[StyleSheet.absoluteFill, styles.fill, styles.overlay]}

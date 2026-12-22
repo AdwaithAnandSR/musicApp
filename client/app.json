@@ -53,7 +53,13 @@
       "expo-image",
       "expo-status-bar",
       "@preeternal/react-native-cookie-manager",
-      "expo-video",
+      [
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": true,
+          "supportsPictureInPicture": true
+        }
+      ],
       "@react-native-vector-icons/ionicons",
       "@react-native-vector-icons/entypo",
       "@react-native-vector-icons/material-design-icons",
