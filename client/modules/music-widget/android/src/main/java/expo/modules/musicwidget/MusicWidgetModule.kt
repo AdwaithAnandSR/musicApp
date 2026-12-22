@@ -1,8 +1,11 @@
 package expo.modules.musicwidget
 
+import android.appwidget.AppWidgetManager
 import android.os.SystemClock
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MusicWidgetModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -41,7 +44,7 @@ class MusicWidgetModule : Module() {
       }
     }
 
-    // Takes a JSON string (see WidgetConfig). Returns true when it was applied.
+    // Global defaults. Takes a JSON string (see WidgetConfig).
     Function("setConfig") { json: String ->
       val context = appContext.reactContext?.applicationContext
       if (context == null) {
@@ -49,6 +52,37 @@ class MusicWidgetModule : Module() {
       } else {
         WidgetConfigStore.write(context, WidgetConfig.fromJson(json))
         WidgetUpdater.updateAll(context, "config")
+        true
+      }
+    }
+
+    // Lists placed widgets as a JSON array: [{ id, kind, widthDp, heightDp }].
+    Function("getWidgets") {
+      val context = appContext.reactContext?.applicationContext
+      val result = JSONArray()
+      if (context != null) {
+        val manager = AppWidgetManager.getInstance(context)
+        for (target in WidgetRegistry.targets(context, manager)) {
+          val (width, height) = WidgetLayouts.dimensions(manager, target.id)
+          val o = JSONObject()
+          o.put("id", target.id)
+          o.put("kind", target.kind.name)
+          o.put("widthDp", width)
+          o.put("heightDp", height)
+          result.put(o)
+        }
+      }
+      result.toString()
+    }
+
+    // Per-widget overrides. Takes the widget id and a JSON string (see InstanceConfig).
+    Function("setInstanceConfig") { id: Int, json: String ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        false
+      } else {
+        InstanceConfigStore.set(context, id, InstanceConfig.fromJson(json))
+        WidgetUpdater.updateAll(context, "instanceConfig")
         true
       }
     }

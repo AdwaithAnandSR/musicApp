@@ -1,7 +1,6 @@
 package expo.modules.musicwidget
 
 import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -10,7 +9,7 @@ import android.os.SystemClock
 import android.widget.RemoteViews
 
 /**
- * Advances the progress bar once a second while music plays and the screen is on.
+ * Advances the progress bars once a second while music plays and the screen is on.
  * Uses partial updates (only the progress bar changes). Time labels use a
  * Chronometer and need no ticking.
  */
@@ -57,19 +56,19 @@ object ProgressTicker {
       return false
     }
     val manager = AppWidgetManager.getInstance(app)
-    val ids = manager.getAppWidgetIds(ComponentName(app, HeroWidgetProvider::class.java))
-    if (ids.isEmpty()) return false
+    val targets = WidgetRegistry.targets(app, manager)
+    if (targets.isEmpty()) return false
 
     val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
     if (power.isInteractive) {
       val pos = PlaybackMath.currentPositionMs(true, state.positionMs, state.durationMs, state.updatedAtMs, now)
       val permille = PlaybackMath.progressPermille(pos, state.durationMs)
-      for (id in ids) {
-        val sizeClass = WidgetLayouts.recall(id) ?: continue
-        if (!SizeClassifier.hasProgressBar(sizeClass)) continue
-        val views = RemoteViews(app.packageName, WidgetLayouts.layoutFor(sizeClass))
+      for (target in targets) {
+        val layout = WidgetLayouts.recall(target.id) ?: continue
+        if (!WidgetLayouts.hasProgress(layout)) continue
+        val views = RemoteViews(app.packageName, layout)
         views.setProgressBar(R.id.mw_progress, 1000, permille, false)
-        manager.partiallyUpdateAppWidget(id, views)
+        manager.partiallyUpdateAppWidget(target.id, views)
       }
     }
     return true

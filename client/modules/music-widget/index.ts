@@ -16,11 +16,27 @@ export type MusicWidgetConfig = {
   scrimPercent: number;
 };
 
+export type MusicWidgetInstanceConfig = {
+  /** Overrides the global scrim for one widget. Omit to use the global value. */
+  scrimPercent?: number;
+};
+
+export type MusicWidgetKind = "HERO" | "COMPACT";
+
+export type MusicWidgetInfo = {
+  id: number;
+  kind: MusicWidgetKind;
+  widthDp: number;
+  heightDp: number;
+};
+
 type MusicWidgetNative = {
   ping(): string;
   setState(json: string): boolean;
   clear(): boolean;
   setConfig(json: string): boolean;
+  getWidgets(): string;
+  setInstanceConfig(id: number, json: string): boolean;
 };
 
 const native = requireOptionalNativeModule<MusicWidgetNative>("MusicWidget");
@@ -51,6 +67,29 @@ export function setWidgetConfig(config: MusicWidgetConfig): boolean {
   if (!native) return false;
   try {
     return native.setConfig(JSON.stringify(config));
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Lists the widgets currently placed on the home screen. */
+export function getWidgets(): MusicWidgetInfo[] {
+  if (!native) return [];
+  try {
+    const parsed = JSON.parse(native.getWidgets());
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+export function setWidgetInstanceConfig(
+  id: number,
+  config: MusicWidgetInstanceConfig,
+): boolean {
+  if (!native) return false;
+  try {
+    return native.setInstanceConfig(id, JSON.stringify(config));
   } catch (e) {
     return false;
   }

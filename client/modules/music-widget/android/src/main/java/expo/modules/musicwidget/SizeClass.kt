@@ -22,4 +22,7 @@ object SizeClassifier {
   }
 
   fun hasProgressBar(sizeClass: SizeClass): Boolean = sizeClass != SizeClass.TINY
+
+  /** The Compact widget shows its one-row layout from this width up. */
+  fun compactUsesRow(widthDp: Int): Boolean = widthDp <= 0 || widthDp >= WIDE_MIN_WIDTH_DP
 }

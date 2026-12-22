@@ -1,7 +1,6 @@
 package expo.modules.musicwidget
 
 import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -24,15 +23,16 @@ object WidgetUpdater {
   }
 
   /** Synchronous render from caches only. Safe to call from a broadcast receiver. */
-  fun renderNow(context: Context, ids: IntArray, reason: String, force: Boolean) {
+  fun renderNow(context: Context, kind: WidgetKind, ids: IntArray, reason: String, force: Boolean) {
     val app = context.applicationContext
     val manager = AppWidgetManager.getInstance(app)
     val state = WidgetStateStore.read(app)
     val art = if (state.hasTrack) ArtworkLoader.peek(app, state.artwork) else null
-    renderIds(app, manager, ids, state, art, reason, force)
+    val targets = ids.map { WidgetTarget(it, kind) }
+    renderTargets(app, manager, targets, state, art, reason, force)
   }
 
-  /** Re-renders every Hero widget from the stored state. Bursts are coalesced. */
+  /** Re-renders every placed widget from the stored state. Bursts are coalesced. */
   fun updateAll(context: Context, reason: String) {
     val app = context.applicationContext
     val gen = generation.incrementAndGet()
@@ -40,14 +40,14 @@ object WidgetUpdater {
       if (gen != generation.get()) return@execute
       try {
         val manager = AppWidgetManager.getInstance(app)
-        val ids = manager.getAppWidgetIds(ComponentName(app, HeroWidgetProvider::class.java))
-        if (ids.isEmpty()) {
+        val targets = WidgetRegistry.targets(app, manager)
+        if (targets.isEmpty()) {
           ProgressTicker.stop()
           return@execute
         }
         val state = WidgetStateStore.read(app)
         val art = if (state.hasTrack) ArtworkLoader.load(app, state.artwork) else null
-        renderIds(app, manager, ids, state, art, reason, false)
+        renderTargets(app, manager, targets, state, art, reason, false)
 
         val now = System.currentTimeMillis()
         val stale = PlaybackMath.isStale(state.updatedAtMs, PlaybackMath.bootTimeMs(now, SystemClock.elapsedRealtime()))
@@ -62,10 +62,10 @@ object WidgetUpdater {
     }
   }
 
-  private fun renderIds(
+  private fun renderTargets(
     app: Context,
     manager: AppWidgetManager,
-    ids: IntArray,
+    targets: List<WidgetTarget>,
     state: WidgetState,
     art: Bitmap?,
     reason: String,
@@ -73,19 +73,20 @@ object WidgetUpdater {
   ) {
     val now = System.currentTimeMillis()
     val stale = PlaybackMath.isStale(state.updatedAtMs, PlaybackMath.bootTimeMs(now, SystemClock.elapsedRealtime()))
-    val scrim = WidgetConfigStore.read(app).scrimPercent
-    for (id in ids) {
-      val sizeClass = WidgetLayouts.sizeClassFor(manager, id)
+    for (target in targets) {
+      val (width, height) = WidgetLayouts.dimensions(manager, target.id)
+      val layout = WidgetLayouts.layoutFor(target.kind, width, height)
+      val scrim = InstanceConfigStore.effectiveScrimPercent(app, target.id)
       val signature = listOf(
-        sizeClass.name, state.hasTrack, state.trackId, state.title, state.artist,
+        target.kind.name, layout, state.hasTrack, state.trackId, state.title, state.artist,
         state.artwork, art != null, state.isPlaying, stale, state.durationMs,
         state.positionMs, state.updatedAtMs, scrim
       ).joinToString("|")
-      if (!force && lastSignature[id] == signature) continue
-      manager.updateAppWidget(id, WidgetRenderer.buildHero(app, sizeClass, state, art))
-      lastSignature[id] = signature
-      WidgetLayouts.remember(id, sizeClass)
-      Log.d(TAG, "render id=$id reason=$reason size=$sizeClass hasTrack=${state.hasTrack} playing=${state.isPlaying} art=${art != null}")
+      if (!force && lastSignature[target.id] == signature) continue
+      manager.updateAppWidget(target.id, WidgetRenderer.build(app, target.id, target.kind, layout, state, art))
+      lastSignature[target.id] = signature
+      WidgetLayouts.remember(target.id, layout)
+      Log.d(TAG, "render id=${target.id} kind=${target.kind} reason=$reason hasTrack=${state.hasTrack} playing=${state.isPlaying} art=${art != null}")
     }
   }
 }

@@ -2,6 +2,8 @@
 <resources>
     <string name="mw_hero_label">Music Hero (v2)</string>
     <string name="mw_hero_description">Full-artwork player with controls</string>
+    <string name="mw_compact_label">Music Compact (v2)</string>
+    <string name="mw_compact_description">Slim player bar that follows the artwork colours</string>
     <string name="mw_cd_prev">Previous track</string>
     <string name="mw_cd_play">Play</string>
     <string name="mw_cd_pause">Pause</string>
