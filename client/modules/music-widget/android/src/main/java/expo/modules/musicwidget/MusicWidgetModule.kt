@@ -34,5 +34,17 @@ class MusicWidgetModule : Module() {
         true
       }
     }
+
+    // Takes a JSON string (see WidgetConfig). Returns true when it was applied.
+    Function("setConfig") { json: String ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        false
+      } else {
+        WidgetConfigStore.write(context, WidgetConfig.fromJson(json))
+        WidgetUpdater.updateAll(context)
+        true
+      }
+    }
   }
 }

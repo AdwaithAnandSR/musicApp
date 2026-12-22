@@ -50,3 +50,23 @@ export const widgetStateKey = (state) =>
     state.isPlaying ? 1 : 0,
     state.durationMs,
   ].join("|");
+
+/** Where the native widget thinks playback is, extrapolated to `nowMs`. */
+export const expectedPositionMs = (anchor, nowMs) => {
+  if (!anchor) return 0;
+  if (!anchor.isPlaying) return anchor.positionMs;
+  const delta = nowMs - anchor.at;
+  return anchor.positionMs + (delta > 0 ? delta : 0);
+};
+
+/** True when real playback has drifted from the widget's extrapolation (seek, stall). */
+export const hasPositionDrifted = (anchor, positionMs, nowMs, thresholdMs = 2000) => {
+  if (!anchor) return false;
+  return Math.abs(positionMs - expectedPositionMs(anchor, nowMs)) > thresholdMs;
+};
+
+/** Seconds (as stored by the progress store) to whole milliseconds. */
+export const secondsToMs = (seconds) => {
+  const n = Number(seconds);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : 0;
+};

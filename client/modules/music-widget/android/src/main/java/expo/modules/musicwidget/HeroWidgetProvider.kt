@@ -17,7 +17,11 @@ class HeroWidgetProvider : AppWidgetProvider() {
     for (id in appWidgetIds) {
       appWidgetManager.updateAppWidget(id, WidgetRenderer.buildHero(app, state, art))
     }
-    // Then fetch anything missing in the background.
+    // Then fetch anything missing in the background and (re)start the progress ticker.
     WidgetUpdater.updateAll(app)
+  }
+
+  override fun onDisabled(context: Context) {
+    ProgressTicker.stop()
   }
 }

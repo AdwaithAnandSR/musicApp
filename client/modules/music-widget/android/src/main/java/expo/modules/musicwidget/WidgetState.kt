@@ -56,12 +56,18 @@ object WidgetStateStore {
   private const val PREFS = "music_widget_state"
   private const val KEY = "now_playing"
 
+  @Volatile private var cached: WidgetState? = null
+
   fun read(context: Context): WidgetState {
+    cached?.let { return it }
     val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    return WidgetState.fromJson(prefs.getString(KEY, null))
+    val state = WidgetState.fromJson(prefs.getString(KEY, null))
+    cached = state
+    return state
   }
 
   fun write(context: Context, state: WidgetState) {
+    cached = state
     val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     prefs.edit().putString(KEY, state.toJson()).apply()
   }
