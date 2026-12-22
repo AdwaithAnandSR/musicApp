@@ -7,17 +7,20 @@ import {
   buildWidgetState,
   hasPositionDrifted,
   secondsToMs,
+  shouldPush,
   widgetStateKey,
 } from "./widgetBridgeState";
 
 let lastKey = "";
 let anchor = null;
+let hadTrack = false;
 
 const push = (force = false) => {
   const state = buildWidgetState(usePlayer.getState(), useProgress.getState());
   const key = widgetStateKey(state);
-  if (!force && key === lastKey) return;
+  if (!shouldPush({ state, key, lastKey, hadTrack, force })) return;
   lastKey = key;
+  hadTrack = state.hasTrack;
   anchor = {
     positionMs: state.positionMs,
     isPlaying: state.isPlaying,
@@ -52,5 +55,6 @@ export const startWidgetBridge = () => {
     stopProgress();
     lastKey = "";
     anchor = null;
+    hadTrack = false;
   };
 };

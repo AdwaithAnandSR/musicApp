@@ -13,8 +13,12 @@ object WidgetRenderer {
   @Volatile private var lumBitmap: Bitmap? = null
   @Volatile private var lumValue: Double = 0.0
 
-  fun buildHero(context: Context, state: WidgetState, art: Bitmap?): RemoteViews {
-    val views = RemoteViews(context.packageName, R.layout.mw_hero)
+  /**
+   * One binding routine for every layout. Views that a layout does not contain are
+   * ignored by RemoteViews, so a compact layout simply has fewer things to show.
+   */
+  fun buildHero(context: Context, sizeClass: SizeClass, state: WidgetState, art: Bitmap?): RemoteViews {
+    val views = RemoteViews(context.packageName, WidgetLayouts.layoutFor(sizeClass))
     val config = WidgetConfigStore.read(context)
 
     val now = System.currentTimeMillis()
@@ -52,10 +56,17 @@ object WidgetRenderer {
       views.setContentDescription(R.id.mw_play, context.getString(R.string.mw_cd_play))
     }
 
-    // Progress and time
+    // Progress bar (not in the tiny layout)
+    views.setProgressBar(
+      R.id.mw_progress,
+      1000,
+      if (state.hasTrack) PlaybackMath.progressPermille(position, state.durationMs) else 0,
+      false
+    )
+
+    // Time labels (only the full and large layouts contain them)
     if (state.hasTrack) {
       views.setViewVisibility(R.id.mw_time_row, View.VISIBLE)
-      views.setProgressBar(R.id.mw_progress, 1000, PlaybackMath.progressPermille(position, state.durationMs), false)
       views.setTextViewText(
         R.id.mw_duration,
         if (state.durationMs > 0L) DateUtils.formatElapsedTime(state.durationMs / 1000L) else "--:--"
@@ -73,7 +84,6 @@ object WidgetRenderer {
       }
     } else {
       views.setViewVisibility(R.id.mw_time_row, View.GONE)
-      views.setProgressBar(R.id.mw_progress, 1000, 0, false)
     }
 
     // Clicks

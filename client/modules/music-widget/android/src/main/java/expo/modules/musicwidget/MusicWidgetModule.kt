@@ -1,5 +1,6 @@
 package expo.modules.musicwidget
 
+import android.os.SystemClock
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -11,15 +12,20 @@ class MusicWidgetModule : Module() {
       "pong from MusicWidget native module"
     }
 
-    // Takes a JSON string (see WidgetState). Returns true when it was applied.
+    // Takes a JSON string (see WidgetState). Returns true when it was applied or redundant.
     Function("setState") { json: String ->
       val context = appContext.reactContext?.applicationContext
       if (context == null) {
         false
       } else {
-        val state = WidgetState.fromJson(json).copy(updatedAtMs = System.currentTimeMillis())
-        WidgetStateStore.write(context, state)
-        WidgetUpdater.updateAll(context)
+        val now = System.currentTimeMillis()
+        val incoming = WidgetState.fromJson(json).copy(updatedAtMs = now)
+        val current = WidgetStateStore.read(context)
+        val boot = PlaybackMath.bootTimeMs(now, SystemClock.elapsedRealtime())
+        if (!UpdatePolicy.isRedundant(current, incoming, now, boot)) {
+          WidgetStateStore.write(context, incoming)
+          WidgetUpdater.updateAll(context, "state")
+        }
         true
       }
     }
@@ -30,7 +36,7 @@ class MusicWidgetModule : Module() {
         false
       } else {
         WidgetStateStore.write(context, WidgetState())
-        WidgetUpdater.updateAll(context)
+        WidgetUpdater.updateAll(context, "clear")
         true
       }
     }
@@ -42,7 +48,7 @@ class MusicWidgetModule : Module() {
         false
       } else {
         WidgetConfigStore.write(context, WidgetConfig.fromJson(json))
-        WidgetUpdater.updateAll(context)
+        WidgetUpdater.updateAll(context, "config")
         true
       }
     }

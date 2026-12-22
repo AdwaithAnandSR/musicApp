@@ -10,5 +10,6 @@
     <string name="mw_default_artist">Tap to open Music</string>
     <string name="mw_unknown_title">Unknown title</string>
     <string name="mw_unknown_artist">Unknown artist</string>
-    <string name="mw_time_zero">0:00</string>
+    <string name="mw_time_zero">00:00</string>
+    <string name="mw_time_sep">/</string>
 </resources>

@@ -3,6 +3,7 @@ package expo.modules.musicwidget
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
+import android.os.Bundle
 
 class HeroWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(
@@ -11,14 +12,26 @@ class HeroWidgetProvider : AppWidgetProvider() {
     appWidgetIds: IntArray
   ) {
     val app = context.applicationContext
-    val state = WidgetStateStore.read(app)
-    // Quick first paint from caches only (no network on the receiver thread).
-    val art = if (state.hasTrack) ArtworkLoader.peek(app, state.artwork) else null
-    for (id in appWidgetIds) {
-      appWidgetManager.updateAppWidget(id, WidgetRenderer.buildHero(app, state, art))
-    }
-    // Then fetch anything missing in the background and (re)start the progress ticker.
-    WidgetUpdater.updateAll(app)
+    // The system asked for fresh content: paint now from caches (forced), then let the
+    // background update add artwork if needed. Identical renders are skipped.
+    WidgetUpdater.renderNow(app, appWidgetIds, "onUpdate", true)
+    WidgetUpdater.updateAll(app, "onUpdate")
+  }
+
+  override fun onAppWidgetOptionsChanged(
+    context: Context,
+    appWidgetManager: AppWidgetManager,
+    appWidgetId: Int,
+    newOptions: Bundle
+  ) {
+    super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+    // Resized: re-render only if the size class (layout) changed.
+    WidgetUpdater.renderNow(context.applicationContext, intArrayOf(appWidgetId), "resize", false)
+    WidgetUpdater.updateAll(context.applicationContext, "resize")
+  }
+
+  override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+    WidgetUpdater.forget(appWidgetIds)
   }
 
   override fun onDisabled(context: Context) {

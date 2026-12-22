@@ -63,9 +63,14 @@ object ProgressTicker {
     val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
     if (power.isInteractive) {
       val pos = PlaybackMath.currentPositionMs(true, state.positionMs, state.durationMs, state.updatedAtMs, now)
-      val views = RemoteViews(app.packageName, R.layout.mw_hero)
-      views.setProgressBar(R.id.mw_progress, 1000, PlaybackMath.progressPermille(pos, state.durationMs), false)
-      manager.partiallyUpdateAppWidget(ids, views)
+      val permille = PlaybackMath.progressPermille(pos, state.durationMs)
+      for (id in ids) {
+        val sizeClass = WidgetLayouts.recall(id) ?: continue
+        if (!SizeClassifier.hasProgressBar(sizeClass)) continue
+        val views = RemoteViews(app.packageName, WidgetLayouts.layoutFor(sizeClass))
+        views.setProgressBar(R.id.mw_progress, 1000, permille, false)
+        manager.partiallyUpdateAppWidget(id, views)
+      }
     }
     return true
   }

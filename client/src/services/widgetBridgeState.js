@@ -70,3 +70,15 @@ export const secondsToMs = (seconds) => {
   const n = Number(seconds);
   return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : 0;
 };
+
+/**
+ * Decides whether a snapshot should be sent to the native widget.
+ * An empty snapshot is never sent before a track has been seen in this session, so
+ * app start-up cannot wipe the last real content the widget is showing.
+ */
+export const shouldPush = ({ state, key, lastKey, hadTrack, force }) => {
+  if (force) return true;
+  if (key === lastKey) return false;
+  if (!state.hasTrack && !hadTrack) return false;
+  return true;
+};
