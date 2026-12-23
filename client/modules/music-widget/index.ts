@@ -19,6 +19,16 @@ export type MusicWidgetQueueItem = {
   durationMs: number;
 };
 
+export type MusicWidgetLyricsPayload = {
+  trackId: string;
+  status: "loading" | "none" | "ready";
+  synced: boolean;
+  /** Synced lines: start and end in milliseconds, plus the text. */
+  lines: { s: number; e: number; t: string }[];
+  /** Plain (unsynced) lines. */
+  text: string[];
+};
+
 export type MusicWidgetConfig = {
   /** 0..100. Minimum is raised automatically on bright artwork for legibility. */
   scrimPercent: number;
@@ -29,7 +39,7 @@ export type MusicWidgetInstanceConfig = {
   scrimPercent?: number;
 };
 
-export type MusicWidgetKind = "HERO" | "COMPACT";
+export type MusicWidgetKind = "HERO" | "COMPACT" | "LYRICS";
 
 export type MusicWidgetInfo = {
   id: number;
@@ -42,6 +52,7 @@ type MusicWidgetNative = {
   ping(): string;
   setState(json: string): boolean;
   setQueue(json: string): boolean;
+  setLyrics(json: string): boolean;
   clear(): boolean;
   setConfig(json: string): boolean;
   getWidgets(): string;
@@ -68,6 +79,16 @@ export function setWidgetQueue(items: MusicWidgetQueueItem[]): boolean {
   if (!native) return false;
   try {
     return native.setQueue(JSON.stringify(items));
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Sends the current track's lyrics to the lyrics widget. */
+export function setWidgetLyrics(payload: MusicWidgetLyricsPayload): boolean {
+  if (!native) return false;
+  try {
+    return native.setLyrics(JSON.stringify(payload));
   } catch (e) {
     return false;
   }

@@ -19,6 +19,13 @@ object WidgetLayouts {
     WidgetKind.HERO -> heroLayout(SizeClassifier.classify(widthDp, heightDp))
     WidgetKind.COMPACT ->
       if (SizeClassifier.compactUsesRow(widthDp)) R.layout.mw_compact else R.layout.mw_compact_small
+    WidgetKind.LYRICS -> lyricsLayout(SizeClassifier.classify(widthDp, heightDp))
+  }
+
+  private fun lyricsLayout(sizeClass: SizeClass): Int = when (sizeClass) {
+    SizeClass.WIDE -> R.layout.mw_lyrics_wide
+    SizeClass.TINY, SizeClass.SQUARE -> R.layout.mw_lyrics_small
+    SizeClass.FULL, SizeClass.LARGE -> R.layout.mw_lyrics
   }
 
   private fun heroLayout(sizeClass: SizeClass): Int = when (sizeClass) {
@@ -30,7 +37,16 @@ object WidgetLayouts {
   }
 
   fun hasProgress(layout: Int): Boolean =
-    layout != R.layout.mw_hero_tiny && layout != R.layout.mw_compact_small
+    layout != R.layout.mw_hero_tiny &&
+      layout != R.layout.mw_compact_small &&
+      layout != R.layout.mw_lyrics &&
+      layout != R.layout.mw_lyrics_small &&
+      layout != R.layout.mw_lyrics_wide
+
+  fun isLyrics(layout: Int): Boolean =
+    layout == R.layout.mw_lyrics ||
+      layout == R.layout.mw_lyrics_small ||
+      layout == R.layout.mw_lyrics_wide
 
   fun remember(id: Int, layout: Int) {
     byId[id] = layout

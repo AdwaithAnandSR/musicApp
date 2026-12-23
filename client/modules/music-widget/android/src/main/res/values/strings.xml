@@ -14,4 +14,10 @@
     <string name="mw_unknown_artist">Unknown artist</string>
     <string name="mw_time_zero">00:00</string>
     <string name="mw_time_sep">/</string>
+    <string name="mw_lyrics_label">Music Lyrics (v2)</string>
+    <string name="mw_lyrics_description">Synced lyrics that follow the song</string>
+    <string name="mw_lyrics_loading">Loading lyrics…</string>
+    <string name="mw_lyrics_none">No lyrics for this song</string>
+    <string name="mw_lyrics_unsynced">Lyrics are not synced</string>
+    <string name="mw_lyrics_instrumental">♪</string>
 </resources>

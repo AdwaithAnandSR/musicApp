@@ -47,6 +47,18 @@ class MusicWidgetModule : Module() {
       }
     }
 
+    // Takes the current track's lyrics as JSON (see LyricsStore.parse).
+    Function("setLyrics") { json: String ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        false
+      } else {
+        LyricsStore.set(LyricsStore.parse(json))
+        WidgetUpdater.updateAll(context, "lyrics")
+        true
+      }
+    }
+
     Function("clear") {
       val context = appContext.reactContext?.applicationContext
       if (context == null) {

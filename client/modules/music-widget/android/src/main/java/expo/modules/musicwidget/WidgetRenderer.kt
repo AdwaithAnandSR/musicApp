@@ -3,6 +3,7 @@ package expo.modules.musicwidget
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.TypedValue
 import android.text.format.DateUtils
 import android.view.View
 import android.widget.RemoteViews
@@ -27,6 +28,7 @@ object WidgetRenderer {
     id: Int,
     kind: WidgetKind,
     layout: Int,
+    sizeClass: SizeClass,
     state: WidgetState,
     art: Bitmap?
   ): RemoteViews {
@@ -53,6 +55,7 @@ object WidgetRenderer {
         bindTimeLabels(views, state, playing, position, elapsed)
       }
       WidgetKind.COMPACT -> bindCompactArt(views, art)
+      WidgetKind.LYRICS -> bindLyrics(context, views, sizeClass, state, art, position)
     }
 
     bindClicks(context, views)
@@ -101,6 +104,54 @@ object WidgetRenderer {
     }
   }
 
+  private fun bindLyrics(
+    context: Context,
+    views: RemoteViews,
+    sizeClass: SizeClass,
+    state: WidgetState,
+    art: Bitmap?,
+    position: Long
+  ) {
+    views.setInt(
+      android.R.id.background,
+      "setBackgroundColor",
+      if (art != null) backgroundColorFor(art) else Palette.DEFAULT_BACKGROUND
+    )
+    // Header: "Title · Artist", replacing the separate title/artist views.
+    val header = if (state.hasTrack) {
+      listOf(state.title, state.artist).filter { it.isNotEmpty() }.joinToString(" \u00B7 ")
+    } else {
+      ""
+    }
+    views.setTextViewText(R.id.mw_title, header)
+    if (sizeClass == SizeClass.LARGE) {
+      views.setTextViewTextSize(R.id.mw_lyric_current, TypedValue.COMPLEX_UNIT_SP, 26f)
+      views.setTextViewTextSize(R.id.mw_lyric_prev, TypedValue.COMPLEX_UNIT_SP, 15f)
+      views.setTextViewTextSize(R.id.mw_lyric_next, TypedValue.COMPLEX_UNIT_SP, 15f)
+    }
+    bindLyricsTexts(context, views, state, position)
+  }
+
+  /** The three lyric lines. Also used by the line-change ticker for partial updates. */
+  fun bindLyricsTexts(context: Context, views: RemoteViews, state: WidgetState, position: Long) {
+    val presentation = LyricsPresenter.present(LyricsStore.get(), state.trackId, state.hasTrack, position)
+    val current = when (presentation.mode) {
+      LyricsMode.NO_TRACK -> context.getString(R.string.mw_default_title)
+      LyricsMode.LOADING -> context.getString(R.string.mw_lyrics_loading)
+      LyricsMode.NONE -> context.getString(R.string.mw_lyrics_none)
+      LyricsMode.INSTRUMENTAL -> context.getString(R.string.mw_lyrics_instrumental)
+      LyricsMode.SYNCED, LyricsMode.PLAIN -> presentation.current
+    }
+    val prev = if (presentation.mode == LyricsMode.PLAIN) {
+      context.getString(R.string.mw_lyrics_unsynced)
+    } else {
+      presentation.prev
+    }
+    views.setTextViewText(R.id.mw_lyric_prev, prev)
+    views.setTextViewText(R.id.mw_lyric_current, current)
+    views.setTextViewText(R.id.mw_lyric_next, presentation.next)
+  }
+
   private fun bindTimeLabels(
     views: RemoteViews,
     state: WidgetState,
@@ -147,6 +198,7 @@ object WidgetRenderer {
       views.setOnClickPendingIntent(R.id.mw_scrim, it)
       views.setOnClickPendingIntent(R.id.mw_thumb, it)
       views.setOnClickPendingIntent(R.id.mw_text, it)
+      views.setOnClickPendingIntent(R.id.mw_lyrics_root, it)
     }
   }
 

@@ -43,6 +43,7 @@ object WidgetUpdater {
         val targets = WidgetRegistry.targets(app, manager)
         if (targets.isEmpty()) {
           ProgressTicker.stop()
+          LyricsTicker.stop()
           return@execute
         }
         val state = WidgetStateStore.read(app)
@@ -56,6 +57,7 @@ object WidgetUpdater {
         } else {
           ProgressTicker.stop()
         }
+        LyricsTicker.refresh(app)
       } catch (t: Throwable) {
         Log.w(TAG, "widget update failed", t)
       }
@@ -80,10 +82,14 @@ object WidgetUpdater {
       val signature = listOf(
         target.kind.name, layout, state.hasTrack, state.trackId, state.title, state.artist,
         state.artwork, art != null, state.isPlaying, stale, state.durationMs,
-        state.positionMs, state.updatedAtMs, scrim
+        state.positionMs, state.updatedAtMs, scrim, LyricsStore.version()
       ).joinToString("|")
       if (!force && lastSignature[target.id] == signature) continue
-      manager.updateAppWidget(target.id, WidgetRenderer.build(app, target.id, target.kind, layout, state, art))
+      val sizeClass = SizeClassifier.classify(width, height)
+      manager.updateAppWidget(
+        target.id,
+        WidgetRenderer.build(app, target.id, target.kind, layout, sizeClass, state, art)
+      )
       lastSignature[target.id] = signature
       WidgetLayouts.remember(target.id, layout)
       Log.d(TAG, "render id=${target.id} kind=${target.kind} reason=$reason hasTrack=${state.hasTrack} playing=${state.isPlaying} art=${art != null}")
