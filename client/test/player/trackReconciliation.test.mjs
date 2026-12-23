@@ -1,613 +1,518 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { loadPlayerModule } from "./helpers/loadPlayerModule.mjs";
+import {
+  createPlayerStoreHarness,
+  loadPlayerModule,
+} from "./helpers/loadPlayerModule.mjs";
 
+const testDir = path.dirname(fileURLToPath(import.meta.url));
 const trackNormalizerPath = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
+  testDir,
   "../../src/player/trackNormalizer.js",
 );
 
+const richTrack = (id) => ({
+  _id: id,
+  id,
+  title: `Title ${id}`,
+  artist: `Artist ${id}`,
+  album: `Album ${id}`,
+  artwork: `cover-${id}`,
+  url: `https://${id}`,
+  cloudUrl: `https://${id}`,
+  duration: 150,
+  isFav: true,
+  metadata: {
+    artists: [`Artist ${id}`],
+    album_or_movie: `Album ${id}`,
+    custom: "keep",
+  },
+});
+
+const localTrack = (id) => ({
+  _id: id,
+  id,
+  title: `Local ${id}`,
+  artist: `Artist ${id}`,
+  localUrl: `file://${id}`,
+  duration: 120,
+});
+
 const deferred = () => {
   let resolve;
-  const promise = new Promise((resolvePromise) => {
-    resolve = resolvePromise;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 };
 
-const createHarness = (stateOverrides = {}) => {
-  let state = {
-    currentPlaylistId: "cloud",
-    isLocalPlaylist: false,
-    queue: [
-      { id: "a", url: "https://a", isLocal: false },
-      { id: "b", url: "https://b", isLocal: false },
-    ],
-    currentTrack: { id: "a", url: "https://a", isLocal: false },
-    currentTrackIndex: 0,
-    player: { id: "player" },
-    playlistControllers: {},
-    isWaitingForDownload: false,
-    ...stateOverrides,
-  };
-  const playedIndices = [];
+const shortActions = (harness) =>
+  harness.commands.map((command) => command.action.split(".").pop());
 
-  return {
-    getState: () => state,
-    setState: (update) => {
-      const patch = typeof update === "function" ? update(state) : update;
-      if (patch === state) return;
-      state = { ...state, ...patch };
-    },
-    playByIndex: (index) => {
-      playedIndices.push(index);
-    },
-    playedIndices,
-  };
-};
+const idsOf = (items) =>
+  Array.from(items || [], (item) => String(item._id ?? item.id ?? item));
 
-const loadTrackNormalizer = async (overrides = {}) => {
-  const swaps = [];
-  const appends = [];
-  const loopChanges = [];
-  const module = await loadPlayerModule(trackNormalizerPath, {
+test("track normalization keeps lightweight metadata and resolves local and cloud sources", async () => {
+  const localInfoById = {};
+  const normalizer = await loadPlayerModule(trackNormalizerPath, {
     "@services/downloads/downloadService": {
-      getDownloadedSongs: overrides.getDownloadedSongs || (async () => []),
-      getLocalSongInfo: overrides.getLocalSongInfo || (async () => null),
+      getDownloadedSongs: async () => [],
+      getLocalSongInfo: async (id) => localInfoById[id] || null,
     },
-    "@services/lyricsService.js": { getLyricsForTrack: async () => null },
-    "./audioEngine.js": {
-      appendSources: (_player, tracks) => appends.push(tracks),
-      setLoopMode: (_player, mode) => loopChanges.push(mode),
-      swapSourceAt: (_player, index, uri) => swaps.push({ index, uri }),
+    "@services/lyricsService.js": {
+      getLyricsForTrack: async () => null,
     },
   });
 
-  return { module, swaps, appends, loopChanges };
-};
-
-const trackIds = (harness) =>
-  Array.from(harness.getState().queue, (track) => track.id);
-
-test("download sync preserves tracks appended during a storage lookup", async () => {
-  const pendingLookup = deferred();
-  let notifyLookupStarted;
-  const lookupStarted = new Promise((resolve) => {
-    notifyLookupStarted = resolve;
-  });
-  const harness = createHarness();
-  const { module } = await loadTrackNormalizer({
-    getLocalSongInfo: (songId) => {
-      if (songId !== "b") return Promise.resolve(null);
-      notifyLookupStarted();
-      return pendingLookup.promise;
+  const raw = {
+    _id: "m1",
+    title: "Fallback Title",
+    artist: "Fallback Artist",
+    album: "Fallback Album",
+    url: "https://cloud/m1",
+    cloudUrl: "https://cloud/m1",
+    cloudVideoUrl: "https://video/m1",
+    duration: 185,
+    metadata: {
+      title: "Meta Title",
+      artists: ["One", "Two"],
+      album_or_movie: "Movie Y",
+      language: "en",
+      extra: "keep",
+      similar_tracks: ["drop"],
+      similar_artists: ["drop"],
+      semantic_summary: "drop",
     },
-  });
+  };
+  const cloud = await normalizer.normalizeTrack(raw);
+  assert.equal(cloud.url, "https://cloud/m1");
+  assert.equal(cloud.cloudUrl, "https://cloud/m1");
+  assert.equal(cloud.isLocal, false);
+  assert.equal(cloud.duration, 185);
+  assert.equal(cloud.metadata.title, "Meta Title");
+  assert.deepEqual(Array.from(cloud.metadata.artists), ["One", "Two"]);
+  assert.equal(cloud.metadata.album_or_movie, "Movie Y");
+  assert.equal(cloud.metadata.language, "en");
+  assert.equal(cloud.metadata.extra, "keep");
+  assert.equal(cloud.metadata.similar_tracks, undefined);
+  assert.equal(cloud.metadata.similar_artists, undefined);
+  assert.equal(cloud.metadata.semantic_summary, undefined);
 
-  const syncing = module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
+  localInfoById.m1 = {
+    localUrl: "file://m1",
+    localVideoUrl: "file://m1-video",
+  };
+  const local = await normalizer.normalizeTrack(raw);
+  assert.equal(local.url, "file://m1");
+  assert.equal(local.cloudUrl, "https://cloud/m1");
+  assert.equal(local.videoUrl, "file://m1-video");
+  assert.equal(local.cloudVideoUrl, "https://video/m1");
+  assert.equal(local.isLocal, true);
+  assert.equal(local.metadata.extra, "keep");
+
+  const reverted = await normalizer.normalizeTrack({
+    _id: "m2",
+    title: "Local Only",
+    isLocal: true,
+    url: "file://m2",
+    cloudUrl: "https://cloud/m2",
+    duration: 90,
+    metadata: { artists: ["Solo"], custom: true },
   });
-  await lookupStarted;
-  harness.setState((state) => ({
-    queue: [...state.queue, { id: "c", url: "https://c", isLocal: false }],
-  }));
-  pendingLookup.resolve({ localUrl: "file://b" });
+  assert.equal(reverted.isLocal, false);
+  assert.equal(reverted.url, "https://cloud/m2");
+  assert.equal(reverted.cloudUrl, "https://cloud/m2");
+  assert.deepEqual(Array.from(reverted.metadata.artists), ["Solo"]);
+  assert.equal(reverted.metadata.custom, true);
+});
+
+test("cloud download swaps future tracks through REPLACE_ITEM while preserving metadata and lyrics", async () => {
+  const harness = await createPlayerStoreHarness({
+    getLyricsForTrack: async () => ({
+      lyrics: "line one",
+      lyricsAsText: "line one",
+      synced: true,
+    }),
+  });
+  await harness.getState().changePlaylistAndPlay({
+    playlistId: "p",
+    trackId: "a",
+    tracksOverride: [richTrack("a"), richTrack("b"), richTrack("c")],
+  });
+  await harness.waitFor(
+    () => harness.getState().currentTrack?.lyrics === "line one",
+  );
+  harness.setLocalInfo(async (id) =>
+    id === "b"
+      ? { localUrl: "file://b", localVideoUrl: "file://b-video" }
+      : null,
+  );
+  harness.clearCommands();
+
+  await harness.getState().onLocalSongDownloaded();
+  await harness.flush();
+
+  assert.deepEqual(shortActions(harness), ["REPLACE_ITEM"]);
+  const payload = harness.commands[0].payload;
+  assert.equal(payload.id, "b");
+  assert.equal(payload.item.uri, "file://b");
+  assert.equal(payload.item.isLocal, true);
+  assert.equal(payload.item.title, "Title b");
+  assert.equal(payload.item.artist, "Artist b");
+  assert.equal(payload.item.album, "Album b");
+  assert.equal(payload.item.artwork, "cover-b");
+  assert.equal(payload.item.durationMs, 150000);
+
+  let state = harness.getState();
+  assert.deepEqual(idsOf(state.queue), ["a", "b", "c"]);
+  const downloaded = state.queue[1];
+  assert.equal(downloaded.url, "file://b");
+  assert.equal(downloaded.cloudUrl, "https://b");
+  assert.equal(downloaded.isLocal, true);
+  assert.equal(downloaded.videoUrl, "file://b-video");
+  assert.equal(downloaded.artist, "Artist b");
+  assert.equal(downloaded.album, "Album b");
+  assert.equal(downloaded.artwork, "cover-b");
+  assert.equal(downloaded.isFav, true);
+  assert.equal(downloaded.metadata.custom, "keep");
+  assert.equal(state.currentTrackId, "a");
+  assert.equal(state.currentTrack.lyrics, "line one");
+  assert.equal(state.currentTrack.isFav, true);
+  assert.equal(state.currentTrack.metadata.custom, "keep");
+  assert.deepEqual(
+    Array.from(harness.backend.snapshot().queue, (item) => [
+      item.id,
+      item.uri,
+      item.isLocal,
+    ]),
+    [
+      ["a", "https://a", false],
+      ["b", "file://b", true],
+      ["c", "https://c", false],
+    ],
+  );
+
+  harness.backend.emitSnapshot({ positionMs: 4000 });
+  await harness.flush();
+  state = harness.getState();
+  assert.equal(state.queue[1].url, "file://b");
+  assert.equal(state.queue[1].isLocal, true);
+  assert.equal(state.queue[1].metadata.custom, "keep");
+  assert.equal(state.currentTrack.lyrics, "line one");
+});
+
+test("active-track source updates preserve richer metadata, lyrics, and favorites without replacing native playback", async () => {
+  const harness = await createPlayerStoreHarness({
+    getLyricsForTrack: async () => ({
+      lyrics: "line one",
+      lyricsAsText: "line one",
+      synced: true,
+    }),
+  });
+  await harness.getState().changePlaylistAndPlay({
+    playlistId: "p",
+    trackId: "b",
+    tracksOverride: [richTrack("b")],
+  });
+  await harness.waitFor(
+    () => harness.getState().currentTrack?.lyrics === "line one",
+  );
+
+  const lookup = deferred();
+  const started = deferred();
+  harness.setLocalInfo((id) => {
+    if (id !== "b") return Promise.resolve(null);
+    started.resolve();
+    return lookup.promise;
+  });
+  harness.clearCommands();
+
+  const syncing = harness.getState().onLocalSongDownloaded();
+  await started.promise;
+  harness.backend.emitSnapshot({ positionMs: 5000 });
+  await harness.flush();
+  lookup.resolve({
+    localUrl: "file://b",
+    localVideoUrl: "file://b-video",
+  });
   await syncing;
+  await harness.flush();
 
-  assert.deepEqual(trackIds(harness), ["a", "b", "c"]);
+  assert.deepEqual(shortActions(harness), []);
+  const state = harness.getState();
+  assert.equal(state.currentTrack.url, "file://b");
+  assert.equal(state.currentTrack.isLocal, true);
+  assert.equal(state.currentTrack.videoUrl, "file://b-video");
+  assert.equal(state.currentTrack.lyrics, "line one");
+  assert.equal(state.currentTrack.isFav, true);
+  assert.equal(state.currentTrack.artist, "Artist b");
+  assert.equal(state.currentTrack.album, "Album b");
+  assert.equal(state.currentTrack.artwork, "cover-b");
+  assert.equal(state.currentTrack.metadata.custom, "keep");
+  assert.equal(state.queue[0].url, "file://b");
+  assert.equal(state.queue[0].isFav, true);
+  assert.equal(harness.backend.snapshot().currentTrack.uri, "https://b");
+  assert.equal(harness.backend.snapshot().currentTrack.isLocal, false);
+});
+
+test("download reversion restores cloud URLs through REPLACE_ITEM and preserves tracks appended during lookup", async () => {
+  const harness = await createPlayerStoreHarness({
+    getLocalSongInfo: async (id) =>
+      id === "b" ? { localUrl: "file://b" } : null,
+  });
+  await harness.getState().changePlaylistAndPlay({
+    playlistId: "p",
+    trackId: "a",
+    tracksOverride: [richTrack("a"), richTrack("b")],
+  });
   assert.equal(harness.getState().queue[1].url, "file://b");
-});
+  assert.equal(harness.getState().queue[1].isLocal, true);
 
-test("active-track source updates preserve newer metadata and lyrics", async () => {
-  const pendingLookup = deferred();
-  let notifyLookupStarted;
-  const lookupStarted = new Promise((resolve) => {
-    notifyLookupStarted = resolve;
+  const lookup = deferred();
+  const started = deferred();
+  harness.setLocalInfo((id) => {
+    if (id !== "b") return Promise.resolve(null);
+    started.resolve();
+    return lookup.promise;
   });
-  const lyrics = [{ text: "line" }];
-  const harness = createHarness({
-    queue: [{ id: "b", url: "https://b", isLocal: false, isFav: false }],
-    currentTrack: {
-      id: "b",
-      url: "https://b",
-      isLocal: false,
-      isFav: false,
-      lyrics,
-    },
-    currentTrackIndex: 0,
-  });
-  const { module, swaps } = await loadTrackNormalizer({
-    getLocalSongInfo: () => {
-      notifyLookupStarted();
-      return pendingLookup.promise;
-    },
-  });
+  harness.clearCommands();
 
-  const syncing = module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
-  });
-  await lookupStarted;
-  harness.setState((state) => ({
-    queue: [{ ...state.queue[0], isFav: true }],
-    currentTrack: { ...state.currentTrack, isFav: true },
-  }));
-  pendingLookup.resolve({ localUrl: "file://b" });
-  await syncing;
+  const reverting = harness.getState().onLocalSongDeleted("b");
+  await started.promise;
+  await harness.getState().appendToQueue("p", [richTrack("c")]);
+  await harness.flush();
+  assert.deepEqual(idsOf(harness.getState().queue), ["a", "b", "c"]);
 
-  const { queue, currentTrack } = harness.getState();
-  assert.equal(queue[0].isFav, true);
-  assert.equal(queue[0].url, "file://b");
-  assert.equal(currentTrack.isFav, true);
-  assert.equal(currentTrack.url, "file://b");
-  assert.equal(currentTrack.lyrics, lyrics);
-  assert.deepEqual(swaps, []);
-});
-
-test("download sync swaps the track's current native index after a reorder", async () => {
-  const pendingLookup = deferred();
-  let notifyLookupStarted;
-  const lookupStarted = new Promise((resolve) => {
-    notifyLookupStarted = resolve;
-  });
-  const harness = createHarness({
-    queue: [
-      { id: "a", url: "https://a", isLocal: false },
-      { id: "b", url: "https://b", isLocal: false },
-      { id: "c", url: "https://c", isLocal: false },
-    ],
-  });
-  const { module, swaps } = await loadTrackNormalizer({
-    getLocalSongInfo: (songId) => {
-      if (songId !== "b") return Promise.resolve(null);
-      notifyLookupStarted();
-      return pendingLookup.promise;
-    },
-  });
-
-  const syncing = module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
-  });
-  await lookupStarted;
-  harness.setState((state) => ({
-    queue: [state.queue[0], state.queue[2], state.queue[1]],
-  }));
-  pendingLookup.resolve({ localUrl: "file://b" });
-  await syncing;
-
-  assert.deepEqual(trackIds(harness), ["a", "c", "b"]);
-  assert.deepEqual(swaps, [{ index: 2, uri: "file://b" }]);
-});
-
-test("download reversion preserves tracks appended during a storage lookup", async () => {
-  const pendingLookup = deferred();
-  let notifyLookupStarted;
-  const lookupStarted = new Promise((resolve) => {
-    notifyLookupStarted = resolve;
-  });
-  const harness = createHarness({
-    queue: [
-      { id: "a", url: "https://a", isLocal: false },
-      {
-        id: "b",
-        url: "file://b",
-        cloudUrl: "https://b",
-        isLocal: true,
-      },
-    ],
-  });
-  const { module } = await loadTrackNormalizer({
-    getLocalSongInfo: () => {
-      notifyLookupStarted();
-      return pendingLookup.promise;
-    },
-  });
-
-  const reverting = module.revertDeletedTracks({
-    deletedSongId: "b",
-    ...harness,
-  });
-  await lookupStarted;
-  harness.setState((state) => ({
-    queue: [...state.queue, { id: "c", url: "https://c", isLocal: false }],
-  }));
-  pendingLookup.resolve(null);
+  lookup.resolve(null);
   await reverting;
+  await harness.flush();
 
-  assert.deepEqual(trackIds(harness), ["a", "b", "c"]);
-  assert.equal(harness.getState().queue[1].url, "https://b");
-  assert.equal(harness.getState().queue[1].isLocal, false);
+  assert.deepEqual(shortActions(harness), ["APPEND_QUEUE", "REPLACE_ITEM"]);
+  const replace = harness.commands[1];
+  assert.equal(replace.payload.id, "b");
+  assert.equal(replace.payload.item.uri, "https://b");
+  assert.equal(replace.payload.item.isLocal, false);
+  assert.equal(replace.payload.item.title, "Title b");
+  assert.equal(replace.payload.item.artist, "Artist b");
+
+  const state = harness.getState();
+  assert.deepEqual(idsOf(state.queue), ["a", "b", "c"]);
+  const reverted = state.queue[1];
+  assert.equal(reverted.url, "https://b");
+  assert.equal(reverted.cloudUrl, "https://b");
+  assert.equal(reverted.isLocal, false);
+  assert.equal(reverted.artist, "Artist b");
+  assert.equal(reverted.album, "Album b");
+  assert.equal(reverted.artwork, "cover-b");
+  assert.equal(reverted.isFav, true);
+  assert.equal(reverted.metadata.custom, "keep");
+  const appended = state.queue[2];
+  assert.equal(appended._id, "c");
+  assert.equal(appended.url, "https://c");
+  assert.equal(appended.isFav, true);
+  assert.equal(appended.metadata.custom, "keep");
+  assert.equal(state.currentTrackId, "a");
+  assert.equal(state.currentTrackIndex, 0);
+  assert.deepEqual(
+    Array.from(harness.backend.snapshot().queue, (item) => [
+      item.id,
+      item.uri,
+    ]),
+    [
+      ["a", "https://a"],
+      ["b", "https://b"],
+      ["c", "https://c"],
+    ],
+  );
 });
 
-test("download reversion swaps the current native index after a reorder", async () => {
-  const pendingLookup = deferred();
-  let notifyLookupStarted;
-  const lookupStarted = new Promise((resolve) => {
-    notifyLookupStarted = resolve;
-  });
-  const harness = createHarness({
-    queue: [
-      { id: "a", url: "https://a", isLocal: false },
-      {
-        id: "b",
-        url: "file://b",
-        cloudUrl: "https://b",
-        isLocal: true,
-      },
-      { id: "c", url: "https://c", isLocal: false },
-    ],
-  });
-  const { module, swaps } = await loadTrackNormalizer({
-    getLocalSongInfo: () => {
-      notifyLookupStarted();
-      return pendingLookup.promise;
+test("dedicated local playlist appends only missing downloaded IDs and preserves order and metadata", async () => {
+  const localInfo = {};
+  for (const id of ["l1", "l2", "l3"]) {
+    localInfo[id] = { localUrl: `file://${id}` };
+  }
+  const l1 = { ...localTrack("l1"), isFav: true };
+  const l2 = {
+    ...localTrack("l2"),
+    metadata: {
+      artists: ["Artist l2", "Second l2"],
+      album_or_movie: "Album l2",
+      custom: "keep",
     },
+  };
+  const l3 = { ...localTrack("l3"), isFav: true };
+  const downloaded = [l1, l2, l3];
+  const harness = await createPlayerStoreHarness({
+    getLocalSongInfo: async (id) => localInfo[id] || null,
   });
+  harness.setDownloadedSongs(async () => downloaded);
 
-  const reverting = module.revertDeletedTracks({
-    deletedSongId: "b",
-    ...harness,
+  await harness.getState().changePlaylistAndPlay({
+    playlistId: "local-pl",
+    trackId: "l3",
+    tracksOverride: [l3, l1],
+    isLocal: true,
   });
-  await lookupStarted;
-  harness.setState((state) => ({
-    queue: [state.queue[0], state.queue[2], state.queue[1]],
-  }));
-  pendingLookup.resolve(null);
-  await reverting;
+  harness.clearCommands();
 
-  assert.deepEqual(trackIds(harness), ["a", "c", "b"]);
-  assert.deepEqual(swaps, [{ index: 2, uri: "https://b" }]);
+  await harness.getState().onLocalSongDownloaded();
+  await harness.flush();
+
+  assert.deepEqual(shortActions(harness), ["APPEND_QUEUE"]);
+  const payload = harness.commands[0].payload;
+  assert.equal(payload.items.length, 1);
+  assert.equal(payload.items[0].id, "l2");
+  assert.equal(payload.items[0].uri, "file://l2");
+  assert.equal(payload.items[0].title, "Local l2");
+  assert.equal(payload.items[0].artist, "Artist l2");
+  assert.equal(payload.items[0].album, "Album l2");
+  assert.equal(payload.items[0].durationMs, 120000);
+
+  const state = harness.getState();
+  assert.deepEqual(idsOf(state.queue), ["l3", "l1", "l2"]);
+  assert.equal(state.queue[0].isFav, true);
+  assert.equal(state.queue[1].isFav, true);
+  const appended = state.queue[2];
+  assert.equal(appended.url, "file://l2");
+  assert.equal(appended.isLocal, true);
+  assert.equal(appended.metadata.custom, "keep");
+  assert.deepEqual(Array.from(appended.metadata.artists), [
+    "Artist l2",
+    "Second l2",
+  ]);
+  assert.equal(state.currentTrackId, "l3");
+  assert.equal(state.currentTrackIndex, 0);
+  assert.equal(state.isPlaying, true);
+  assert.deepEqual(
+    Array.from(harness.backend.snapshot().queue, (item) => item.id),
+    ["l3", "l1", "l2"],
+  );
 });
 
 test("a stale local-library read cannot replace another playlist", async () => {
-  const pendingSongs = deferred();
-  let notifyReadStarted;
-  const readStarted = new Promise((resolve) => {
-    notifyReadStarted = resolve;
-  });
-  const originalPlayer = { id: "local-player" };
-  const harness = createHarness({
-    currentPlaylistId: "local-1",
-    isLocalPlaylist: true,
-    queue: [{ id: "a", url: "file://a", isLocal: true }],
-    player: originalPlayer,
-  });
-  const { module, appends, loopChanges } = await loadTrackNormalizer({
-    getDownloadedSongs: () => {
-      notifyReadStarted();
-      return pendingSongs.promise;
-    },
-  });
-
-  const syncing = module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
-  });
-  await readStarted;
-  harness.setState({
-    currentPlaylistId: "other",
-    isLocalPlaylist: false,
-    queue: [{ id: "x", url: "https://x", isLocal: false }],
-    currentTrack: { id: "x", url: "https://x", isLocal: false },
-    player: { id: "other-player" },
-  });
-  pendingSongs.resolve([
-    { id: "a", localUrl: "file://a" },
-    { id: "b", localUrl: "file://b" },
-  ]);
-  await syncing;
-
-  assert.deepEqual(trackIds(harness), ["x"]);
-  assert.equal(appends.length, 0);
-  assert.equal(loopChanges.length, 0);
-  assert.deepEqual(harness.playedIndices, []);
-});
-
-test("a current local-library read appends new downloads and resumes waiting playback", async () => {
-  const harness = createHarness({
-    currentPlaylistId: "local-1",
-    isLocalPlaylist: true,
-    queue: [{ id: "a", url: "file://a", isLocal: true }],
-    isWaitingForDownload: true,
-  });
-  const { module, appends, loopChanges } = await loadTrackNormalizer({
-    getDownloadedSongs: async () => [
-      { id: "a", localUrl: "file://a" },
-      { id: "b", localUrl: "file://b" },
-    ],
-  });
-
-  await module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
-  });
-
-  assert.deepEqual(trackIds(harness), ["a", "b"]);
-  assert.equal(appends.length, 1);
-  assert.deepEqual(loopChanges, ["all"]);
-  assert.deepEqual(harness.playedIndices, [1]);
-  assert.equal(harness.getState().isWaitingForDownload, false);
-});
-
-test("a completed local page fetch resumes the waiting track", async () => {
-  const harness = createHarness({
-    currentPlaylistId: "local-1",
-    isLocalPlaylist: true,
-    queue: [
-      { id: "a", url: "file://a", isLocal: true },
-      { id: "b", url: "file://b", isLocal: true },
-    ],
-    currentTrack: { id: "b", url: "file://b", isLocal: true },
-    currentTrackIndex: 1,
-    isWaitingForDownload: true,
-  });
-  harness.setState({
-    playlistControllers: {
-      "local-1": {
-        getHasNextPage: () => true,
-        fetchNextPage: async () => {
-          harness.setState((state) => ({
-            queue: [
-              ...state.queue,
-              { id: "c", url: "file://c", isLocal: true },
-            ],
-          }));
-        },
-      },
-    },
-  });
-  const { module } = await loadTrackNormalizer();
-
-  await module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
-  });
-
-  assert.deepEqual(harness.playedIndices, [2]);
-  assert.equal(harness.getState().isWaitingForDownload, false);
-});
-
-test("a stale local page fetch cannot advance a newly selected track", async () => {
-  const pendingFetch = deferred();
-  let notifyFetchStarted;
-  const fetchStarted = new Promise((resolve) => {
-    notifyFetchStarted = resolve;
-  });
-  const harness = createHarness({
-    currentPlaylistId: "local-1",
-    isLocalPlaylist: true,
-    queue: [
-      { id: "a", url: "file://a", isLocal: true },
-      { id: "b", url: "file://b", isLocal: true },
-    ],
-    currentTrack: { id: "b", url: "file://b", isLocal: true },
-    currentTrackIndex: 1,
-    isWaitingForDownload: true,
-  });
-  harness.setState({
-    playlistControllers: {
-      "local-1": {
-        getHasNextPage: () => true,
-        fetchNextPage: () => {
-          notifyFetchStarted();
-          return pendingFetch.promise;
-        },
-      },
-    },
-  });
-  const { module } = await loadTrackNormalizer();
-
-  const syncing = module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
-  });
-  await fetchStarted;
-  harness.setState((state) => ({
-    currentTrack: state.queue[0],
-    currentTrackIndex: 0,
-    isWaitingForDownload: false,
-    queue: [
-      ...state.queue,
-      { id: "c", url: "file://c", isLocal: true },
-    ],
-  }));
-  pendingFetch.resolve();
-  await syncing;
-
-  assert.deepEqual(harness.playedIndices, []);
-});
-
-test("a stale local page fetch cannot advance a replaced playlist", async () => {
-  const pendingFetch = deferred();
-  let notifyFetchStarted;
-  const fetchStarted = new Promise((resolve) => {
-    notifyFetchStarted = resolve;
-  });
-  const harness = createHarness({
-    currentPlaylistId: "local-1",
-    isLocalPlaylist: true,
-    queue: [
-      { id: "a", url: "file://a", isLocal: true },
-      { id: "b", url: "file://b", isLocal: true },
-    ],
-    currentTrack: { id: "b", url: "file://b", isLocal: true },
-    currentTrackIndex: 1,
-    isWaitingForDownload: true,
-  });
-  harness.setState({
-    playlistControllers: {
-      "local-1": {
-        getHasNextPage: () => true,
-        fetchNextPage: () => {
-          notifyFetchStarted();
-          return pendingFetch.promise;
-        },
-      },
-    },
-  });
-  const { module } = await loadTrackNormalizer();
-
-  const syncing = module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
-  });
-  await fetchStarted;
-  harness.setState({
-    currentPlaylistId: "other",
-    isLocalPlaylist: false,
-    queue: [{ id: "x", url: "https://x", isLocal: false }],
-    currentTrack: { id: "x", url: "https://x", isLocal: false },
-    currentTrackIndex: 0,
-    isWaitingForDownload: false,
-    player: { id: "other-player" },
-  });
-  pendingFetch.resolve();
-  await syncing;
-
-  assert.deepEqual(harness.playedIndices, []);
-});
-
-test("a local-library read appends without redirecting a newly selected track", async () => {
-  const pendingSongs = deferred();
-  let notifyReadStarted;
-  const readStarted = new Promise((resolve) => {
-    notifyReadStarted = resolve;
-  });
-  const harness = createHarness({
-    currentPlaylistId: "local-1",
-    isLocalPlaylist: true,
-    queue: [
-      { id: "a", url: "file://a", isLocal: true },
-      { id: "b", url: "file://b", isLocal: true },
-    ],
-    currentTrack: { id: "b", url: "file://b", isLocal: true },
-    currentTrackIndex: 1,
-    isWaitingForDownload: true,
-  });
-  const { module, appends } = await loadTrackNormalizer({
-    getDownloadedSongs: () => {
-      notifyReadStarted();
-      return pendingSongs.promise;
-    },
-  });
-
-  const syncing = module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
-  });
-  await readStarted;
-  harness.setState((state) => ({
-    currentTrack: state.queue[0],
-    currentTrackIndex: 0,
-  }));
-  pendingSongs.resolve([
-    { id: "a", localUrl: "file://a" },
-    { id: "b", localUrl: "file://b" },
-    { id: "c", localUrl: "file://c" },
-  ]);
-  await syncing;
-
-  assert.deepEqual(trackIds(harness), ["a", "b", "c"]);
-  assert.equal(appends.length, 1);
-  assert.equal(harness.getState().isWaitingForDownload, false);
-  assert.deepEqual(harness.playedIndices, []);
-});
-
-test("local downloads preserve shuffled order and existing track metadata", async () => {
-  const firstTrack = {
-    id: "b",
-    url: "file://b",
+  const harness = await createPlayerStoreHarness();
+  harness.setLocalInfo(async (id) => ({ localUrl: `file://${id}` }));
+  await harness.getState().changePlaylistAndPlay({
+    playlistId: "local-pl",
+    trackId: "l1",
+    tracksOverride: [localTrack("l1")],
     isLocal: true,
-    isFav: true,
-  };
-  const harness = createHarness({
-    currentPlaylistId: "local-1",
-    isLocalPlaylist: true,
-    queue: [
-      firstTrack,
-      { id: "a", url: "file://a", isLocal: true },
-    ],
-    currentTrack: { id: "a", url: "file://a", isLocal: true },
-    currentTrackIndex: 1,
-    isWaitingForDownload: true,
-  });
-  const { module, appends } = await loadTrackNormalizer({
-    getDownloadedSongs: async () => [
-      { id: "a", localUrl: "file://a" },
-      { id: "b", localUrl: "file://b", isFav: false },
-      { id: "c", localUrl: "file://c" },
-    ],
   });
 
-  await module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
+  const lookup = deferred();
+  let lookupCalls = 0;
+  harness.setDownloadedSongs(() => {
+    lookupCalls += 1;
+    return lookup.promise;
   });
-
-  assert.deepEqual(trackIds(harness), ["b", "a", "c"]);
-  assert.equal(harness.getState().queue[0], firstTrack);
-  assert.equal(harness.getState().queue[0].isFav, true);
-  assert.equal(appends.length, 1);
-  assert.deepEqual(
-    Array.from(appends[0], (track) => track.id),
-    ["c"],
+  const syncing = harness.getState().onLocalSongDownloaded();
+  assert.equal(
+    await harness.waitFor(() => lookupCalls === 1),
+    true,
   );
-  assert.deepEqual(harness.playedIndices, [2]);
+
+  await harness.getState().changePlaylistAndPlay({
+    playlistId: "q",
+    trackId: "z",
+    tracksOverride: [richTrack("z")],
+  });
+  assert.equal(harness.getState().currentPlaylistId, "q");
+  assert.equal(harness.getState().currentTrackId, "z");
+  harness.clearCommands();
+
+  lookup.resolve([localTrack("l1"), localTrack("l2")]);
+  await syncing;
+  await harness.flush();
+
+  assert.deepEqual(shortActions(harness), []);
+  const state = harness.getState();
+  assert.equal(state.currentPlaylistId, "q");
+  assert.deepEqual(idsOf(state.queue), ["z"]);
+  assert.deepEqual(
+    Array.from(harness.backend.snapshot().queue, (item) => item.id),
+    ["z"],
+  );
 });
 
-test("local downloads append only missing IDs instead of a storage-order slice", async () => {
-  const harness = createHarness({
-    currentPlaylistId: "local-1",
-    isLocalPlaylist: true,
-    queue: [
-      { id: "b", url: "file://b", isLocal: true },
-      { id: "c", url: "file://c", isLocal: true },
-    ],
-    currentTrack: { id: "c", url: "file://c", isLocal: true },
-    currentTrackIndex: 1,
-    isWaitingForDownload: true,
-  });
-  const { module, appends } = await loadTrackNormalizer({
-    getDownloadedSongs: async () => [
-      { id: "a", localUrl: "file://a" },
-      { id: "b", localUrl: "file://b" },
-      { id: "c", localUrl: "file://c" },
-    ],
-  });
+test("large shuffled local playlists append the remaining page once without reordering loaded tracks", async () => {
+  const localTracks = Array.from({ length: 25 }, (_, index) => ({
+    ...localTrack(`t${index}`),
+    metadata: { artists: [`Artist t${index}`] },
+  }));
+  const harness = await createPlayerStoreHarness();
+  harness.setLocalInfo(async (id) => ({ localUrl: `file://${id}` }));
 
-  await module.syncDownloadedTracks({
-    ...harness,
-    getEffectiveLoopMode: () => "all",
+  await harness.getState().changePlaylistAndPlay({
+    playlistId: "local-pl",
+    trackId: "t0",
+    tracksOverride: localTracks,
+    isLocal: true,
+    isRandomPlaylist: true,
+    randomSeed: 7,
   });
-
-  assert.deepEqual(trackIds(harness), ["b", "c", "a"]);
-  assert.equal(appends.length, 1);
-  assert.deepEqual(
-    Array.from(appends[0], (track) => track.id),
-    ["a"],
+  let state = harness.getState();
+  assert.equal(state.queue.length, 20);
+  assert.equal(state.queue[0]._id, "t0");
+  assert.equal(state.currentTrackIndex, 0);
+  assert.equal(state._nativeQueueRepeatAllowed, false);
+  assert.equal(state.getEffectiveLoopMode(), "none");
+  const initialOrder = idsOf(state.queue);
+  const initialUrls = Array.from(state.queue, (item) => item.url);
+  const expectedCurrent = initialOrder[17];
+  assert.equal(
+    state.playlistControllers["local-pl"].getHasNextPage(),
+    true,
   );
-  assert.deepEqual(harness.playedIndices, [2]);
-});
+  harness.clearCommands();
 
-test("local candidate reads include same-count replacements", async () => {
-  const { module } = await loadTrackNormalizer({
-    getDownloadedSongs: async () => [
-      { id: "b", localUrl: "file://b" },
-      { id: "c", localUrl: "file://c" },
-    ],
-  });
-
-  const tracks = await module.fetchAppendedLocalTracks("local-1", 2);
-
-  assert.deepEqual(
-    Array.from(tracks, (track) => track.id),
-    ["b", "c"],
+  assert.equal(await state.playByIndex(17), true);
+  assert.equal(
+    await harness.waitFor(() => harness.getState().queue.length === 25),
+    true,
   );
-  assert.equal(tracks[0].url, "file://b");
-  assert.equal(tracks[0].isLocal, true);
+  await harness.flush();
+
+  assert.deepEqual(shortActions(harness), [
+    "PLAY_INDEX",
+    "APPEND_QUEUE",
+    "SET_QUEUE_LOOP_ALLOWED",
+  ]);
+  assert.equal(harness.commands[0].payload.index, 17);
+  assert.equal(harness.commands[1].payload.items.length, 5);
+  assert.equal(harness.commands[2].payload.allowed, true);
+
+  state = harness.getState();
+  const finalOrder = idsOf(state.queue);
+  assert.equal(finalOrder.length, 25);
+  assert.equal(new Set(finalOrder).size, 25);
+  assert.deepEqual(finalOrder.slice(0, 20), initialOrder);
+  assert.deepEqual(
+    Array.from(state.queue.slice(0, 20), (item) => item.url),
+    initialUrls,
+  );
+  const expectedAppended = Array.from({ length: 25 }, (_, index) => `t${index}`)
+    .filter((id) => !initialOrder.includes(id))
+    .sort();
+  assert.deepEqual(
+    finalOrder.slice(20).slice().sort(),
+    expectedAppended,
+  );
+  assert.equal(state.currentTrackId, expectedCurrent);
+  assert.equal(state.currentTrackIndex, 17);
+  assert.equal(state.isPlaying, true);
+  assert.equal(state._nativeQueueRepeatAllowed, true);
+  assert.equal(state.getEffectiveLoopMode(), "all");
+  assert.equal(
+    state.playlistControllers["local-pl"].getHasNextPage(),
+    false,
+  );
+  assert.deepEqual(
+    Array.from(harness.backend.snapshot().queue, (item) => item.id),
+    finalOrder,
+  );
 });

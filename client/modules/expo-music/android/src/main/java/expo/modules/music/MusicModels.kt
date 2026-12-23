@@ -146,6 +146,7 @@ object MusicCommands {
   const val SET_QUEUE = "${PREFIX}SET_QUEUE"
   const val APPEND_QUEUE = "${PREFIX}APPEND_QUEUE"
   const val REMOVE_QUEUE = "${PREFIX}REMOVE_QUEUE"
+  const val REPLACE_ITEM = "${PREFIX}REPLACE_ITEM"
   const val PLAY_INDEX = "${PREFIX}PLAY_INDEX"
   const val ADD_PLAY_NEXT = "${PREFIX}ADD_PLAY_NEXT"
   const val REMOVE_PLAY_NEXT = "${PREFIX}REMOVE_PLAY_NEXT"
@@ -172,6 +173,7 @@ object MusicCommands {
     SET_QUEUE,
     APPEND_QUEUE,
     REMOVE_QUEUE,
+    REPLACE_ITEM,
     PLAY_INDEX,
     ADD_PLAY_NEXT,
     REMOVE_PLAY_NEXT,

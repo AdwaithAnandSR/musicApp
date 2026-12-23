@@ -1,7 +1,5 @@
 import { storage } from "@services/storage.js";
 
-let playerTimerTimeout = null;
-
 export const formatTimerLabel = (remainingMs) => {
   const totalMinutes = Math.max(1, Math.ceil(remainingMs / (60 * 1000)));
   if (totalMinutes >= 60) {
@@ -19,38 +17,22 @@ export const clearSleepTimerStorage = () => {
 };
 
 export const clearSleepTimerHandle = () => {
-  if (playerTimerTimeout) {
-    clearTimeout(playerTimerTimeout);
-    playerTimerTimeout = null;
-  }
   clearSleepTimerStorage();
 };
 
 /**
- * Schedules or cancels the sleep timer and syncs widget_timer_label in MMKV.
- * Returns the normalized target timestamp (or null if cleared/expired).
+ * Syncs the persisted sleep timer label. Native Media3 owns the actual timer
+ * deadline and cancellation, including while the JS process is not running.
  */
-export const configureSleepTimer = (time, onExpire) => {
-  if (playerTimerTimeout) {
-    clearTimeout(playerTimerTimeout);
-    playerTimerTimeout = null;
-  }
-
+export const configureSleepTimer = (time) => {
   const isValidFuture = time != null && time > Date.now();
   if (!isValidFuture) {
     clearSleepTimerStorage();
     return null;
   }
 
-  const delay = time - Date.now();
-  playerTimerTimeout = setTimeout(() => {
-    playerTimerTimeout = null;
-    clearSleepTimerStorage();
-    onExpire?.();
-  }, delay);
-
   try {
-    storage.set("widget_timer_label", formatTimerLabel(delay));
+    storage.set("widget_timer_label", formatTimerLabel(time - Date.now()));
   } catch (_) {}
 
   return time;

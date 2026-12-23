@@ -22,6 +22,8 @@ const makeNative = () => {
       commands.push({ action, payload: JSON.parse(payload) });
       return JSON.stringify({
         revision: 1,
+        updatedAtMs: 1000,
+        connected: true,
         queue: [],
         playNextQueue: [],
         smartHistory: [],
@@ -29,17 +31,31 @@ const makeNative = () => {
         currentTrack: null,
         currentTrackId: null,
         currentTrackIndex: -1,
+        currentOverrideKind: null,
+        isPlayingFromPlayNext: false,
         isPlaying: false,
+        playWhenReady: false,
         isBuffering: false,
         isLoaded: false,
         isStopped: true,
         hasEnded: false,
-        repeatMode: "queue",
-        queueRepeatAllowed: true,
-        smartQueueEnabled: false,
-        timerEndMs: null,
+        playbackState: "idle",
+        timelineIndex: -1,
+        timelineCount: 0,
         positionMs: 0,
         durationMs: 0,
+        bufferedPositionMs: 0,
+        playbackRate: 1,
+        repeatMode: "queue",
+        queueRepeatAllowed: true,
+        loopMode: "all",
+        smartQueueEnabled: false,
+        timerEndMs: null,
+        error: null,
+        currentPlaylistId: null,
+        isRandomPlaylist: false,
+        randomSeed: null,
+        isLocalPlaylist: false,
       });
     },
     addListener(eventName, listener) {
@@ -141,7 +157,7 @@ test("expo-music wrapper command keys match the native command registry", async 
       (m) => `expo.modules.music.${m[1]}`,
     ),
   );
-  assert.equal(nativeActions.size, 21);
+  assert.equal(nativeActions.size, 22);
   assert.deepEqual(
     Object.values(mod.musicCommands).sort(),
     Array.from(nativeActions).sort(),
@@ -156,6 +172,7 @@ test("expo-music wrapper parses snapshots and forwards native events", async () 
   const snapshot = await mod.getNativeMusicSnapshot();
   assert.equal(snapshot.revision, 1);
   assert.equal(snapshot.repeatMode, "queue");
+  assert.equal(snapshot.playWhenReady, false);
   assert.deepEqual(native.commands[0], {
     action: "expo.modules.music.GET_STATE",
     payload: {},

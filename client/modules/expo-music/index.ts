@@ -26,6 +26,7 @@ export type MusicSnapshot = {
   currentOverrideKind: "playNext" | "smart" | null;
   isPlayingFromPlayNext: boolean;
   isPlaying: boolean;
+  playWhenReady: boolean;
   isBuffering: boolean;
   isLoaded: boolean;
   isStopped: boolean;
@@ -83,6 +84,7 @@ const COMMANDS = {
   SET_QUEUE: "expo.modules.music.SET_QUEUE",
   APPEND_QUEUE: "expo.modules.music.APPEND_QUEUE",
   REMOVE_QUEUE: "expo.modules.music.REMOVE_QUEUE",
+  REPLACE_ITEM: "expo.modules.music.REPLACE_ITEM",
   PLAY_INDEX: "expo.modules.music.PLAY_INDEX",
   ADD_PLAY_NEXT: "expo.modules.music.ADD_PLAY_NEXT",
   REMOVE_PLAY_NEXT: "expo.modules.music.REMOVE_PLAY_NEXT",

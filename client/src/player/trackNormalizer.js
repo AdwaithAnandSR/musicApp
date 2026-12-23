@@ -3,7 +3,6 @@ import {
   getLocalSongInfo,
 } from "@services/downloads/downloadService";
 import { getLyricsForTrack } from "@services/lyricsService.js";
-import { appendSources, setLoopMode, swapSourceAt } from "./audioEngine.js";
 
 export const getTrackId = (track) => track?._id || track?.id;
 
@@ -135,82 +134,105 @@ export const fetchAppendedLocalTracks = async (playlistId) => {
   });
 };
 
-const reconcileTrackSource = ({
+const buildReconciledQueuePatch = (state, songId, updatedTrack) => {
+  const patch = {};
+  const queue = Array.isArray(state.queue) ? [...state.queue] : [];
+  let queueChanged = false;
+  queue.forEach((track, index) => {
+    if (getTrackId(track) !== songId) return;
+    const next = updatedTrack(queue[index]);
+    if (next) {
+      queue[index] = next;
+      queueChanged = true;
+    }
+  });
+  if (queueChanged) patch.queue = queue;
+
+  const playNext = Array.isArray(state.playNextQueue)
+    ? [...state.playNextQueue]
+    : [];
+  let playNextChanged = false;
+  playNext.forEach((track, index) => {
+    if (getTrackId(track) !== songId) return;
+    const next = updatedTrack(playNext[index]);
+    if (next) {
+      playNext[index] = next;
+      playNextChanged = true;
+    }
+  });
+  if (playNextChanged) patch.playNextQueue = playNext;
+
+  const smartHistory = Array.isArray(state.smartHistory)
+    ? [...state.smartHistory]
+    : [];
+  let smartHistoryChanged = false;
+  smartHistory.forEach((track, index) => {
+    if (getTrackId(track) !== songId) return;
+    const next = updatedTrack(smartHistory[index]);
+    if (next) {
+      smartHistory[index] = next;
+      smartHistoryChanged = true;
+    }
+  });
+  if (smartHistoryChanged) patch.smartHistory = smartHistory;
+
+  if (getTrackId(state.smartNextTrack) === songId) {
+    const next = updatedTrack(state.smartNextTrack);
+    if (next) patch.smartNextTrack = next;
+  }
+  if (getTrackId(state.currentTrack) === songId) {
+    const next = updatedTrack(state.currentTrack);
+    if (next) patch.currentTrack = next;
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
+};
+
+const reconcileTrackSource = async ({
   songId,
   getState,
   setState,
   createUpdatedTrack,
-  nativeUri,
-  errorMessage,
+  replaceQueueTrack,
 }) => {
   const latest = getState();
-  const playNextIndex = Array.isArray(latest.playNextQueue)
-    ? latest.playNextQueue.findIndex((track) => getTrackId(track) === songId)
-    : -1;
-  const nativeIndex = latest.queue.findIndex(
+  const queuedTrack = latest.queue?.find(
     (track) => getTrackId(track) === songId,
   );
+  const playNextTrack = latest.playNextQueue?.find(
+    (track) => getTrackId(track) === songId,
+  );
+  const activeTrack =
+    getTrackId(latest.currentTrack) === songId ? latest.currentTrack : null;
+  const smartTrack =
+    getTrackId(latest.smartNextTrack) === songId ? latest.smartNextTrack : null;
+  const historyTrack = latest.smartHistory?.find(
+    (track) => getTrackId(track) === songId,
+  );
+  const candidate =
+    queuedTrack || activeTrack || playNextTrack || smartTrack || historyTrack;
+  if (!candidate) return;
+
+  const direct = createUpdatedTrack(candidate);
+  if (!direct) return;
+
+  const updateExisting = (track) => {
+    if (!track || getTrackId(track) !== songId) return null;
+    return createUpdatedTrack(track);
+  };
+
   const isCurrentActive = getTrackId(latest.currentTrack) === songId;
-  if (nativeIndex === -1 && playNextIndex === -1 && !isCurrentActive) return;
-
-  const nativeTrack =
-    nativeIndex !== -1 ? latest.queue[nativeIndex] : latest.currentTrack;
-  if (nativeTrack && !createUpdatedTrack(nativeTrack)) return;
-
-  if (
-    latest.player &&
-    !latest._isPlayNextNativePlayer &&
-    nativeIndex !== -1 &&
-    nativeIndex > latest.currentTrackIndex
-  ) {
-    try {
-      const uri =
-        typeof nativeUri === "function" ? nativeUri(nativeTrack) : nativeUri;
-      swapSourceAt(latest.player, nativeIndex, uri);
-    } catch (e) {
-      console.log(errorMessage, e);
-    }
+  if (typeof replaceQueueTrack === "function") {
+    await replaceQueueTrack(direct, {
+      replaceNative: !isCurrentActive,
+      updateState: (state) =>
+        buildReconciledQueuePatch(state, songId, updateExisting),
+    });
+    return;
   }
 
   setState((state) => {
-    const index = state.queue.findIndex(
-      (track) => getTrackId(track) === songId,
-    );
-    const nextIdx = Array.isArray(state.playNextQueue)
-      ? state.playNextQueue.findIndex((track) => getTrackId(track) === songId)
-      : -1;
-    const isActive = getTrackId(state.currentTrack) === songId;
-
-    if (index === -1 && nextIdx === -1 && !isActive) return state;
-
-    const updatedQueueTrack =
-      index !== -1 ? createUpdatedTrack(state.queue[index]) : null;
-    const updatedPlayNextTrack =
-      nextIdx !== -1 ? createUpdatedTrack(state.playNextQueue[nextIdx]) : null;
-    const updatedActiveTrack = isActive
-      ? createUpdatedTrack(state.currentTrack)
-      : null;
-
-    if (!updatedQueueTrack && !updatedPlayNextTrack && !updatedActiveTrack) {
-      return state;
-    }
-
-    const patch = {};
-    if (updatedQueueTrack) {
-      const queue = [...state.queue];
-      queue[index] = updatedQueueTrack;
-      patch.queue = queue;
-    }
-    if (updatedPlayNextTrack) {
-      const playNextQueue = [...state.playNextQueue];
-      playNextQueue[nextIdx] = updatedPlayNextTrack;
-      patch.playNextQueue = playNextQueue;
-    }
-    if (updatedActiveTrack) {
-      patch.currentTrack = updatedActiveTrack;
-    }
-
-    return patch;
+    const patch = buildReconciledQueuePatch(state, songId, updateExisting);
+    return patch || state;
   });
 };
 
@@ -223,13 +245,14 @@ export const syncDownloadedTracks = async ({
   setState,
   getEffectiveLoopMode,
   playByIndex,
+  appendQueueTracks,
+  replaceQueueTrack,
 }) => {
   const {
     currentPlaylistId,
     queue,
     isLocalPlaylist,
     playlistControllers,
-    player,
     currentTrackIndex,
   } = getState();
 
@@ -251,7 +274,6 @@ export const syncDownloadedTracks = async ({
         if (
           fresh.currentPlaylistId !== currentPlaylistId ||
           !fresh.isLocalPlaylist ||
-          fresh.player !== player ||
           fresh.currentTrackIndex !== currentTrackIndex
         ) {
           return;
@@ -271,8 +293,7 @@ export const syncDownloadedTracks = async ({
     const fresh = getState();
     if (
       fresh.currentPlaylistId !== currentPlaylistId ||
-      !fresh.isLocalPlaylist ||
-      fresh.player !== player
+      !fresh.isLocalPlaylist
     ) {
       return;
     }
@@ -281,7 +302,7 @@ export const syncDownloadedTracks = async ({
     const tracksToAppend = [];
     for (const song of downloadedSongs) {
       const songId = getTrackId(song);
-      if (!songId || queuedIds.has(songId)) continue;
+      if (!songId || queuedIds.has(songId) || !song.localUrl) continue;
       queuedIds.add(songId);
       tracksToAppend.push({
         ...song,
@@ -291,16 +312,18 @@ export const syncDownloadedTracks = async ({
     }
 
     if (tracksToAppend.length > 0) {
-      if (!fresh._isPlayNextNativePlayer) {
-        appendSources(fresh.player, tracksToAppend);
-        setLoopMode(fresh.player, getEffectiveLoopMode());
+      const wasWaitingForDownload = Boolean(fresh.isWaitingForDownload);
+      if (typeof appendQueueTracks === "function") {
+        await appendQueueTracks(tracksToAppend);
+      } else {
+        setState({ queue: [...fresh.queue, ...tracksToAppend] });
       }
-      setState({ queue: [...fresh.queue, ...tracksToAppend] });
 
-      if (fresh.isWaitingForDownload) {
+      if (wasWaitingForDownload) {
+        const latest = getState();
         setState({ isWaitingForDownload: false });
-        if (fresh.currentTrackIndex === currentTrackIndex) {
-          playByIndex(currentTrackIndex + 1);
+        if (latest.currentTrackIndex === currentTrackIndex) {
+          await playByIndex(currentTrackIndex + 1);
         }
       }
       return;
@@ -309,7 +332,7 @@ export const syncDownloadedTracks = async ({
 
   // 2. Cloud playlist where upcoming tracks just finished downloading
   const fresh = getState();
-  if (!fresh.player || !fresh.queue.length) return;
+  if (!fresh.queue?.length) return;
 
   for (const track of fresh.queue) {
     const songId = getTrackId(track);
@@ -318,12 +341,11 @@ export const syncDownloadedTracks = async ({
     const localInfo = await getLocalSongInfo(songId);
     if (!localInfo?.localUrl) continue;
 
-    reconcileTrackSource({
+    await reconcileTrackSource({
       songId,
       getState,
       setState,
-      nativeUri: localInfo.localUrl,
-      errorMessage: "Error swapping native source for downloaded song:",
+      replaceQueueTrack,
       createUpdatedTrack: (currentTrack) =>
         currentTrack.isLocal
           ? null
@@ -338,12 +360,13 @@ export const syncDownloadedTracks = async ({
 };
 
 /**
- * Reverts deleted local downloads back to cloud URLs in JS and native queue.
+ * Reverts deleted local downloads back to cloud URLs in JS and the native queue.
  */
 export const revertDeletedTracks = async ({
   deletedSongId,
   getState,
   setState,
+  replaceQueueTrack,
 }) => {
   const { queue } = getState();
   if (!queue || !queue.length) return;
@@ -356,12 +379,11 @@ export const revertDeletedTracks = async ({
     const localInfo = await getLocalSongInfo(songId);
     if (localInfo?.localUrl) continue;
 
-    reconcileTrackSource({
+    await reconcileTrackSource({
       songId,
       getState,
       setState,
-      nativeUri: (currentTrack) => currentTrack.cloudUrl || currentTrack.url,
-      errorMessage: "Error reverting native source for deleted song:",
+      replaceQueueTrack,
       createUpdatedTrack: (currentTrack) =>
         currentTrack.isLocal
           ? {

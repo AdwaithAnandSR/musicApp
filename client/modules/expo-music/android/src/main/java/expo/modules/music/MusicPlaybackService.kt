@@ -256,6 +256,7 @@ class MusicPlaybackService : MediaLibraryService() {
       MusicCommands.SET_QUEUE -> handleSetQueue(payload)
       MusicCommands.APPEND_QUEUE -> handleAppendQueue(payload)
       MusicCommands.REMOVE_QUEUE -> handleRemoveQueue(payload)
+      MusicCommands.REPLACE_ITEM -> handleReplaceItem(payload)
       MusicCommands.PLAY_INDEX -> handlePlayIndex(payload)
       MusicCommands.ADD_PLAY_NEXT -> handleAddPlayNext(payload)
       MusicCommands.REMOVE_PLAY_NEXT -> handleRemovePlayNext(payload)
@@ -344,6 +345,7 @@ class MusicPlaybackService : MediaLibraryService() {
     val mediaItems = items.map { it.toMediaItem(MusicKinds.MAIN) }
     val startIndex = payload.optInt("startIndex", 0).coerceIn(0, mediaItems.size - 1)
     val playWhenReady = payload.optBoolean("playWhenReady", true)
+    cancelTransitionCleanup()
 
     suppressPlayerCallbacks = true
     internalTimelineMutation = true
@@ -436,6 +438,28 @@ class MusicPlaybackService : MediaLibraryService() {
     } finally {
       internalTimelineMutation = false
     }
+    if (currentRemoved && player.mediaItemCount > 0) {
+      transitionCleanupPending = true
+      mainHandler.post(cleanupRunnable)
+    }
+    return true
+  }
+
+  private fun handleReplaceItem(payload: JSONObject): Boolean {
+    val item = MusicItem.fromJson(payload.optJSONObject("item")) ?: return false
+    val id = payload.optString("id", item.id).ifBlank { item.id }
+    val entries = snapshotTimelineEntries()
+    val indices = entries.indices.filter { entries[it].item.id == id }
+    if (indices.isEmpty()) return false
+    internalTimelineMutation = true
+    try {
+      for (index in indices) {
+        val kind = entries[index].kind
+        player.replaceMediaItem(index, item.toMediaItem(kind))
+      }
+    } finally {
+      internalTimelineMutation = false
+    }
     return true
   }
 
@@ -455,6 +479,7 @@ class MusicPlaybackService : MediaLibraryService() {
     }
 
     val removalIndices = items.indices.filter { items[it].kind != MusicKinds.MAIN }
+    cancelTransitionCleanup()
     suppressPlayerCallbacks = true
     internalTimelineMutation = true
     var played = false
@@ -556,6 +581,10 @@ class MusicPlaybackService : MediaLibraryService() {
     val currentIdx = player.currentMediaItemIndex
     if (currentIdx < 0 || currentIdx >= player.mediaItemCount) return false
     val timelineItems = snapshotTimelineEntries()
+    val currentItem = timelineItems.getOrNull(currentIdx)?.item
+    val forTrackId = payload.optString("forTrackId", "")
+    if (forTrackId.isNotBlank() && currentItem?.id != forTrackId) return false
+    cancelTransitionCleanup()
     val futureSmart = timelineItems.indices.filter {
       it > currentIdx && timelineItems[it].kind == MusicKinds.SMART
     }
@@ -563,7 +592,6 @@ class MusicPlaybackService : MediaLibraryService() {
 
     val item = MusicItem.fromJson(payload.optJSONObject("track"))
     if (item == null) return true
-    val currentItem = timelineItems.getOrNull(currentIdx)?.item
     if (currentItem != null && currentItem.id == item.id) return true
 
     val freshItems = snapshotTimelineEntries()
@@ -692,11 +720,13 @@ class MusicPlaybackService : MediaLibraryService() {
     if (nextIndex in 0 until player.mediaItemCount) {
       if (player.playbackState == Player.STATE_IDLE) player.prepare()
       player.seekTo(nextIndex, 0L)
+      if (player.playWhenReady) player.play()
       return
     }
     if (player.repeatMode == Player.REPEAT_MODE_ALL && player.mediaItemCount > 0) {
       if (player.playbackState == Player.STATE_IDLE) player.prepare()
       player.seekTo(0, 0L)
+      if (player.playWhenReady) player.play()
     }
   }
 
@@ -712,11 +742,13 @@ class MusicPlaybackService : MediaLibraryService() {
     if (currentIdx > 0) {
       if (player.playbackState == Player.STATE_IDLE) player.prepare()
       player.seekTo(currentIdx - 1, 0L)
+      if (player.playWhenReady) player.play()
       return
     }
     if (player.repeatMode == Player.REPEAT_MODE_ALL && player.mediaItemCount > 0) {
       if (player.playbackState == Player.STATE_IDLE) player.prepare()
       player.seekTo(player.mediaItemCount - 1, 0L)
+      if (player.playWhenReady) player.play()
       return
     }
     if (player.playbackState == Player.STATE_IDLE) player.prepare()
@@ -763,7 +795,13 @@ class MusicPlaybackService : MediaLibraryService() {
     schedulePersist()
   }
 
+  private fun cancelTransitionCleanup() {
+    transitionCleanupPending = false
+    mainHandler.removeCallbacks(cleanupRunnable)
+  }
+
   private fun clearPlaybackState() {
+    cancelTransitionCleanup()
     mainHandler.removeCallbacks(timerRunnable)
     timerEndMs = null
     suppressPlayerCallbacks = true
@@ -772,6 +810,7 @@ class MusicPlaybackService : MediaLibraryService() {
       player.playWhenReady = false
       player.stop()
       player.clearMediaItems()
+      player.setPlaybackSpeed(1.0f)
     } finally {
       internalTimelineMutation = false
       suppressPlayerCallbacks = false
@@ -932,7 +971,7 @@ class MusicPlaybackService : MediaLibraryService() {
           currentKind = kind
           currentTrackIndex = mainCount
         }
-        smartHistory.clear()
+        if (i < currentIdx) smartHistory.clear()
         mainQueue.add(item)
         mainCount++
       } else {
@@ -992,6 +1031,7 @@ class MusicPlaybackService : MediaLibraryService() {
     root.put("currentOverrideKind", currentKind?.takeIf { it != MusicKinds.MAIN } ?: JSONObject.NULL)
     root.put("isPlayingFromPlayNext", currentKind != null && currentKind != MusicKinds.MAIN)
     root.put("isPlaying", isPlaying)
+    root.put("playWhenReady", player.playWhenReady)
     root.put("isBuffering", isBuffering)
     root.put("isLoaded", count > 0 && playbackState != Player.STATE_IDLE)
     root.put("isStopped", count == 0 || !hasCurrent)
