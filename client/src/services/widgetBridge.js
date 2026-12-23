@@ -2,8 +2,9 @@ import { Platform } from "react-native";
 
 import { usePlayer, useProgress } from "@store/player";
 
-import { setWidgetState } from "../../modules/music-widget";
+import { setWidgetQueue, setWidgetState } from "../../modules/music-widget";
 import {
+  buildWidgetQueue,
   buildWidgetState,
   hasPositionDrifted,
   secondsToMs,
@@ -14,6 +15,8 @@ import {
 let lastKey = "";
 let anchor = null;
 let hadTrack = false;
+let lastQueueRef = null;
+let lastQueueJson = "";
 
 const push = (force = false) => {
   const state = buildWidgetState(usePlayer.getState(), useProgress.getState());
@@ -29,6 +32,18 @@ const push = (force = false) => {
   setWidgetState(state);
 };
 
+// The native widget keeps its own copy of the queue so it can name the current track
+// after the app is closed. Only sent when the queue actually changed.
+const pushQueue = (queue) => {
+  if (queue === lastQueueRef) return;
+  lastQueueRef = queue;
+  const items = buildWidgetQueue(queue);
+  const json = JSON.stringify(items);
+  if (json === lastQueueJson) return;
+  lastQueueJson = json;
+  setWidgetQueue(items);
+};
+
 /**
  * Pushes now-playing changes to the native widget. Returns a stop function.
  * Position ticks are not pushed one by one: the native side extrapolates from an
@@ -38,8 +53,12 @@ const push = (force = false) => {
 export const startWidgetBridge = () => {
   if (Platform.OS !== "android") return () => {};
 
+  pushQueue(usePlayer.getState().queue);
   push();
-  const stopPlayer = usePlayer.subscribe(() => push());
+  const stopPlayer = usePlayer.subscribe((state) => {
+    pushQueue(state.queue);
+    push();
+  });
   const stopProgress = useProgress.subscribe((state, prev) => {
     if (state.duration !== prev.duration) {
       push();
@@ -56,5 +75,7 @@ export const startWidgetBridge = () => {
     lastKey = "";
     anchor = null;
     hadTrack = false;
+    lastQueueRef = null;
+    lastQueueJson = "";
   };
 };

@@ -11,6 +11,14 @@ export type MusicWidgetState = {
   positionMs: number;
 };
 
+export type MusicWidgetQueueItem = {
+  id: string;
+  title: string;
+  artist: string;
+  artwork: string;
+  durationMs: number;
+};
+
 export type MusicWidgetConfig = {
   /** 0..100. Minimum is raised automatically on bright artwork for legibility. */
   scrimPercent: number;
@@ -33,6 +41,7 @@ export type MusicWidgetInfo = {
 type MusicWidgetNative = {
   ping(): string;
   setState(json: string): boolean;
+  setQueue(json: string): boolean;
   clear(): boolean;
   setConfig(json: string): boolean;
   getWidgets(): string;
@@ -49,6 +58,16 @@ export function setWidgetState(state: MusicWidgetState): boolean {
   if (!native) return false;
   try {
     return native.setState(JSON.stringify(state));
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Mirrors the play queue natively so the widget works after the app is closed. */
+export function setWidgetQueue(items: MusicWidgetQueueItem[]): boolean {
+  if (!native) return false;
+  try {
+    return native.setQueue(JSON.stringify(items));
   } catch (e) {
     return false;
   }

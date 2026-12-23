@@ -29,6 +29,20 @@ class MusicWidgetModule : Module() {
           WidgetStateStore.write(context, incoming)
           WidgetUpdater.updateAll(context, "state")
         }
+        // Keep the native player watcher attached, so the widget keeps updating
+        // after the app is closed.
+        if (incoming.hasTrack) PlayerWatcher.ensureConnected(context)
+        true
+      }
+    }
+
+    // Takes a JSON array of queue items [{ id, title, artist, artwork, durationMs }].
+    Function("setQueue") { json: String ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        false
+      } else {
+        WidgetQueueStore.set(context, WidgetQueueStore.parse(json))
         true
       }
     }

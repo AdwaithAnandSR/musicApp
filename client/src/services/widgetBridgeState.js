@@ -11,6 +11,33 @@ const toMs = (seconds) => {
   return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : 0;
 };
 
+/** The widget-relevant fields of one track. Used for the current track and the queue. */
+export const toWidgetItem = (track) => ({
+  id: String(track?._id || track?.id || ""),
+  title: typeof track?.title === "string" ? track.title : "",
+  artist: firstArtist(track?.artist),
+  artwork: String(track?.cover || track?.artwork || ""),
+  durationMs: toMs(track?.duration),
+});
+
+/** More tracks than this are not mirrored natively (the widget then follows JS only). */
+export const MAX_QUEUE_ITEMS = 2000;
+
+/**
+ * Mirrors the queue the way the native playlist is built: only tracks with a playable
+ * url, in order. The native side checks the length against the real playlist.
+ */
+export const buildWidgetQueue = (queue) => {
+  if (!Array.isArray(queue)) return [];
+  const items = [];
+  for (const track of queue) {
+    if (typeof track?.url === "string" && track.url.length > 0) {
+      items.push(toWidgetItem(track));
+    }
+  }
+  return items.length > MAX_QUEUE_ITEMS ? [] : items;
+};
+
 /** Builds the JSON-safe state object the native widget expects. */
 export const buildWidgetState = (player, progress) => {
   const track = player?.currentTrack;
@@ -26,13 +53,14 @@ export const buildWidgetState = (player, progress) => {
       positionMs: 0,
     };
   }
+  const item = toWidgetItem(track);
   const durationSeconds = progress?.duration || track.duration || 0;
   return {
     hasTrack: true,
-    trackId: String(track._id || track.id || ""),
-    title: typeof track.title === "string" ? track.title : "",
-    artist: firstArtist(track.artist),
-    artwork: String(track.cover || track.artwork || ""),
+    trackId: item.id,
+    title: item.title,
+    artist: item.artist,
+    artwork: item.artwork,
     isPlaying: Boolean(player.isPlaying),
     durationMs: toMs(durationSeconds),
     positionMs: toMs(progress?.position),
