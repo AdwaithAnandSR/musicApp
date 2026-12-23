@@ -5,19 +5,19 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Sends the same actions expo-audio's own notification buttons use to its
- * AudioControlsService. No JS runtime is involved.
+ * Sends playback actions directly to the expo-music foreground playback
+ * service. No JS runtime is involved.
  */
 object PlaybackActions {
-  const val SERVICE_CLASS = "expo.modules.audio.service.AudioControlsService"
+  const val SERVICE_CLASS = "expo.modules.music.MusicPlaybackService"
 
-  const val PLAY = "expo.modules.audio.action.PLAY"
-  const val PAUSE = "expo.modules.audio.action.PAUSE"
-  const val TOGGLE = "expo.modules.audio.action.TOGGLE"
-  const val SEEK_FORWARD = "expo.modules.audio.action.SEEK_FORWARD"
-  const val SEEK_BACKWARD = "expo.modules.audio.action.SEEK_BACKWARD"
-  const val NEXT_TRACK = "expo.modules.audio.action.NEXT_TRACK"
-  const val PREVIOUS_TRACK = "expo.modules.audio.action.PREVIOUS_TRACK"
+  const val PLAY = "expo.modules.music.PLAY"
+  const val PAUSE = "expo.modules.music.PAUSE"
+  const val TOGGLE = "expo.modules.music.TOGGLE"
+  const val SEEK_FORWARD = "expo.modules.music.action.SEEK_FORWARD"
+  const val SEEK_BACKWARD = "expo.modules.music.action.SEEK_BACKWARD"
+  const val NEXT_TRACK = "expo.modules.music.NEXT"
+  const val PREVIOUS_TRACK = "expo.modules.music.PREVIOUS"
 
   fun serviceIntent(context: Context, action: String): PendingIntent {
     val intent = Intent()

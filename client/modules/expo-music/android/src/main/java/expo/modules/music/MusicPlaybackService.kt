@@ -42,6 +42,7 @@ class MusicPlaybackService : MediaLibraryService() {
   private var internalTimelineMutation = false
   private var transitionCleanupPending = false
   private var destroyed = false
+  private var lastWidgetQueueFingerprint: Long? = null
 
   private val customSessionCommands: List<SessionCommand> =
     MusicCommands.allActions.map { SessionCommand(it, Bundle.EMPTY) }
@@ -166,6 +167,26 @@ class MusicPlaybackService : MediaLibraryService() {
     }
   }
 
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val action = intent?.action
+    if (isWidgetAction(action)) {
+      dispatchCommand(action!!, JSONObject())
+      updateSnapshot()
+      schedulePersist()
+      return START_STICKY
+    }
+    return super.onStartCommand(intent, flags, startId)
+  }
+
+  private fun isWidgetAction(action: String?): Boolean = when (action) {
+    MusicCommands.PLAY,
+    MusicCommands.PAUSE,
+    MusicCommands.TOGGLE,
+    MusicCommands.NEXT,
+    MusicCommands.PREVIOUS -> true
+    else -> false
+  }
+
   override fun onCreate() {
     super.onCreate()
     val audioAttributes = AudioAttributes.Builder()
@@ -233,6 +254,7 @@ class MusicPlaybackService : MediaLibraryService() {
       }
     } catch (_: Exception) {
     }
+    broadcastWidgetClear()
     player.removeListener(playerListener)
     mediaSession?.release()
     mediaSession = null
@@ -942,10 +964,134 @@ class MusicPlaybackService : MediaLibraryService() {
   private fun updateSnapshot(): String {
     revision += 1
     val snapshot = buildSnapshotJson()
+    val json = snapshot.toString()
     mediaSession?.sessionExtras = Bundle().apply {
-      putString(MusicExtras.SNAPSHOT, snapshot)
+      putString(MusicExtras.SNAPSHOT, json)
     }
-    return snapshot
+    broadcastWidgetUpdate(snapshot)
+    return json
+  }
+
+  private fun broadcastWidgetUpdate(snapshot: JSONObject) {
+    try {
+      val queue = snapshot.optJSONArray("queue") ?: JSONArray()
+      val fingerprint = widgetQueueFingerprint(queue)
+      if (lastWidgetQueueFingerprint == null || lastWidgetQueueFingerprint != fingerprint) {
+        lastWidgetQueueFingerprint = fingerprint
+        sendWidgetBroadcast(
+          WIDGET_QUEUE_ACTION,
+          WIDGET_QUEUE_EXTRA,
+          buildWidgetQueueJson(queue)
+        )
+      }
+      sendWidgetBroadcast(
+        WIDGET_STATE_ACTION,
+        WIDGET_STATE_EXTRA,
+        buildWidgetStateJson(snapshot)
+      )
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun broadcastWidgetClear() {
+    try {
+      lastWidgetQueueFingerprint = null
+      val empty = JSONObject().apply {
+        put("hasTrack", false)
+        put("trackId", "")
+        put("title", "")
+        put("artist", "")
+        put("artwork", "")
+        put("isPlaying", false)
+        put("durationMs", 0L)
+        put("positionMs", 0L)
+        put("updatedAtMs", 0L)
+      }
+      sendWidgetBroadcast(WIDGET_STATE_ACTION, WIDGET_STATE_EXTRA, empty.toString())
+      sendWidgetBroadcast(WIDGET_QUEUE_ACTION, WIDGET_QUEUE_EXTRA, "[]")
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun sendWidgetBroadcast(action: String, extraKey: String, payload: String) {
+    val intent = Intent(action).apply {
+      setClassName(packageName, WIDGET_RECEIVER_CLASS)
+      putExtra(extraKey, payload)
+    }
+    sendBroadcast(intent)
+  }
+
+  private fun buildWidgetStateJson(snapshot: JSONObject): String {
+    val out = JSONObject()
+    val item = snapshot.optJSONObject("currentTrack")
+    if (item != null) {
+      out.put("hasTrack", true)
+      out.put("trackId", item.optString("id", ""))
+      out.put("title", item.optString("title", ""))
+      out.put("artist", firstWidgetArtist(item.optString("artist", "")))
+      out.put("artwork", item.optString("artwork", ""))
+      out.put("isPlaying", snapshot.optBoolean("isPlaying", false))
+      out.put("durationMs", snapshot.optLong("durationMs", 0L))
+      out.put("positionMs", snapshot.optLong("positionMs", 0L).coerceAtLeast(0L))
+      out.put("updatedAtMs", snapshot.optLong("updatedAtMs", System.currentTimeMillis()))
+    } else {
+      out.put("hasTrack", false)
+      out.put("trackId", "")
+      out.put("title", "")
+      out.put("artist", "")
+      out.put("artwork", "")
+      out.put("isPlaying", false)
+      out.put("durationMs", 0L)
+      out.put("positionMs", 0L)
+      out.put("updatedAtMs", 0L)
+    }
+    return out.toString()
+  }
+
+  private fun buildWidgetQueueJson(queue: JSONArray): String {
+    if (queue.length() > MAX_WIDGET_QUEUE_ITEMS) return "[]"
+    val out = JSONArray()
+    for (i in 0 until queue.length()) {
+      val item = queue.optJSONObject(i) ?: continue
+      val entry = JSONObject()
+      entry.put("id", item.optString("id", ""))
+      entry.put("title", item.optString("title", ""))
+      entry.put("artist", firstWidgetArtist(item.optString("artist", "")))
+      entry.put("artwork", item.optString("artwork", ""))
+      entry.put("durationMs", item.optLong("durationMs", 0L))
+      out.put(entry)
+    }
+    val json = out.toString()
+    return if (json.length > MAX_WIDGET_QUEUE_JSON_CHARS) "[]" else json
+  }
+
+  private fun widgetQueueFingerprint(queue: JSONArray): Long {
+    var hash = 1469598103934665603L
+    fun mix(value: String) {
+      for (ch in value) {
+        hash = hash xor ch.code.toLong()
+        hash *= 1099511628211L
+      }
+      hash = hash xor 0x1FL
+      hash *= 1099511628211L
+    }
+    mix(queue.length().toString())
+    for (i in 0 until queue.length()) {
+      val item = queue.optJSONObject(i) ?: continue
+      mix(item.optString("id", ""))
+      mix(item.optString("title", ""))
+      mix(item.optString("artist", ""))
+      mix(item.optString("artwork", ""))
+      mix(item.optLong("durationMs", 0L).toString())
+    }
+    return hash
+  }
+
+  private fun firstWidgetArtist(value: String): String {
+    val raw = value.trim()
+    if (raw.isEmpty()) return ""
+    val first = raw.substringBefore(",").trim()
+    return first.ifEmpty { raw }
   }
 
   private fun buildSnapshotJson(): JSONObject {
@@ -1072,5 +1218,12 @@ class MusicPlaybackService : MediaLibraryService() {
     private const val MAX_SMART_HISTORY = 50
     private const val PERSIST_DEBOUNCE_MS = 200L
     private const val POSITION_PERSIST_INTERVAL_MS = 5000L
+    private const val WIDGET_RECEIVER_CLASS = "expo.modules.musicwidget.WidgetSyncReceiver"
+    private const val WIDGET_STATE_ACTION = "expo.modules.music.action.WIDGET_STATE"
+    private const val WIDGET_QUEUE_ACTION = "expo.modules.music.action.WIDGET_QUEUE"
+    private const val WIDGET_STATE_EXTRA = "state"
+    private const val WIDGET_QUEUE_EXTRA = "queue"
+    private const val MAX_WIDGET_QUEUE_ITEMS = 2000
+    private const val MAX_WIDGET_QUEUE_JSON_CHARS = 200_000
   }
 }

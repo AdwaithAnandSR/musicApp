@@ -17,6 +17,6 @@ android {
 dependencies {
   implementation 'androidx.core:core-ktx:1.15.0'
 
-  // Same version expo-audio uses, so the watcher can attach to its media session.
+  // Same Media3 version as expo-music, so the native session controller matches the playback service.
   implementation "androidx.media3:media3-session:1.9.1"
 }

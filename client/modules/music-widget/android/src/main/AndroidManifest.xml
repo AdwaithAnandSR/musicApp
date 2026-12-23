@@ -35,5 +35,14 @@
         android:name="android.appwidget.provider"
         android:resource="@xml/mw_lyrics_info" />
     </receiver>
+
+    <receiver
+      android:name="expo.modules.musicwidget.WidgetSyncReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="expo.modules.music.action.WIDGET_STATE" />
+        <action android:name="expo.modules.music.action.WIDGET_QUEUE" />
+      </intent-filter>
+    </receiver>
   </application>
 </manifest>
