@@ -245,3 +245,32 @@ test("expo-music service keeps the MediaSession binder and handles custom playba
   assert.match(module, /SessionToken\(/);
   assert.doesNotMatch(module, /AudioPlaybackServiceBinder/);
 });
+
+test("legacy expo-audio dependency, plugin, patch, and JS widget mirror are removed", async () => {
+  const pkg = JSON.parse(
+    await readFile(path.join(clientDir, "package.json"), "utf8"),
+  );
+  assert.equal(pkg.dependencies["expo-audio"], undefined);
+  assert.equal(pkg.devDependencies["patch-package"], undefined);
+  assert.equal(pkg.scripts.postinstall, undefined);
+  assert.equal(pkg.expo, undefined);
+
+  const app = JSON.parse(
+    await readFile(path.join(clientDir, "app.json"), "utf8"),
+  );
+  assert.equal(JSON.stringify(app).includes("expo-audio"), false);
+
+  await assert.rejects(
+    readFile(path.join(clientDir, "patches/expo-audio+58.0.12.patch"), "utf8"),
+  );
+
+  const bridgeState = await readFile(
+    path.join(clientDir, "src/services/widgetBridgeState.js"),
+    "utf8",
+  );
+  assert.match(bridgeState, /export const buildLyricsPayload/);
+  assert.doesNotMatch(
+    bridgeState,
+    /buildWidgetState|buildWidgetQueue|toWidgetItem|shouldPush|hasPositionDrifted|widgetStateKey/,
+  );
+});
