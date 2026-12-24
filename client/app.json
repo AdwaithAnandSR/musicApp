@@ -85,10 +85,13 @@
     },
     "extra": {
       "router": {
-        "origin": false
+        "origin": false,
+        "asyncRoutes": {
+          "web": true
+        }
       },
       "eas": {
-        "projectId": "8d9ab622-be69-4453-bac4-9de0e95969d4"
+        "projectId": "324699e8-88f7-4bd9-abee-3232ea9a5ca4"
       }
     },
     "runtimeVersion": {
