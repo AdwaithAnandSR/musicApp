@@ -14,7 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaLibraryService
-import androidx.media3.session.MediaLibrarySession
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionCommands
@@ -67,7 +67,7 @@ class MusicPlaybackService : MediaLibraryService() {
   }
 
   private val timerRunnable = Runnable {
-    if (destroyed) return
+    if (destroyed) return@Runnable
     clearPlaybackState()
     updateSnapshot()
     pauseAllPlayersAndStopSelf()
@@ -228,7 +228,7 @@ class MusicPlaybackService : MediaLibraryService() {
     mainHandler.postDelayed(positionPersistRunnable, POSITION_PERSIST_INTERVAL_MS)
   }
 
-  override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+  override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     if (player.playWhenReady && player.playbackState != Player.STATE_IDLE && player.playbackState != Player.STATE_ENDED) {
