@@ -27,7 +27,8 @@ const CoverArtwork = ({
     );
 
     const showLyrics = useStatus(
-        state => state.showLyrics1 || state.showLyrics2
+        state =>
+            state.showLyrics1 || state.showLyrics2 || state.showSyncedLyric
     );
 
     const heartAnimatedStyle = useAnimatedStyle(() => {

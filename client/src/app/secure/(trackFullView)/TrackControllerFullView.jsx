@@ -50,7 +50,7 @@ const TrackControllerFullView = () => {
   const videoUrl = usePlayer((state) => state.currentTrack?.videoUrl);
   const defaultDuration = usePlayer((state) => state.currentTrack?.duration);
   const showLyrics = useStatus(
-    (state) => state.showLyrics1 || state.showLyrics2,
+    (state) => state.showLyrics1 || state.showLyrics2 || state.showSyncedLyric,
   );
 
   const { topColor, lightColor, dominantColor } = useTrackTheme(

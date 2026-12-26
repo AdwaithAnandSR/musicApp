@@ -13,7 +13,7 @@ import { usePlayer } from "../../store/player.js";
 const LyricRenderItem = ({ item, index, lightVibrant }) => {
     // Select boolean so only the active and newly active lines re-render on lyric changes
     const isActive = useStatus(
-        state => state.showSyncedLyric && state.currentLyricIndex === index - 1
+        state => state.showSyncedLyric && state.currentLyricIndex === index
     );
 
     const scale = useSharedValue(1);

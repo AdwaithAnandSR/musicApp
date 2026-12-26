@@ -7,6 +7,7 @@ import { useStatus } from "@store/appState.store.js";
 import { usePlayer, useProgress } from "@store/player";
 import { getTrackId } from "../../player/trackNormalizer.js";
 import { findActiveLyricIndex } from "@utils/lyricsUtils.js";
+import { ARTWORK_SIZE } from "./fullViewLayout.js";
 
 const LyricItemAsText = ({ item }) => {
     return (
@@ -34,37 +35,64 @@ const LyricsView = ({ track: propTrack = null, lightVibrant, showVideo }) => {
     const lyricsRef = useRef();
     const lastIndexRef = useRef(-1);
 
+    useEffect(() => {
+        lastIndexRef.current = -1;
+
+        if (!trackId) {
+            useStatus.getState().resetShowLyrics();
+            return;
+        }
+
+        if (useStatus.getState().currentLyricIndex !== -1) {
+            useStatus.getState().setCurrentLyricIndex(-1);
+        }
+    }, [trackId]);
+
     // Track lyric progress without subscribing React state to 2 Hz position ticks
     useEffect(() => {
+        const clearActiveIndex = () => {
+            lastIndexRef.current = -1;
+            if (useStatus.getState().currentLyricIndex !== -1) {
+                useStatus.getState().setCurrentLyricIndex(-1);
+            }
+        };
+
         if (
+            !trackId ||
             !showSyncedLyric ||
             !Array.isArray(lyricsData) ||
             lyricsData.length === 0
         ) {
+            clearActiveIndex();
             return;
         }
 
         const lyrics = lyricsData;
+        lastIndexRef.current = -1;
+
+        const syncActiveIndex = (position) => {
+            const index = findActiveLyricIndex(
+                lyrics,
+                position,
+                lastIndexRef.current,
+            );
+            lastIndexRef.current = index;
+            if (index !== useStatus.getState().currentLyricIndex) {
+                useStatus.getState().setCurrentLyricIndex(index);
+            }
+        };
+
+        syncActiveIndex(useProgress.getState().position);
 
         const unsubscribe = useProgress.subscribe((state, prevState) => {
             if (state.position === prevState?.position) return;
-
-            const index = findActiveLyricIndex(
-                lyrics,
-                state.position,
-                lastIndexRef.current,
-            );
-
-            if (index !== -1 && index !== useStatus.getState().currentLyricIndex) {
-                lastIndexRef.current = index;
-                useStatus.getState().setCurrentLyricIndex(index);
-            }
+            syncActiveIndex(state.position);
         });
 
         return () => {
             unsubscribe();
         };
-    }, [lyricsData, showSyncedLyric]);
+    }, [lyricsData, showSyncedLyric, trackId]);
 
     useEffect(() => {
         if (!showSyncedLyric) return;
@@ -72,7 +100,7 @@ const LyricsView = ({ track: propTrack = null, lightVibrant, showVideo }) => {
         const scrollToCurrentIndex = (index) => {
             if (index < 0) return;
             lyricsRef.current?.scrollToIndex({
-                index: index + 1,
+                index,
                 animated: true,
                 viewPosition: 0.3,
             });
@@ -85,29 +113,42 @@ const LyricsView = ({ track: propTrack = null, lightVibrant, showVideo }) => {
         });
 
         return unsubscribe;
-    }, [showSyncedLyric]);
+    }, [showSyncedLyric, trackId, lyricsData]);
 
     useEffect(() => {
-        lastIndexRef.current = -1;
-        if (!trackId) {
+        const anySelected = showLyrics1 || showLyrics2 || showSyncedLyric;
+        if (!anySelected) return;
+
+        const hasLyrics =
+            (showLyrics1 || showSyncedLyric) &&
+            Array.isArray(lyricsData) &&
+            lyricsData.length > 0;
+        const hasTextLyrics =
+            showLyrics2 &&
+            Array.isArray(lyricsTextData) &&
+            lyricsTextData.length > 0;
+
+        if (!hasLyrics && !hasTextLyrics) {
             useStatus.getState().resetShowLyrics();
         }
-    }, [trackId]);
+    }, [
+        showLyrics1,
+        showLyrics2,
+        showSyncedLyric,
+        lyricsData,
+        lyricsTextData,
+    ]);
 
     if (!showLyrics1 && !showLyrics2 && !showSyncedLyric) return null;
 
     const data =
         showLyrics1 || showSyncedLyric
-            ? lyricsData?.length
-                ? [
-                      { end: -1, start: -1, line: "" },
-                      ...lyricsData,
-                      { end: -1, start: -1, line: "" },
-                  ]
+            ? Array.isArray(lyricsData)
+                ? lyricsData
                 : []
             : showLyrics2
-              ? lyricsTextData?.length
-                  ? ["", ...lyricsTextData, ""]
+              ? Array.isArray(lyricsTextData)
+                  ? lyricsTextData
                   : []
               : [];
 
@@ -126,8 +167,26 @@ const LyricsView = ({ track: propTrack = null, lightVibrant, showVideo }) => {
                 ref={lyricsRef}
                 data={data}
                 showsVerticalScrollIndicator={false}
+                ListHeaderComponent={
+                    <View
+                        style={
+                            showSyncedLyric
+                                ? styles.syncedTopSpacer
+                                : styles.edgeSpacer
+                        }
+                    />
+                }
+                ListFooterComponent={
+                    <View
+                        style={
+                            showSyncedLyric
+                                ? styles.syncedBottomSpacer
+                                : styles.edgeSpacer
+                        }
+                    />
+                }
                 keyExtractor={(item, index) =>
-                    `${item?._id ?? "blank"}-${index}`
+                    `${item?._id ?? "lyric"}-${index}`
                 }
                 renderItem={({ item, index }) =>
                     showLyrics1 || showSyncedLyric ? (
@@ -158,7 +217,7 @@ const styles = StyleSheet.create({
     },
     lyricCont: {
         width: "100%",
-        height: 100,
+        paddingVertical: 20,
         justifyContent: "center",
     },
     lyricText: {
@@ -166,6 +225,15 @@ const styles = StyleSheet.create({
         textAlign: "center",
         fontWeight: "bold",
         fontSize: 28,
+    },
+    syncedTopSpacer: {
+        height: ARTWORK_SIZE * 0.3,
+    },
+    syncedBottomSpacer: {
+        height: ARTWORK_SIZE * 0.7,
+    },
+    edgeSpacer: {
+        height: 20,
     },
 });
 
