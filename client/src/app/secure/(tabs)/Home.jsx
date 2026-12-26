@@ -61,10 +61,21 @@ const Home = () => {
     ],
   });
 
+  const homePageData = queryClient.getQueryData(["HOME"]);
+  const homeLastPage = homePageData?.pages?.[homePageData.pages.length - 1];
+  const homeNextPageParam =
+    hasNextPage && homeLastPage?.nextCursor != null
+      ? { startAt: 0, cursor: homeLastPage.nextCursor }
+      : null;
+
   usePlaylistControllerRegistration("HOME", {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    pagination: {
+      source: "home",
+      nextPageParam: homeNextPageParam,
+    },
   });
 
   const handleRefresh = () => {

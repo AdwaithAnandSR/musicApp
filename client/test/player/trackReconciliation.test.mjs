@@ -258,6 +258,16 @@ test("active-track source updates preserve richer metadata, lyrics, and favorite
   assert.equal(state.queue[0].isFav, true);
   assert.equal(harness.backend.snapshot().currentTrack.uri, "https://b");
   assert.equal(harness.backend.snapshot().currentTrack.isLocal, false);
+
+  harness.backend.emitSnapshot({ positionMs: 6000 });
+  await harness.flush();
+  const afterSnapshot = harness.getState();
+  assert.equal(afterSnapshot.currentTrack.url, "file://b");
+  assert.equal(afterSnapshot.currentTrack.isLocal, true);
+  assert.equal(afterSnapshot.currentTrack.videoUrl, "file://b-video");
+  assert.equal(afterSnapshot.currentTrack.lyrics, "line one");
+  assert.equal(afterSnapshot.queue[0].url, "file://b");
+  assert.equal(afterSnapshot.queue[0].isFav, true);
 });
 
 test("download reversion restores cloud URLs through REPLACE_ITEM and preserves tracks appended during lookup", async () => {
@@ -480,11 +490,13 @@ test("large shuffled local playlists append the remaining page once without reor
   assert.deepEqual(shortActions(harness), [
     "PLAY_INDEX",
     "APPEND_QUEUE",
+    "SET_QUEUE_PAGINATION",
     "SET_QUEUE_LOOP_ALLOWED",
   ]);
   assert.equal(harness.commands[0].payload.index, 17);
   assert.equal(harness.commands[1].payload.items.length, 5);
-  assert.equal(harness.commands[2].payload.allowed, true);
+  assert.equal(harness.commands[2].payload.hasMore, false);
+  assert.equal(harness.commands[3].payload.allowed, true);
 
   state = harness.getState();
   const finalOrder = idsOf(state.queue);
@@ -515,4 +527,138 @@ test("large shuffled local playlists append the remaining page once without reor
     Array.from(harness.backend.snapshot().queue, (item) => item.id),
     finalOrder,
   );
+});
+
+test("large shuffled local playlists keep chunk continuation active with a persisted final-page descriptor", async () => {
+  const localTracks = Array.from({ length: 25 }, (_, index) => ({
+    ...localTrack(`t${index}`),
+    metadata: { artists: [`Artist t${index}`] },
+  }));
+  const harness = await createPlayerStoreHarness();
+  harness.setLocalInfo(async (id) => ({ localUrl: `file://${id}` }));
+
+  await harness.getState().changePlaylistAndPlay({
+    playlistId: "local-pl",
+    trackId: "t0",
+    tracksOverride: localTracks,
+    isLocal: true,
+    isRandomPlaylist: true,
+    randomSeed: 7,
+    queuePagination: {
+      source: "local",
+      playlistId: "pl",
+      nextPageParam: null,
+      random: true,
+      seed: 7,
+    },
+    queueHasMore: false,
+  });
+  let state = harness.getState();
+  assert.equal(state.queue.length, 20);
+  assert.equal(state.queueHasMore, true);
+  assert.equal(state.queuePaginationByPlaylist["local-pl"].hasMore, true);
+  assert.equal(state._nativeQueueRepeatAllowed, false);
+  const initialOrder = idsOf(state.queue);
+  harness.clearCommands();
+
+  assert.equal(await state.playByIndex(17), true);
+  assert.equal(
+    await harness.waitFor(() => harness.getState().queue.length === 25),
+    true,
+  );
+  await harness.flush();
+
+  assert.deepEqual(shortActions(harness), [
+    "PLAY_INDEX",
+    "APPEND_QUEUE",
+    "SET_QUEUE_PAGINATION",
+    "SET_QUEUE_LOOP_ALLOWED",
+  ]);
+  state = harness.getState();
+  const finalOrder = idsOf(state.queue);
+  assert.deepEqual(finalOrder.slice(0, 20), initialOrder);
+  assert.equal(state.queueHasMore, false);
+  assert.equal(state.queuePaginationByPlaylist["local-pl"].hasMore, false);
+  assert.equal(state._nativeQueueRepeatAllowed, true);
+});
+
+test("in-flight timeline sync preserves optimistic source, queue, and playNext edits", async () => {
+  const harness = await createPlayerStoreHarness();
+  await harness.getState().changePlaylistAndPlay({
+    playlistId: "p",
+    trackId: "a",
+    tracksOverride: [richTrack("a"), richTrack("b"), richTrack("c")],
+  });
+  await harness.getState().addToPlayNext(richTrack("p0"));
+  await harness.waitFor(
+    () => harness.getState().playNextQueue.length === 1,
+  );
+  await harness.flush();
+  harness.clearCommands();
+  harness.setLocalInfo(async (id) =>
+    id === "c" ? { localUrl: "file://c" } : null,
+  );
+
+  let releaseTimeline;
+  const timelineGate = new Promise((resolve) => {
+    releaseTimeline = resolve;
+  });
+  let timelineStartedResolve;
+  const timelineStarted = new Promise((resolve) => {
+    timelineStartedResolve = resolve;
+  });
+  let gated = false;
+  harness.backend.setTimelinePartHook(async (read) => {
+    const part = read();
+    if (!gated) {
+      gated = true;
+      timelineStartedResolve();
+      await timelineGate;
+    }
+    return part;
+  });
+
+  harness.backend.emitSnapshot({
+    queue: [richTrack("a"), richTrack("b"), richTrack("c"), richTrack("d")],
+  });
+  await timelineStarted;
+
+  const downloading = harness.getState().onLocalSongDownloaded();
+  await harness.flush();
+  assert.equal(harness.getState().queue[2].url, "file://c");
+  assert.equal(harness.getState().queue[2].isLocal, true);
+
+  const removingFromQueue = harness.getState().removeFromQueue("b");
+  harness.getState().removeFromPlayNext("p0");
+  let staleItemReadded = false;
+  const unsubscribe = harness.store.subscribe((state) => {
+    if (
+      state.queue.some((track) => String(track._id ?? track.id) === "b") ||
+      state.playNextQueue.some(
+        (track) => String(track._id ?? track.id) === "p0",
+      )
+    ) {
+      staleItemReadded = true;
+    }
+  });
+
+  releaseTimeline();
+  await downloading;
+  assert.equal(await removingFromQueue, true);
+  await harness.waitFor(
+    () => harness.backend.getState().playNext.length === 0,
+  );
+  await harness.flush();
+  unsubscribe();
+
+  assert.equal(staleItemReadded, false);
+  const state = harness.getState();
+  assert.deepEqual(idsOf(state.queue), ["a", "c", "d"]);
+  assert.deepEqual(idsOf(state.playNextQueue), []);
+  const downloaded = state.queue[1];
+  assert.equal(downloaded.url, "file://c");
+  assert.equal(downloaded.cloudUrl, "https://c");
+  assert.equal(downloaded.isLocal, true);
+  assert.equal(downloaded.metadata.custom, "keep");
+  assert.equal(state.currentTrackId, "a");
 });

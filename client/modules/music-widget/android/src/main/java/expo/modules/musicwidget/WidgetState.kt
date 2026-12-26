@@ -13,7 +13,10 @@ data class WidgetState(
   val isPlaying: Boolean = false,
   val durationMs: Long = 0L,
   val positionMs: Long = 0L,
-  val updatedAtMs: Long = 0L
+  val updatedAtMs: Long = 0L,
+  val queueBoundaryState: String = "idle",
+  val queueBoundaryAttempt: Int = 0,
+  val queueBoundaryMaxAttempts: Int = 5
 ) {
   fun toJson(): String {
     val o = JSONObject()
@@ -26,6 +29,9 @@ data class WidgetState(
     o.put("durationMs", durationMs)
     o.put("positionMs", positionMs)
     o.put("updatedAtMs", updatedAtMs)
+    o.put("queueBoundaryState", queueBoundaryState)
+    o.put("queueBoundaryAttempt", queueBoundaryAttempt)
+    o.put("queueBoundaryMaxAttempts", queueBoundaryMaxAttempts)
     return o.toString()
   }
 
@@ -43,7 +49,10 @@ data class WidgetState(
           isPlaying = o.optBoolean("isPlaying", false),
           durationMs = o.optLong("durationMs", 0L),
           positionMs = o.optLong("positionMs", 0L),
-          updatedAtMs = o.optLong("updatedAtMs", 0L)
+          updatedAtMs = o.optLong("updatedAtMs", 0L),
+          queueBoundaryState = o.optString("queueBoundaryState", "idle"),
+          queueBoundaryAttempt = o.optInt("queueBoundaryAttempt", 0),
+          queueBoundaryMaxAttempts = o.optInt("queueBoundaryMaxAttempts", 5)
         )
       } catch (e: Exception) {
         WidgetState()

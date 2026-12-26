@@ -422,6 +422,67 @@ const PlaylistSongsScreen = () => {
     ? smartVirtualQuery.isFetching
     : !isVirtualPlaylist && isRemoteFetching;
 
+  const isLocalPlaylistParam =
+    typeof computedPlaylistId === "string" &&
+    computedPlaylistId.startsWith("local-");
+  const remoteQueryData = !isVirtualPlaylist
+    ? queryClient.getQueryData(queryKey)
+    : null;
+  const lastRemotePage =
+    remoteQueryData?.pages?.[remoteQueryData.pages.length - 1];
+  const smartPages = smartVirtualQuery.data?.pages;
+  const lastSmartPage = smartPages?.[smartPages.length - 1];
+  let smartNextPageParam = null;
+  if (lastSmartPage?.hasMore) {
+    if (
+      typeof lastSmartPage.nextOffset === "number" &&
+      Number.isFinite(lastSmartPage.nextOffset) &&
+      lastSmartPage.nextOffset >= 0
+    ) {
+      smartNextPageParam = { offset: lastSmartPage.nextOffset };
+    } else if (lastSmartPage.nextPage) {
+      smartNextPageParam = { page: lastSmartPage.nextPage };
+    }
+  }
+
+  const activePagination = isSmartVirtualPlaylist
+    ? {
+        source: "smart-search",
+        query: resolvedSmartQuery,
+        group: resolvedSmartGroupId,
+        limit: SMART_PAGE_LIMIT,
+        random: Boolean(isRandom),
+        seed: isRandom ? seed : null,
+        search: debouncedSearch || null,
+        nextPageParam: smartNextPageParam,
+      }
+    : isVirtualPlaylist
+      ? null
+      : isLocalPlaylistParam
+        ? {
+            source: "local",
+            playlistId: String(computedPlaylistId).replace(/^local-/, ""),
+            random: Boolean(isRandom),
+            seed: isRandom ? seed : null,
+            nextPageParam: null,
+            search: debouncedSearch || null,
+          }
+        : computedPlaylistId
+          ? {
+              source: artistName ? "artist" : "playlist",
+              playlistId: computedPlaylistId,
+              artistName: artistName || null,
+              random: Boolean(isRandom),
+              seed: isRandom ? seed : null,
+              limit: PAGE_LIMIT,
+              search: debouncedSearch || null,
+              nextPageParam:
+                hasRemoteNextPage && lastRemotePage?.nextCursor != null
+                  ? lastRemotePage.nextCursor
+                  : null,
+            }
+          : null;
+
   const lastSyncedVirtualRef = useRef({ key: null, signature: null });
 
   // Keep the player queue / cache in sync for virtual playlists.
@@ -646,6 +707,7 @@ const PlaylistSongsScreen = () => {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    pagination: activePagination,
   });
 
   // New shuffle order → back to the top.

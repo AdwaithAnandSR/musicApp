@@ -53,6 +53,7 @@ object WidgetRenderer {
       WidgetKind.HERO -> {
         bindHeroArt(context, id, views, art)
         bindTimeLabels(views, state, playing, position, elapsed)
+        bindQueueStatus(context, views, state, playing)
       }
       WidgetKind.COMPACT -> bindCompactArt(views, art)
       WidgetKind.LYRICS -> bindLyrics(context, views, sizeClass, state, art, position)
@@ -150,6 +151,28 @@ object WidgetRenderer {
     views.setTextViewText(R.id.mw_lyric_prev, prev)
     views.setTextViewText(R.id.mw_lyric_current, current)
     views.setTextViewText(R.id.mw_lyric_next, presentation.next)
+  }
+
+  private fun bindQueueStatus(
+    context: Context,
+    views: RemoteViews,
+    state: WidgetState,
+    playing: Boolean
+  ) {
+    val boundaryState = state.queueBoundaryState
+    val stoppedAtBoundary = state.hasTrack && !playing &&
+      (boundaryState == "fetching" || boundaryState == "retrying" || boundaryState == "failed")
+    if (!stoppedAtBoundary) {
+      views.setViewVisibility(R.id.mw_queue_status, View.GONE)
+      return
+    }
+    val text = when (boundaryState) {
+      "fetching" -> context.getString(R.string.mw_queue_loading)
+      "retrying" -> context.getString(R.string.mw_queue_retrying)
+      else -> context.getString(R.string.mw_queue_failed)
+    }
+    views.setTextViewText(R.id.mw_queue_status, text)
+    views.setViewVisibility(R.id.mw_queue_status, View.VISIBLE)
   }
 
   private fun bindTimeLabels(

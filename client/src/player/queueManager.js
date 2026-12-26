@@ -1,7 +1,11 @@
 import { getDownloadedSongs } from "@services/downloads/downloadService";
 import queryClient from "@services/queryClient";
-import { saveLastPlaybackSession } from "@services/storage.js";
+import {
+  clearLastPlaybackSession,
+  saveLastPlaybackSession,
+} from "@services/storage.js";
 import { useDownloadStatus } from "@store/appState.store.js";
+import { shuffleSongsWithSeed } from "../utils/smartSearchUtils.js";
 import { getTrackId, normalizeTracks } from "./trackNormalizer.js";
 
 const LOCAL_PAGE_SIZE = 20;
@@ -127,12 +131,25 @@ export const computeQueueRepeatAllowed = ({
   smartQueueEnabled = false,
   currentPlaylistId,
   playlistControllers = {},
+  queuePaginationByPlaylist = {},
   isLocalPlaylist,
   queue = [],
+  queueHasMore = false,
 } = {}) => {
   if (repeatMode !== "queue" || smartQueueEnabled) return false;
+  if (queueHasMore) return false;
+  const paginationEntry = currentPlaylistId
+    ? queuePaginationByPlaylist?.[currentPlaylistId]
+    : null;
+  const persistentFinalPage =
+    Boolean(paginationEntry) && paginationEntry.hasMore === false;
   const controller = playlistControllers?.[currentPlaylistId];
-  if (controller?.getHasNextPage?.()) return false;
+  if (
+    controller?.getHasNextPage?.() &&
+    (!persistentFinalPage || controller?.chunkedLocalPages === true)
+  ) {
+    return false;
+  }
   if (hasPendingQueueAppend(currentPlaylistId)) return false;
 
   if (isLocalPlaylist && currentPlaylistId) {
@@ -163,6 +180,7 @@ export const peekNext = (state) => {
     smartNextTrack = null,
     currentTrackIndex = -1,
     queue = [],
+    queueHasMore = false,
     isPlayingFromPlayNext = false,
   } = state;
 
@@ -178,6 +196,7 @@ export const peekNext = (state) => {
   }
   if (
     repeatMode === "queue" &&
+    !queueHasMore &&
     (queue.length > 1 || (isPlayingFromPlayNext && queue.length > 0))
   ) {
     return queue[0] ?? null;
@@ -185,39 +204,128 @@ export const peekNext = (state) => {
   return null;
 };
 
+const inferPlaybackPlaylistSource = (playlistId, isLocalPlaylist) => {
+  const id = String(playlistId || "");
+  if (isLocalPlaylist || id.startsWith("local-")) return "local";
+  if (id === "HOME") return "home";
+  if (id.startsWith("artist_")) return "artist";
+  if (id.startsWith("SEARCH-")) return "search";
+  if (id.startsWith("VIRTUAL-")) return "smart-search";
+  return "playlist";
+};
+
+const buildSessionTrackSnapshot = (track) => {
+  if (!track || typeof track !== "object") return null;
+  const id = getTrackId(track);
+  return {
+    ...track,
+    id: id || track.id,
+    _id: track._id || id || track.id,
+    isLocal: Boolean(track.isLocal),
+  };
+};
+
 export const persistPlaybackSession = ({
   playlistId,
-  queue,
-  currentIndex,
-  isRandomPlaylist,
-  randomSeed,
-  isLocalPlaylist,
+  queue = [],
+  currentIndex = 0,
+  isRandomPlaylist = false,
+  randomSeed = null,
+  isLocalPlaylist = false,
   currentTrack = null,
   playNextQueue = [],
+  queuePagination = null,
+  pagination = null,
+  queueHasMore = false,
+  smartQueueEnabled = false,
+  repeatMode = "queue",
+  search = null,
+  filter = null,
+  filterQuery = null,
 }) => {
   try {
-    const activeTrack = currentTrack || queue[currentIndex];
+    const safeQueue = Array.isArray(queue) ? queue : [];
+    const safeIndex = Math.max(0, Number(currentIndex) || 0);
+    const activeTrack = currentTrack || safeQueue[safeIndex];
     if (!activeTrack) return;
     const nextPlayNext = playNextQueue?.[0] || null;
-    const upcomingTrack = nextPlayNext || queue[currentIndex + 1];
+    const upcomingTrack = nextPlayNext || safeQueue[safeIndex + 1];
+    const descriptor =
+      (queuePagination && typeof queuePagination === "object"
+        ? queuePagination
+        : null) ||
+      (pagination && typeof pagination === "object" ? pagination : null);
+    const playlistSource = descriptor?.source ||
+      inferPlaybackPlaylistSource(playlistId, isLocalPlaylist);
+    const descriptorSearch =
+      descriptor?.search ??
+      descriptor?.filter ??
+      descriptor?.filterQuery ??
+      null;
+    const filterValue =
+      search ?? filter ?? filterQuery ?? descriptorSearch ?? null;
+    const trackSnapshot = buildSessionTrackSnapshot(activeTrack);
+    const trackId = String(getTrackId(activeTrack) || "");
     saveLastPlaybackSession({
+      version: 2,
       playlistId,
-      songId: getTrackId(activeTrack),
+      playlistType: playlistSource,
+      songId: trackId,
+      trackId,
       nextSongId: upcomingTrack ? getTrackId(upcomingTrack) : null,
       isRandom: Boolean(isRandomPlaylist),
-      randomSeed: randomSeed || null,
+      isRandomPlaylist: Boolean(isRandomPlaylist),
+      randomSeed: randomSeed ?? null,
       isLocal: Boolean(isLocalPlaylist),
-      pageNum: Math.floor(Math.max(0, currentIndex) / 20) + 1,
+      isLocalPlaylist: Boolean(isLocalPlaylist),
+      pageNum: Math.floor(safeIndex / 20) + 1,
+      currentTrackIndex: safeIndex,
+      queueLength: safeQueue.length,
+      currentTrack: trackSnapshot,
+      track: trackSnapshot,
+      queueHasMore: Boolean(queueHasMore),
+      queuePagination: descriptor,
+      pagination: descriptor,
+      smartQueueEnabled: Boolean(smartQueueEnabled),
+      repeatMode: repeatMode || "queue",
+      search: filterValue,
+      filter: filterValue,
+      filterQuery: filterValue,
+      searchQuery: filterValue,
+      smartQuery:
+        descriptor?.source === "smart-search" ? descriptor.query ?? null : null,
+      smartGroupId:
+        descriptor?.source === "smart-search" ? descriptor.group ?? null : null,
+      sorting: {
+        mode: isRandomPlaylist ? "random" : "default",
+        random: Boolean(isRandomPlaylist),
+        seed: randomSeed ?? null,
+        source: playlistSource,
+      },
+      filtering: {
+        query: filterValue,
+        group: descriptor?.group ?? null,
+      },
+      savedAtMs: Date.now(),
     });
   } catch (_) {}
 };
 
-const shuffleTracks = (tracks, targetTrackId) => {
-  const allShuffled = [...tracks];
-  for (let i = allShuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [allShuffled[i], allShuffled[j]] = [allShuffled[j], allShuffled[i]];
-  }
+export const clearPersistedPlaybackSession = () => {
+  try {
+    clearLastPlaybackSession();
+  } catch (_) {}
+};
+
+const shuffleTracks = (tracks, targetTrackId, randomSeed = null) => {
+  const numericSeed = Number(randomSeed);
+  const seed =
+    randomSeed !== null &&
+    randomSeed !== undefined &&
+    Number.isFinite(numericSeed)
+      ? numericSeed
+      : Math.random();
+  const allShuffled = shuffleSongsWithSeed(tracks, seed);
   if (targetTrackId) {
     const targetIdx = allShuffled.findIndex(
       (t) => getTrackId(t) === targetTrackId,
@@ -292,11 +400,12 @@ export const buildResolvedQueue = async ({
     }
 
     if (isRandomPlaylist && tracks && tracks.length > 0) {
-      const allShuffled = shuffleTracks(tracks, trackId);
+      const allShuffled = shuffleTracks(tracks, trackId, randomSeed);
       if (allShuffled.length > LOCAL_PAGE_SIZE) {
         let offset = LOCAL_PAGE_SIZE;
         let isFetching = false;
         setPlaylistController?.(playlistId, {
+          chunkedLocalPages: true,
           getHasNextPage: () => offset < allShuffled.length,
           getIsFetchingNextPage: () => isFetching,
           fetchNextPage: async () => {
@@ -572,7 +681,13 @@ export const prefetchNextPageIfNeeded = (
     }
   }
 
-  const controller = state?.playlistControllers?.[state?.currentPlaylistId];
+  const playlistId = state?.currentPlaylistId;
+  const persistentEntry = playlistId
+    ? state?.queuePaginationByPlaylist?.[playlistId]
+    : null;
+  const controller = state?.playlistControllers?.[playlistId];
+  const chunkedLocalController = controller?.chunkedLocalPages === true;
+  if (persistentEntry?.hasMore === false && !chunkedLocalController) return;
   if (
     !controller ||
     !controller.getHasNextPage() ||
@@ -582,7 +697,6 @@ export const prefetchNextPageIfNeeded = (
     return;
   }
 
-  const playlistId = state.currentPlaylistId;
   const prevRetry = prefetchRetryState.get(controller);
   if (prevRetry?.timer != null && typeof clearTimeout === "function") {
     clearTimeout(prevRetry.timer);
@@ -615,6 +729,8 @@ export const prefetchNextPageIfNeeded = (
           !fresh ||
           fresh.currentPlaylistId !== playlistId ||
           fresh.playlistControllers?.[playlistId] !== controller ||
+          (fresh.queuePaginationByPlaylist?.[playlistId]?.hasMore === false &&
+            controller?.chunkedLocalPages !== true) ||
           !controller.getHasNextPage() ||
           controller.getIsFetchingNextPage() ||
           fresh.queue.length - fresh.currentTrackIndex > 3

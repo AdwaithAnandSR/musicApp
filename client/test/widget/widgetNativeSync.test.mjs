@@ -102,15 +102,18 @@ test("native playback service broadcasts widget state and queue to the widget re
 
   assert.match(service, /WIDGET_RECEIVER_CLASS = "expo\.modules\.musicwidget\.WidgetSyncReceiver"/);
   assert.match(service, /WIDGET_STATE_ACTION = "expo\.modules\.music\.action\.WIDGET_STATE"/);
-  assert.match(service, /WIDGET_QUEUE_ACTION = "expo\.modules\.music\.action\.WIDGET_QUEUE"/);
+  assert.doesNotMatch(service, /WIDGET_QUEUE_ACTION/);
   assert.match(service, /WIDGET_STATE_EXTRA = "state"/);
-  assert.match(service, /WIDGET_QUEUE_EXTRA = "queue"/);
+  assert.doesNotMatch(service, /WIDGET_QUEUE_EXTRA/);
   assert.match(service, /broadcastWidgetUpdate\(snapshot\)/);
   assert.match(service, /sendWidgetBroadcast\(/);
   assert.match(service, /buildWidgetStateJson\(snapshot\)/);
-  assert.match(service, /buildWidgetQueueJson\(queue\)/);
-  assert.match(service, /MAX_WIDGET_QUEUE_ITEMS/);
-  assert.match(service, /MAX_WIDGET_QUEUE_JSON_CHARS/);
+  assert.doesNotMatch(service, /buildWidgetQueueJson/);
+  assert.doesNotMatch(service, /MAX_WIDGET_QUEUE_ITEMS/);
+  assert.doesNotMatch(service, /MAX_WIDGET_QUEUE_JSON_CHARS/);
+  assert.match(service, /queueBoundaryState/);
+  assert.match(service, /queueBoundaryAttempt/);
+  assert.match(service, /queueBoundaryMaxAttempts/);
 
   assert.match(receiver, /class WidgetSyncReceiver : BroadcastReceiver/);
   assert.match(receiver, /ACTION_STATE = "expo\.modules\.music\.action\.WIDGET_STATE"/);
@@ -151,6 +154,93 @@ test("widget transport buttons target the expo-music playback service", async ()
   assert.match(service, /MusicCommands\.NEXT/);
   assert.match(service, /MusicCommands\.PREVIOUS/);
   assert.doesNotMatch(widgetModule, /PlayerWatcher/);
+});
+
+test("Hero widgets serialize, update, and render queue continuation status", async () => {
+  const state = await read(
+    "modules/music-widget/android/src/main/java/expo/modules/musicwidget/WidgetState.kt",
+  );
+  const policy = await read(
+    "modules/music-widget/android/src/main/java/expo/modules/musicwidget/UpdatePolicy.kt",
+  );
+  const updater = await read(
+    "modules/music-widget/android/src/main/java/expo/modules/musicwidget/WidgetUpdater.kt",
+  );
+  const renderer = await read(
+    "modules/music-widget/android/src/main/java/expo/modules/musicwidget/WidgetRenderer.kt",
+  );
+  const strings = await read(
+    "modules/music-widget/android/src/main/res/values/strings.xml",
+  );
+  const service = await read(
+    "modules/expo-music/android/src/main/java/expo/modules/music/MusicPlaybackService.kt",
+  );
+
+  assert.match(state, /val queueBoundaryState: String = "idle"/);
+  assert.match(state, /val queueBoundaryAttempt: Int = 0/);
+  assert.match(state, /val queueBoundaryMaxAttempts: Int = 5/);
+  assert.match(state, /o\.put\("queueBoundaryState", queueBoundaryState\)/);
+  assert.match(state, /o\.put\("queueBoundaryAttempt", queueBoundaryAttempt\)/);
+  assert.match(
+    state,
+    /o\.put\("queueBoundaryMaxAttempts", queueBoundaryMaxAttempts\)/,
+  );
+  assert.match(state, /o\.optString\("queueBoundaryState", "idle"\)/);
+  assert.match(state, /o\.optInt\("queueBoundaryAttempt", 0\)/);
+  assert.match(state, /o\.optInt\("queueBoundaryMaxAttempts", 5\)/);
+
+  assert.match(policy, /old\.queueBoundaryState != incoming\.queueBoundaryState/);
+  assert.match(policy, /old\.queueBoundaryAttempt != incoming\.queueBoundaryAttempt/);
+  assert.match(
+    policy,
+    /old\.queueBoundaryMaxAttempts != incoming\.queueBoundaryMaxAttempts/,
+  );
+
+  assert.match(updater, /state\.queueBoundaryState/);
+  assert.match(updater, /state\.queueBoundaryAttempt/);
+  assert.match(updater, /state\.queueBoundaryMaxAttempts/);
+
+  assert.match(renderer, /bindQueueStatus\(context, views, state, playing\)/);
+  assert.match(renderer, /R\.id\.mw_queue_status/);
+  assert.match(renderer, /state\.hasTrack && !playing/);
+  assert.match(renderer, /boundaryState == "fetching"/);
+  assert.match(renderer, /boundaryState == "retrying"/);
+  assert.match(renderer, /boundaryState == "failed"/);
+  assert.match(renderer, /R\.string\.mw_queue_loading/);
+  assert.match(renderer, /R\.string\.mw_queue_retrying/);
+  assert.match(renderer, /R\.string\.mw_queue_failed/);
+  assert.match(renderer, /View\.GONE/);
+  assert.match(renderer, /View\.VISIBLE/);
+
+  assert.match(strings, />Loading more songs…</);
+  assert.match(strings, />Retrying…</);
+  assert.match(strings, />Couldn\\'t load more songs</);
+
+  for (const layout of [
+    "mw_hero.xml",
+    "mw_hero_large.xml",
+    "mw_hero_square.xml",
+    "mw_hero_wide.xml",
+  ]) {
+    const xml = await read(
+      `modules/music-widget/android/src/main/res/layout/${layout}`,
+    );
+    assert.match(xml, /android:id="@\+id\/mw_queue_status"/);
+  }
+  for (const layout of ["mw_hero_tiny.xml", "mw_hero_loading.xml"]) {
+    const xml = await read(
+      `modules/music-widget/android/src/main/res/layout/${layout}`,
+    );
+    assert.doesNotMatch(xml, /android:id="@\+id\/mw_queue_status"/);
+  }
+
+  assert.match(service, /out\.put\("queueBoundaryState", snapshot\.optString/);
+  assert.match(service, /out\.put\("queueBoundaryAttempt", snapshot\.optInt/);
+  assert.match(
+    service,
+    /out\.put\("queueBoundaryMaxAttempts", snapshot\.optInt/,
+  );
+  assert.match(service, /put\("queueBoundaryState", "idle"\)/);
 });
 
 test("JS widget bridge only pushes lyrics and leaves playback state to native", async () => {

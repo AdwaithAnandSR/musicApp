@@ -451,10 +451,24 @@ const Search = () => {
     saveQuickChipSnapshot(trimmedQuery, firstPage);
   }, [hasQuery, isError, isPlaceholderData, trimmedQuery, firstPage]);
 
+  const lastSearchPage = data?.pages?.[data.pages.length - 1];
+  const searchNextPageParam =
+    hasQuery && !isError && hasNextPage && lastSearchPage?.nextPage != null
+      ? lastSearchPage.nextPage
+      : null;
+
   usePlaylistControllerRegistration(searchListId, {
     fetchNextPage,
     hasNextPage: Boolean(!isError && hasNextPage),
     isFetchingNextPage,
+    pagination: hasQuery
+      ? {
+          source: "search",
+          query: trimmedQuery,
+          limit: LIMIT,
+          nextPageParam: searchNextPageParam,
+        }
+      : null,
   });
 
   // Sync query cache for track-tap playback without touching the active player queue prematurely.

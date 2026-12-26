@@ -82,7 +82,9 @@ object WidgetUpdater {
       val signature = listOf(
         target.kind.name, layout, state.hasTrack, state.trackId, state.title, state.artist,
         state.artwork, art != null, state.isPlaying, stale, state.durationMs,
-        state.positionMs, state.updatedAtMs, scrim, LyricsStore.version()
+        state.positionMs, state.updatedAtMs, state.queueBoundaryState,
+        state.queueBoundaryAttempt, state.queueBoundaryMaxAttempts, scrim,
+        LyricsStore.version()
       ).joinToString("|")
       if (!force && lastSignature[target.id] == signature) continue
       val sizeClass = SizeClassifier.classify(width, height)

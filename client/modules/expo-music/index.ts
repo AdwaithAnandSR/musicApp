@@ -12,13 +12,19 @@ export type MusicItem = {
   mimeType?: string | null;
 };
 
+export type QueuePaginationDescriptor = Record<string, any>;
+
 export type MusicSnapshot = {
   revision: number;
   updatedAtMs: number;
   connected: boolean;
-  queue: MusicItem[];
-  playNextQueue: MusicItem[];
-  smartHistory: MusicItem[];
+  queueCount?: number;
+  playNextCount?: number;
+  smartHistoryCount?: number;
+  timelineFingerprint?: string;
+  queue?: MusicItem[];
+  playNextQueue?: MusicItem[];
+  smartHistory?: MusicItem[];
   smartNextTrack: MusicItem | null;
   currentTrack: MusicItem | null;
   currentTrackId: string | null;
@@ -48,6 +54,20 @@ export type MusicSnapshot = {
   isRandomPlaylist: boolean;
   randomSeed: string | number | null;
   isLocalPlaylist: boolean;
+  queueHasMore?: boolean;
+  queuePagination?: QueuePaginationDescriptor | null;
+  queueBoundaryState?: "idle" | "fetching" | "retrying" | "failed";
+  queueBoundaryRequestId?: number;
+  queueBoundaryAttempt?: number;
+  queueBoundaryMaxAttempts?: number;
+  queueBoundaryError?: string | null;
+};
+
+export type MusicTimelinePart = {
+  kind: string;
+  offset: number;
+  total: number;
+  items: MusicItem[];
 };
 
 export type MusicProgress = {
@@ -64,6 +84,7 @@ export type MusicProgress = {
 type ExpoMusicNative = {
   connect(): Promise<boolean>;
   sendCommand(action: string, payload: string): Promise<string>;
+  getTimelinePart(kind: string, offset: number, limit: number): Promise<string>;
   addListener(
     eventName: "onPlaybackState",
     listener: (event: { snapshot: string }) => void,
@@ -81,7 +102,10 @@ export const isAvailable = Boolean(native);
 
 const COMMANDS = {
   GET_STATE: "expo.modules.music.GET_STATE",
+  GET_TIMELINE_PART: "expo.modules.music.GET_TIMELINE_PART",
   SET_QUEUE: "expo.modules.music.SET_QUEUE",
+  SET_QUEUE_PAGINATION: "expo.modules.music.SET_QUEUE_PAGINATION",
+  REPORT_QUEUE_CONTINUATION: "expo.modules.music.REPORT_QUEUE_CONTINUATION",
   APPEND_QUEUE: "expo.modules.music.APPEND_QUEUE",
   REMOVE_QUEUE: "expo.modules.music.REMOVE_QUEUE",
   REPLACE_ITEM: "expo.modules.music.REPLACE_ITEM",
@@ -136,6 +160,28 @@ export async function sendNativeMusicCommand(
   try {
     const raw = await native.sendCommand(action, JSON.stringify(payload));
     return parseSnapshot(raw);
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function getNativeTimelinePart(
+  kind: string,
+  offset = 0,
+  limit = 100,
+): Promise<MusicTimelinePart | null> {
+  if (!native) return null;
+  try {
+    const raw = await native.getTimelinePart(kind, offset, limit);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    return {
+      kind: typeof parsed.kind === "string" ? parsed.kind : kind,
+      offset: Number.isFinite(Number(parsed.offset)) ? Number(parsed.offset) : offset,
+      total: Number.isFinite(Number(parsed.total)) ? Number(parsed.total) : 0,
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+    };
   } catch (e) {
     return null;
   }

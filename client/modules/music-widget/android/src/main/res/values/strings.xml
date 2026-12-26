@@ -20,4 +20,7 @@
     <string name="mw_lyrics_none">No lyrics for this song</string>
     <string name="mw_lyrics_unsynced">Lyrics are not synced</string>
     <string name="mw_lyrics_instrumental">♪</string>
+    <string name="mw_queue_loading">Loading more songs…</string>
+    <string name="mw_queue_retrying">Retrying…</string>
+    <string name="mw_queue_failed">Couldn\'t load more songs</string>
 </resources>

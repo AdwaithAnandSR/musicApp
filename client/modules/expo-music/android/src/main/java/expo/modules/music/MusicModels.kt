@@ -143,7 +143,10 @@ object MusicCommands {
   private const val PREFIX = "expo.modules.music."
 
   const val GET_STATE = "${PREFIX}GET_STATE"
+  const val GET_TIMELINE_PART = "${PREFIX}GET_TIMELINE_PART"
   const val SET_QUEUE = "${PREFIX}SET_QUEUE"
+  const val SET_QUEUE_PAGINATION = "${PREFIX}SET_QUEUE_PAGINATION"
+  const val REPORT_QUEUE_CONTINUATION = "${PREFIX}REPORT_QUEUE_CONTINUATION"
   const val APPEND_QUEUE = "${PREFIX}APPEND_QUEUE"
   const val REMOVE_QUEUE = "${PREFIX}REMOVE_QUEUE"
   const val REPLACE_ITEM = "${PREFIX}REPLACE_ITEM"
@@ -167,10 +170,14 @@ object MusicCommands {
 
   const val ARG_PAYLOAD = "payload"
   const val RESULT_SNAPSHOT = "snapshot"
+  const val RESULT_TIMELINE_PART = "timelinePart"
 
   val allActions: List<String> = listOf(
     GET_STATE,
+    GET_TIMELINE_PART,
     SET_QUEUE,
+    SET_QUEUE_PAGINATION,
+    REPORT_QUEUE_CONTINUATION,
     APPEND_QUEUE,
     REMOVE_QUEUE,
     REPLACE_ITEM,

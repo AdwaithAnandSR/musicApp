@@ -60,6 +60,20 @@
             android:textColor="#CCFFFFFF"
             android:textSize="12sp" />
 
+        <TextView
+            android:id="@+id/mw_queue_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:shadowColor="#80000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="4"
+            android:textColor="#FFE5E7EB"
+            android:textSize="10sp"
+            android:visibility="gone" />
+
         <ProgressBar
             android:id="@+id/mw_progress"
             style="?android:attr/progressBarStyleHorizontal"

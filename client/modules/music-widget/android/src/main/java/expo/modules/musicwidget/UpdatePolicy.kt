@@ -17,6 +17,9 @@ object UpdatePolicy {
     if (old.artist != incoming.artist) return false
     if (old.artwork != incoming.artwork) return false
     if (old.isPlaying != incoming.isPlaying) return false
+    if (old.queueBoundaryState != incoming.queueBoundaryState) return false
+    if (old.queueBoundaryAttempt != incoming.queueBoundaryAttempt) return false
+    if (old.queueBoundaryMaxAttempts != incoming.queueBoundaryMaxAttempts) return false
     // JS and the native player round durations differently, so allow a small gap.
     if (absDiff(old.durationMs, incoming.durationMs) > DURATION_TOLERANCE_MS) return false
     if (PlaybackMath.isStale(old.updatedAtMs, bootTimeMs)) return false

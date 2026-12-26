@@ -126,8 +126,12 @@ class ExpoMusicModule : Module() {
               mainHandler.post {
                 try {
                   val result = future.get()
-                  if (result.resultCode == SessionResult.RESULT_ERROR_NOT_SUPPORTED) {
-                    promise.reject("E_MUSIC_COMMAND", "Unsupported playback command: $action", null)
+                  if (result.resultCode != SessionResult.RESULT_SUCCESS) {
+                    promise.reject(
+                      "E_MUSIC_COMMAND",
+                      "Playback command failed ($action): ${result.resultCode}",
+                      null
+                    )
                     return@post
                   }
                   val snapshot = result.extras?.getString(MusicCommands.RESULT_SNAPSHOT)
@@ -141,6 +145,49 @@ class ExpoMusicModule : Module() {
             }, mainExecutor)
           } catch (e: Exception) {
             promise.reject("E_MUSIC_COMMAND", e.message ?: "Playback command failed", e)
+          }
+        }
+      }
+    }
+
+    AsyncFunction("getTimelinePart") { kind: String, offset: Int, limit: Int, promise: Promise ->
+      val context = appContext.reactContext?.applicationContext
+      mainHandler.post {
+        ensureConnected(context) { c ->
+          if (c == null) {
+            promise.reject("E_MUSIC_CONNECT", "Unable to connect to playback service", null)
+            return@ensureConnected
+          }
+          try {
+            val command = SessionCommand(MusicCommands.GET_TIMELINE_PART, Bundle.EMPTY)
+            val payload = org.json.JSONObject().apply {
+              put("kind", kind)
+              put("offset", offset)
+              put("limit", limit)
+            }.toString()
+            val args = Bundle().apply { putString(MusicCommands.ARG_PAYLOAD, payload) }
+            val future = c.sendCustomCommand(command, args)
+            future.addListener({
+              mainHandler.post {
+                try {
+                  val result = future.get()
+                  if (result.resultCode != SessionResult.RESULT_SUCCESS) {
+                    promise.reject(
+                      "E_MUSIC_COMMAND",
+                      "Timeline part request failed: ${result.resultCode}",
+                      null
+                    )
+                    return@post
+                  }
+                  val part = result.extras?.getString(MusicCommands.RESULT_TIMELINE_PART) ?: "{}"
+                  promise.resolve(part)
+                } catch (e: Exception) {
+                  promise.reject("E_MUSIC_COMMAND", e.message ?: "Timeline part request failed", e)
+                }
+              }
+            }, mainExecutor)
+          } catch (e: Exception) {
+            promise.reject("E_MUSIC_COMMAND", e.message ?: "Timeline part request failed", e)
           }
         }
       }

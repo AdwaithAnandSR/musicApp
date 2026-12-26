@@ -10,10 +10,12 @@ import {
   buildResolvedQueue,
   clearPrefetchRetry,
   computeQueueRepeatAllowed,
+  clearPersistedPlaybackSession,
   fetchNextPageOnce,
   getEffectiveLoopMode,
   hasPendingQueueAppend,
   peekNext as peekNextTrack,
+  persistPlaybackSession,
   pickBestSmartNextTrack,
   prefetchNextPageIfNeeded,
   prepareAppendTracks,
@@ -23,6 +25,10 @@ import {
   trackPendingQueueAppend,
   waitForPendingQueueAppends,
 } from "../player/queueManager.js";
+import {
+  fetchQueuePaginationPage,
+  withNextPaginationCursor,
+} from "../player/queuePagination.js";
 import {
   clearSleepTimerHandle,
   clearSleepTimerStorage,
@@ -52,7 +58,10 @@ export const useProgress = create(() => ({
 
 const DEFAULT_COMMANDS = {
   GET_STATE: "expo.modules.music.GET_STATE",
+  GET_TIMELINE_PART: "expo.modules.music.GET_TIMELINE_PART",
   SET_QUEUE: "expo.modules.music.SET_QUEUE",
+  SET_QUEUE_PAGINATION: "expo.modules.music.SET_QUEUE_PAGINATION",
+  REPORT_QUEUE_CONTINUATION: "expo.modules.music.REPORT_QUEUE_CONTINUATION",
   APPEND_QUEUE: "expo.modules.music.APPEND_QUEUE",
   REMOVE_QUEUE: "expo.modules.music.REMOVE_QUEUE",
   REPLACE_ITEM: "expo.modules.music.REPLACE_ITEM",
@@ -176,6 +185,29 @@ export const usePlayer = create((set, get) => {
   let latestNativeSmartNextTrack = null;
   let lastContextPlaySeq = 0;
   let endedHandledKey = null;
+  let handledBoundaryRequestKey = null;
+
+  let timelineSyncPromise = null;
+  let timelineSyncDirty = false;
+  let lastPersistedPlaybackSessionSignature = null;
+  const optimisticTrackUpdates = new Map();
+
+  const stableDescriptorSignature = (value) => {
+    if (value === undefined || value === null) return "null";
+    if (typeof value !== "object") return JSON.stringify(value);
+    if (Array.isArray(value)) {
+      return `[${value.map(stableDescriptorSignature).join(",")}]`;
+    }
+    const keys = Object.keys(value)
+      .filter((key) => value[key] !== undefined)
+      .sort();
+    return `{${keys
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${stableDescriptorSignature(value[key])}`,
+      )
+      .join(",")}}`;
+  };
 
   let smartSyncPromise = null;
   let smartSyncRunning = false;
@@ -226,12 +258,37 @@ export const usePlayer = create((set, get) => {
     return map;
   };
 
+  const nativeItemMatchesTrack = (item, expectedItem) => {
+    if (!item || !expectedItem) return false;
+    return (
+      cleanString(item.uri) === cleanString(expectedItem.uri) &&
+      Boolean(item.isLocal) === Boolean(expectedItem.isLocal) &&
+      cleanString(item.title) === cleanString(expectedItem.title) &&
+      cleanString(item.artist) === cleanString(expectedItem.artist) &&
+      cleanString(item.album) === cleanString(expectedItem.album) &&
+      cleanString(item.artwork) === cleanString(expectedItem.artwork) &&
+      Number(item.durationMs || 0) === Number(expectedItem.durationMs || 0) &&
+      (cleanString(item.mimeType) || null) ===
+        (cleanString(expectedItem.mimeType) || null)
+    );
+  };
+
   const mapNativeItem = (item, existingById) => {
     const fallback = nativeItemToTrack(item);
     if (!fallback) return null;
     const id = String(item.id || getTrackId(fallback));
     const existing = existingById?.get(id) || richTracks.get(id) || null;
-    if (!existing || typeof existing !== "object") return fallback;
+    let optimistic = optimisticTrackUpdates.get(id) || null;
+    if (
+      optimistic &&
+      nativeItemMatchesTrack(item, optimistic.expectedItem)
+    ) {
+      optimisticTrackUpdates.delete(id);
+      optimistic = null;
+    }
+    if (!existing || typeof existing !== "object") {
+      return optimistic ? { ...fallback, ...optimistic.fields } : fallback;
+    }
 
     const artwork =
       cleanString(item.artwork) ||
@@ -258,7 +315,7 @@ export const usePlayer = create((set, get) => {
           ? durationMs / 1000
           : fallback.duration;
     const isLocal = Boolean(item.isLocal);
-    return {
+    const mapped = {
       ...existing,
       _id: existing._id ?? fallback._id,
       id: existing.id ?? fallback.id,
@@ -274,6 +331,11 @@ export const usePlayer = create((set, get) => {
       isLocal,
       metadata: existing.metadata || fallback.metadata,
     };
+    if (!optimistic) return mapped;
+    return copyLyricsFields(existing, {
+      ...mapped,
+      ...optimistic.fields,
+    });
   };
 
   const mapNativeItems = (items, existingById) => {
@@ -328,14 +390,208 @@ export const usePlayer = create((set, get) => {
     };
   };
 
-  const dispatchNative = async (action, payload = {}) => {
+  const hasOwn = (object, key) =>
+    Object.prototype.hasOwnProperty.call(object || {}, key);
+
+  const overlayLocalTimelineChanges = (
+    nativeItems,
+    baselineItems,
+    currentItems,
+  ) => {
+    const baselineById = new Map();
+    for (const track of baselineItems || []) {
+      const id = getTrackId(track);
+      if (id && !baselineById.has(String(id))) {
+        baselineById.set(String(id), track);
+      }
+    }
+    const currentById = new Map();
+    for (const track of currentItems || []) {
+      const id = getTrackId(track);
+      if (id && !currentById.has(String(id))) {
+        currentById.set(String(id), track);
+      }
+    }
+    const removedIds = new Set();
+    for (const id of baselineById.keys()) {
+      if (!currentById.has(id)) removedIds.add(id);
+    }
+
+    const result = [];
+    for (const nativeItem of nativeItems || []) {
+      const id = getTrackId(nativeItem);
+      const key = id ? String(id) : "";
+      if (key && removedIds.has(key)) continue;
+      const baseline = key ? baselineById.get(key) : null;
+      const current = key ? currentById.get(key) : null;
+      if (current && !baseline) {
+        result.push(current);
+        continue;
+      }
+      if (!baseline || !current) {
+        result.push(nativeItem);
+        continue;
+      }
+      const keys = new Set([
+        ...Object.keys(baseline),
+        ...Object.keys(current),
+      ]);
+      let merged = null;
+      for (const field of keys) {
+        const inBaseline = hasOwn(baseline, field);
+        const inCurrent = hasOwn(current, field);
+        if (inBaseline === inCurrent) {
+          if (!inCurrent || baseline[field] === current[field]) continue;
+        }
+        if (!merged) merged = { ...nativeItem };
+        if (inCurrent) {
+          merged[field] = current[field];
+        } else {
+          delete merged[field];
+        }
+      }
+      result.push(merged || nativeItem);
+    }
+
+    const presentIds = new Set();
+    for (const item of result) {
+      const id = getTrackId(item);
+      if (id) presentIds.add(String(id));
+    }
+    for (const track of currentItems || []) {
+      const id = getTrackId(track);
+      if (!id) continue;
+      const key = String(id);
+      if (!baselineById.has(key) && !presentIds.has(key)) {
+        result.push(track);
+        presentIds.add(key);
+      }
+    }
+    return result;
+  };
+
+  const requestNativeTimelineSync = () => {
+    if (typeof NativeAudio.getNativeTimelinePart !== "function") {
+      set({ _nativeTimelineLoaded: true });
+      return null;
+    }
+    timelineSyncDirty = true;
+    if (timelineSyncPromise) return timelineSyncPromise;
+
+    const runner = (async () => {
+      while (timelineSyncDirty) {
+        timelineSyncDirty = false;
+        const baseline = get();
+        const baselineQueue = baseline.queue || [];
+        const baselinePlayNext = baseline.playNextQueue || [];
+        const baselineSmartHistory = baseline.smartHistory || [];
+        const fetchPart = async (kind) => {
+          const items = [];
+          let offset = 0;
+          let total = Infinity;
+          while (offset < total) {
+            const part = await NativeAudio.getNativeTimelinePart(
+              kind,
+              offset,
+              100,
+            );
+            if (!part || !Array.isArray(part.items)) break;
+            const partTotal = Number(part.total);
+            total =
+              Number.isFinite(partTotal) && partTotal >= 0
+                ? partTotal
+                : offset + part.items.length;
+            items.push(...part.items);
+            if (part.items.length === 0) break;
+            offset += part.items.length;
+          }
+          return items;
+        };
+        const [queueRaw, playNextRaw, smartRaw] = await Promise.all([
+          fetchPart("queue"),
+          fetchPart("playNextQueue"),
+          fetchPart("smartHistory"),
+        ]);
+        set((state) => {
+          const existingById = buildExistingTrackMap(state);
+          const queue = overlayLocalTimelineChanges(
+            mapNativeItems(queueRaw, existingById),
+            baselineQueue,
+            state.queue || [],
+          );
+          const playNextQueue = overlayLocalTimelineChanges(
+            mapNativeItems(playNextRaw, existingById),
+            baselinePlayNext,
+            state.playNextQueue || [],
+          );
+          const smartHistory = overlayLocalTimelineChanges(
+            mapNativeItems(smartRaw, existingById),
+            baselineSmartHistory,
+            state.smartHistory || [],
+          );
+          rememberTracks([...queue, ...playNextQueue, ...smartHistory]);
+          const patch = {
+            queue,
+            playNextQueue,
+            smartHistory,
+            _nativeTimelineLoaded: true,
+          };
+          if (
+            state.currentTrack &&
+            state.currentTrackIndex >= 0 &&
+            queue[state.currentTrackIndex] &&
+            String(getTrackId(queue[state.currentTrackIndex])) ===
+              String(getTrackId(state.currentTrack))
+          ) {
+            patch.currentTrack = copyLyricsFields(state.currentTrack, {
+              ...state.currentTrack,
+              ...queue[state.currentTrackIndex],
+            });
+          }
+          return patch;
+        });
+        persistCurrentPlaybackSession();
+      }
+    })()
+      .catch((error) => {
+        timelineSyncDirty = false;
+        console.error("Native timeline sync error:", error);
+        set({ _nativeTimelineLoaded: true });
+      })
+      .finally(() => {
+        timelineSyncPromise = null;
+      });
+
+    timelineSyncPromise = runner;
+    return runner;
+  };
+
+  const waitForNativeTimelineSync = async () => {
+    while (timelineSyncPromise) {
+      const pending = timelineSyncPromise;
+      try {
+        await pending;
+      } catch (_) {
+        // Timeline sync errors leave the slim snapshot state intact.
+      }
+      if (timelineSyncPromise === pending) break;
+    }
+  };
+
+  const dispatchNative = async (action, payload = {}, options = {}) => {
     if (typeof NativeAudio.sendNativeMusicCommand !== "function") return null;
     try {
+      await waitForNativeTimelineSync();
       const snapshot = await NativeAudio.sendNativeMusicCommand(
         action,
         payload,
       );
-      if (snapshot) applyNativeSnapshot(snapshot);
+      if (snapshot) {
+        applyNativeSnapshot(snapshot, {
+          skipTimelineSync: Boolean(options.suppressTimelineSync),
+        });
+        await waitForNativeTimelineSync();
+      }
       return snapshot || null;
     } catch (error) {
       console.log("Native playback command failed:", action, error);
@@ -371,6 +627,76 @@ export const usePlayer = create((set, get) => {
     });
   };
 
+  const persistCurrentPlaybackSession = () => {
+    try {
+      const state = get();
+      const playlistId = state.currentPlaylistId;
+      const track =
+        state.currentTrack ||
+        (state.currentTrackIndex >= 0
+          ? state.queue?.[state.currentTrackIndex]
+          : null);
+      if (!playlistId || !track) return;
+      const entry = state.queuePaginationByPlaylist?.[playlistId] || null;
+      const controller = state.playlistControllers?.[playlistId] || null;
+      const descriptor =
+        entry?.descriptor ??
+        controller?.pagination ??
+        (state.currentPlaylistId === playlistId
+          ? state.queuePagination
+          : null) ??
+        null;
+      const hasMore = entry
+        ? Boolean(entry.hasMore)
+        : controller && typeof controller.getHasNextPage === "function"
+          ? Boolean(controller.getHasNextPage())
+          : Boolean(state.queueHasMore);
+      const trackId = String(getTrackId(track) || "");
+      const nextCandidate =
+        state.playNextQueue?.[0] ||
+        state.queue?.[Number(state.currentTrackIndex) + 1] ||
+        null;
+      const nextTrackId = nextCandidate
+        ? String(getTrackId(nextCandidate) || "")
+        : "";
+      const signature = JSON.stringify([
+        playlistId,
+        trackId,
+        nextTrackId,
+        track?.title || "",
+        track?.artist || "",
+        track?.url || track?.localUrl || track?.cloudUrl || "",
+        Number(state.currentTrackIndex),
+        Boolean(state.isRandomPlaylist),
+        state.randomSeed ?? null,
+        Boolean(state.isLocalPlaylist),
+        Boolean(hasMore),
+        Boolean(state.smartQueueEnabled),
+        state.repeatMode || "queue",
+        Array.isArray(state.queue) ? state.queue.length : 0,
+        stableDescriptorSignature(descriptor),
+      ]);
+      if (signature === lastPersistedPlaybackSessionSignature) return;
+      lastPersistedPlaybackSessionSignature = signature;
+      const fullTrack =
+        richTracks.get(trackId) || state.currentTrack || track;
+      persistPlaybackSession({
+        playlistId,
+        queue: state.queue || [],
+        currentIndex: state.currentTrackIndex,
+        isRandomPlaylist: state.isRandomPlaylist,
+        randomSeed: state.randomSeed,
+        isLocalPlaylist: state.isLocalPlaylist,
+        currentTrack: fullTrack,
+        playNextQueue: state.playNextQueue || [],
+        queuePagination: descriptor,
+        queueHasMore: hasMore,
+        smartQueueEnabled: state.smartQueueEnabled,
+        repeatMode: state.repeatMode,
+      });
+    } catch (_) {}
+  };
+
   const scheduleSmartPreferenceSync = () => {
     Promise.resolve()
       .then(async () => {
@@ -396,7 +722,7 @@ export const usePlayer = create((set, get) => {
       .catch(() => {});
   };
 
-  const applyNativeSnapshot = (snapshot) => {
+  const applyNativeSnapshot = (snapshot, options = {}) => {
     if (!snapshot || typeof snapshot !== "object") return false;
     const prev = get();
 
@@ -416,15 +742,20 @@ export const usePlayer = create((set, get) => {
     }
 
     const existingById = buildExistingTrackMap(prev);
-    const mappedQueue = mapNativeItems(snapshot.queue, existingById);
-    const mappedPlayNext = mapNativeItems(
-      snapshot.playNextQueue,
-      existingById,
-    );
-    const mappedSmartHistory = mapNativeItems(
-      snapshot.smartHistory,
-      existingById,
-    );
+    const hasQueueArray = Array.isArray(snapshot.queue);
+    const hasPlayNextArray = Array.isArray(snapshot.playNextQueue);
+    const hasSmartHistoryArray = Array.isArray(snapshot.smartHistory);
+    const hasAnyTimelineArrays =
+      hasQueueArray || hasPlayNextArray || hasSmartHistoryArray;
+    const mappedQueue = hasQueueArray
+      ? mapNativeItems(snapshot.queue, existingById)
+      : prev.queue || [];
+    const mappedPlayNext = hasPlayNextArray
+      ? mapNativeItems(snapshot.playNextQueue, existingById)
+      : prev.playNextQueue || [];
+    const mappedSmartHistory = hasSmartHistoryArray
+      ? mapNativeItems(snapshot.smartHistory, existingById)
+      : prev.smartHistory || [];
     const mappedNativeSmartNext = mapNativeItem(
       snapshot.smartNextTrack,
       existingById,
@@ -449,7 +780,10 @@ export const usePlayer = create((set, get) => {
       String(getTrackId(mappedQueue[normalizedMainIndex])) ===
         String(getTrackId(mappedCurrent))
     ) {
-      mappedCurrent = mappedQueue[normalizedMainIndex];
+      mappedCurrent = copyLyricsFields(
+        prev.currentTrack,
+        mappedQueue[normalizedMainIndex],
+      );
     }
 
     const prevId =
@@ -494,13 +828,9 @@ export const usePlayer = create((set, get) => {
       playlistIdentityChanged ||
       playSeqChanged;
 
-    const rawQueue = Array.isArray(snapshot.queue) ? snapshot.queue : [];
-    const rawPlayNext = Array.isArray(snapshot.playNextQueue)
-      ? snapshot.playNextQueue
-      : [];
-    const rawSmartHistory = Array.isArray(snapshot.smartHistory)
-      ? snapshot.smartHistory
-      : [];
+    const rawQueue = mappedQueue;
+    const rawPlayNext = mappedPlayNext;
+    const rawSmartHistory = mappedSmartHistory;
     const snapshotSmartRaw =
       typeof snapshot.smartQueueEnabled === "boolean"
         ? snapshot.smartQueueEnabled
@@ -597,6 +927,114 @@ export const usePlayer = create((set, get) => {
       ? String(getTrackId(mappedNativeSmartNext))
       : null;
 
+    const nextQueueHasMore =
+      typeof snapshot.queueHasMore === "boolean"
+        ? snapshot.queueHasMore
+        : Boolean(prev.queueHasMore);
+    const nextQueuePagination =
+      snapshot.queuePagination !== undefined
+        ? (snapshot.queuePagination ?? null)
+        : (prev.queuePagination ?? null);
+    const nextQueuePaginationSig =
+      stableDescriptorSignature(nextQueuePagination);
+    const validBoundaryStates = ["idle", "fetching", "retrying", "failed"];
+    const nextBoundaryState = validBoundaryStates.includes(
+      snapshot.queueBoundaryState,
+    )
+      ? snapshot.queueBoundaryState
+      : prev._nativeQueueBoundaryState || "idle";
+    const rawBoundaryRequestId = Number(snapshot.queueBoundaryRequestId);
+    const nextBoundaryRequestId =
+      Number.isFinite(rawBoundaryRequestId) && rawBoundaryRequestId >= 0
+        ? Math.trunc(rawBoundaryRequestId)
+        : Number(prev._nativeQueueBoundaryRequestId) || 0;
+    const rawBoundaryAttempt = Number(snapshot.queueBoundaryAttempt);
+    const nextBoundaryAttempt =
+      Number.isFinite(rawBoundaryAttempt) && rawBoundaryAttempt >= 0
+        ? Math.trunc(rawBoundaryAttempt)
+        : Number(prev._nativeQueueBoundaryAttempt) || 0;
+    const rawBoundaryMaxAttempts = Number(snapshot.queueBoundaryMaxAttempts);
+    const nextBoundaryMaxAttempts =
+      Number.isFinite(rawBoundaryMaxAttempts) && rawBoundaryMaxAttempts > 0
+        ? Math.trunc(rawBoundaryMaxAttempts)
+        : Number(prev._nativeQueueBoundaryMaxAttempts) || 5;
+    const nextBoundaryError =
+      snapshot.queueBoundaryError !== undefined
+        ? snapshot.queueBoundaryError == null
+          ? null
+          : String(snapshot.queueBoundaryError)
+        : (prev._nativeQueueBoundaryError ?? null);
+
+    const snapshotQueueCount = Number(snapshot.queueCount);
+    const hasQueueCount = Number.isFinite(snapshotQueueCount);
+    const snapshotPlayNextCount = Number(snapshot.playNextCount);
+    const hasPlayNextCount = Number.isFinite(snapshotPlayNextCount);
+    const snapshotSmartHistoryCount = Number(snapshot.smartHistoryCount);
+    const hasSmartHistoryCount = Number.isFinite(snapshotSmartHistoryCount);
+    const nextQueueCount = hasQueueCount
+      ? Math.max(0, Math.trunc(snapshotQueueCount))
+      : mappedQueue.length;
+    const nextPlayNextCount = hasPlayNextCount
+      ? Math.max(0, Math.trunc(snapshotPlayNextCount))
+      : mappedPlayNext.length;
+    const nextSmartHistoryCount = hasSmartHistoryCount
+      ? Math.max(0, Math.trunc(snapshotSmartHistoryCount))
+      : mappedSmartHistory.length;
+    const hasAnyTimeline =
+      nextQueueCount > 0 ||
+      nextPlayNextCount > 0 ||
+      nextSmartHistoryCount > 0 ||
+      Boolean(snapshot.currentTrack) ||
+      Boolean(snapshot.smartNextTrack) ||
+      Number(snapshot.timelineCount || 0) > 0;
+    const countsDiffer =
+      (hasQueueCount && nextQueueCount !== mappedQueue.length) ||
+      (hasPlayNextCount && nextPlayNextCount !== mappedPlayNext.length) ||
+      (hasSmartHistoryCount &&
+        nextSmartHistoryCount !== mappedSmartHistory.length);
+    const shouldSyncTimeline =
+      !hasAnyTimelineArrays &&
+      !options.skipTimelineSync &&
+      ((hasAnyTimeline && !prev._nativeTimelineLoaded) || countsDiffer);
+    let nextTimelineLoaded = hasAnyTimelineArrays
+      ? true
+      : Boolean(prev._nativeTimelineLoaded);
+    if (
+      !hasAnyTimelineArrays &&
+      !hasAnyTimeline &&
+      !prev._nativeTimelineLoaded
+    ) {
+      nextTimelineLoaded = true;
+    }
+    if (shouldSyncTimeline) nextTimelineLoaded = false;
+
+    let nextQueuePaginationByPlaylist = prev.queuePaginationByPlaylist || {};
+    if (nextPlaylistId) {
+      const existingEntry =
+        nextQueuePaginationByPlaylist[nextPlaylistId] || null;
+      if (nextQueuePagination) {
+        nextQueuePaginationByPlaylist = {
+          ...nextQueuePaginationByPlaylist,
+          [nextPlaylistId]: {
+            descriptor: nextQueuePagination,
+            hasMore: nextQueueHasMore,
+          },
+        };
+      } else if (
+        existingEntry &&
+        typeof snapshot.queueHasMore === "boolean" &&
+        Boolean(existingEntry.hasMore) !== nextQueueHasMore
+      ) {
+        nextQueuePaginationByPlaylist = {
+          ...nextQueuePaginationByPlaylist,
+          [nextPlaylistId]: {
+            ...existingEntry,
+            hasMore: nextQueueHasMore,
+          },
+        };
+      }
+    }
+
     const patch = {
       player: nextPlayer,
       playbackListener: null,
@@ -643,6 +1081,24 @@ export const usePlayer = create((set, get) => {
         updatedAtMs !== null ? updatedAtMs : prev._nativeUpdatedAtMs,
       _nativeSmartNextId: nextNativeSmartId,
       _nativeQueueRepeatAllowed: Boolean(snapshot.queueRepeatAllowed),
+      _nativeQueueHasMore: nextQueueHasMore,
+      _nativeQueuePaginationSig: nextQueuePaginationSig,
+      _nativeQueueBoundaryState: nextBoundaryState,
+      _nativeQueueBoundaryRequestId: nextBoundaryRequestId,
+      _nativeQueueBoundaryAttempt: nextBoundaryAttempt,
+      _nativeQueueBoundaryMaxAttempts: nextBoundaryMaxAttempts,
+      _nativeQueueBoundaryError: nextBoundaryError,
+      _nativeTimelineFingerprint:
+        snapshot.timelineFingerprint ?? prev._nativeTimelineFingerprint ?? null,
+      _nativeTimelineLoaded: nextTimelineLoaded,
+      queueHasMore: nextQueueHasMore,
+      queuePagination: nextQueuePagination,
+      queuePaginationByPlaylist: nextQueuePaginationByPlaylist,
+      queueBoundaryState: nextBoundaryState,
+      queueBoundaryRequestId: nextBoundaryRequestId,
+      queueBoundaryAttempt: nextBoundaryAttempt,
+      queueBoundaryMaxAttempts: nextBoundaryMaxAttempts,
+      queueBoundaryError: nextBoundaryError,
     };
 
     rememberTracks(
@@ -672,6 +1128,10 @@ export const usePlayer = create((set, get) => {
 
     set(patch);
 
+    if (shouldSyncTimeline) {
+      requestNativeTimelineSync();
+    }
+
     if (contextChanged && mappedCurrent) {
       recordRecentlyPlayedId(nextId);
       useStatus.getState?.()?.resetShowLyrics?.();
@@ -691,6 +1151,7 @@ export const usePlayer = create((set, get) => {
     const queueChanged = latest.queue.length !== prev.queue.length;
     const indexChanged = latest.currentTrackIndex !== prev.currentTrackIndex;
     if (
+      !options.skipTimelineSync &&
       (contextChanged || queueChanged || indexChanged) &&
       latest.currentTrack
     ) {
@@ -701,7 +1162,36 @@ export const usePlayer = create((set, get) => {
       );
     }
 
-    if (nextHasEnded && nextPlayWhenReady && mappedCurrent) {
+    if (
+      nextBoundaryState === "fetching" &&
+      nextBoundaryRequestId > 0 &&
+      mappedCurrent
+    ) {
+      const boundaryKey = `${nextId}:${nextBoundaryRequestId}`;
+      if (handledBoundaryRequestKey !== boundaryKey) {
+        handledBoundaryRequestKey = boundaryKey;
+        Promise.resolve()
+          .then(() =>
+            handleNativeQueueContinuation(
+              nextBoundaryRequestId,
+              boundaryKey,
+              nextId,
+            ),
+          )
+          .catch((error) =>
+            console.error("Native queue continuation handler error:", error),
+          );
+      }
+    } else if (nextBoundaryState === "idle") {
+      handledBoundaryRequestKey = null;
+    }
+
+    if (
+      nextHasEnded &&
+      nextPlayWhenReady &&
+      mappedCurrent &&
+      nextBoundaryState === "idle"
+    ) {
       const timelineIndex = Number(snapshot.timelineIndex);
       const key = `${nextId}:${nextCurrentTrackIndex}:${
         Number.isFinite(timelineIndex) ? timelineIndex : -1
@@ -714,10 +1204,15 @@ export const usePlayer = create((set, get) => {
             console.error("Native queue end handler error:", error),
           );
       }
-    } else if (!nextHasEnded || !nextPlayWhenReady) {
+    } else if (
+      !nextHasEnded ||
+      !nextPlayWhenReady ||
+      nextBoundaryState !== "idle"
+    ) {
       endedHandledKey = null;
     }
 
+    persistCurrentPlaybackSession();
     return true;
   };
 
@@ -741,15 +1236,64 @@ export const usePlayer = create((set, get) => {
         queuePolicyDirty = false;
         const state = get();
         if (!state.player || !state.currentTrack) continue;
+        const playlistId = state.currentPlaylistId;
+        const entry = playlistId
+          ? state.queuePaginationByPlaylist?.[playlistId]
+          : null;
+        const controller = playlistId
+          ? state.playlistControllers?.[playlistId]
+          : null;
+        const chunkedLocalController =
+          controller?.chunkedLocalPages === true &&
+          typeof controller.getHasNextPage === "function"
+            ? controller
+            : null;
+        const desiredHasMore = chunkedLocalController
+          ? Boolean(chunkedLocalController.getHasNextPage())
+          : entry
+            ? Boolean(entry.hasMore)
+            : controller &&
+                typeof controller.getHasNextPage === "function"
+              ? Boolean(controller.getHasNextPage())
+              : Boolean(state.queueHasMore);
+        const desiredPagination =
+          entry?.descriptor ??
+          controller?.pagination ??
+          state.queuePagination ??
+          null;
+        const desiredPaginationSig =
+          stableDescriptorSignature(desiredPagination);
+        if (
+          desiredHasMore !== Boolean(state._nativeQueueHasMore) ||
+          desiredPaginationSig !== state._nativeQueuePaginationSig
+        ) {
+          const snapshot = await dispatchNative(
+            commands.SET_QUEUE_PAGINATION,
+            {
+              playlistId,
+              hasMore: desiredHasMore,
+              pagination: desiredPagination,
+            },
+          );
+          if (snapshot) changed = true;
+        }
+        const latest = get();
+        if (latest._playSeqId !== state._playSeqId) {
+          queuePolicyDirty = true;
+          continue;
+        }
+        if (!latest.player || !latest.currentTrack) continue;
         const allowed = computeQueueRepeatAllowed({
-          repeatMode: state.repeatMode,
-          smartQueueEnabled: state.smartQueueEnabled,
-          currentPlaylistId: state.currentPlaylistId,
-          playlistControllers: state.playlistControllers,
-          isLocalPlaylist: state.isLocalPlaylist,
-          queue: state.queue,
+          repeatMode: latest.repeatMode,
+          smartQueueEnabled: latest.smartQueueEnabled,
+          currentPlaylistId: latest.currentPlaylistId,
+          playlistControllers: latest.playlistControllers,
+          queuePaginationByPlaylist: latest.queuePaginationByPlaylist,
+          isLocalPlaylist: latest.isLocalPlaylist,
+          queue: latest.queue,
+          queueHasMore: latest.queueHasMore,
         });
-        if (allowed === Boolean(state._nativeQueueRepeatAllowed)) continue;
+        if (allowed === Boolean(latest._nativeQueueRepeatAllowed)) continue;
         const snapshot = await dispatchNative(
           commands.SET_QUEUE_LOOP_ALLOWED,
           { allowed },
@@ -870,6 +1414,22 @@ export const usePlayer = create((set, get) => {
     return promise;
   };
 
+  const hasNewAppendableTracks = (tracks, queue) => {
+    const existingIds = new Set(
+      (queue || [])
+        .map((track) => getTrackId(track))
+        .filter(Boolean)
+        .map(String),
+    );
+    return (tracks || []).some((track) => {
+      const id = getTrackId(track);
+      if (!id) return false;
+      const key = String(id);
+      if (existingIds.has(key)) return false;
+      return Boolean(toNativeTrack(track));
+    });
+  };
+
   const appendResolvedTracksInternal = async (tracks, options = {}) => {
     const current = get();
     if (
@@ -902,12 +1462,44 @@ export const usePlayer = create((set, get) => {
     if (nativeItems.length === 0) return false;
 
     rememberTracks(uniqueTracks);
-    const snapshot = await dispatchNative(commands.APPEND_QUEUE, {
-      items: nativeItems,
-    });
+    const playSeq = current._playSeqId;
+    const targetPlaylistId = options.playlistId || current.currentPlaylistId || null;
+    const snapshot = await dispatchNative(
+      commands.APPEND_QUEUE,
+      { items: nativeItems },
+      { suppressTimelineSync: true },
+    );
     if (!snapshot) return false;
-    const playlistId = options.playlistId || get().currentPlaylistId;
-    if (!playlistId || !hasPendingQueueAppend(playlistId)) {
+    const afterAppend = get();
+    if (afterAppend._playSeqId === playSeq) {
+      set((state) => {
+        const queuedIds = new Set(
+          (state.queue || [])
+            .map((track) => getTrackId(track))
+            .filter(Boolean)
+            .map(String),
+        );
+        const pendingTracks = uniqueTracks.filter((track) => {
+          const id = getTrackId(track);
+          const key = id ? String(id) : "";
+          if (!key || queuedIds.has(key)) return false;
+          queuedIds.add(key);
+          return true;
+        });
+        if (pendingTracks.length === 0) {
+          return { _nativeTimelineLoaded: true };
+        }
+        return {
+          queue: [...(state.queue || []), ...pendingTracks],
+          _nativeTimelineLoaded: true,
+        };
+      });
+    }
+    const playlistId = targetPlaylistId || get().currentPlaylistId;
+    if (
+      get()._nativeQueueBoundaryState !== "fetching" &&
+      (!playlistId || !hasPendingQueueAppend(playlistId))
+    ) {
       await syncQueuePolicy();
     }
     return true;
@@ -947,6 +1539,19 @@ export const usePlayer = create((set, get) => {
   const replaceQueueTrackInternal = async (updatedTrack, options = {}) => {
     const id = getTrackId(updatedTrack);
     if (!id) return false;
+    const key = String(id);
+    const beforeState = get();
+    const previousTrack = buildExistingTrackMap(beforeState).get(key) || null;
+    const pending = optimisticTrackUpdates.get(key) || null;
+    const optimisticFields = { ...(pending?.fields || {}) };
+    for (const field of Object.keys(updatedTrack)) {
+      if (
+        !previousTrack ||
+        previousTrack[field] !== updatedTrack[field]
+      ) {
+        optimisticFields[field] = updatedTrack[field];
+      }
+    }
     rememberTracks([updatedTrack]);
     set((state) => {
       const patch =
@@ -956,8 +1561,20 @@ export const usePlayer = create((set, get) => {
       return patch || state;
     });
 
-    if (options.replaceNative === false) return true;
     const item = toNativeTrack(updatedTrack);
+    if (item) {
+      optimisticTrackUpdates.delete(key);
+      optimisticTrackUpdates.set(key, {
+        fields: optimisticFields,
+        expectedItem: item,
+      });
+      while (optimisticTrackUpdates.size > 500) {
+        const oldest = optimisticTrackUpdates.keys().next().value;
+        if (oldest === undefined) break;
+        optimisticTrackUpdates.delete(oldest);
+      }
+    }
+    if (options.replaceNative === false) return true;
     if (!item) return false;
     const snapshot = await dispatchNative(commands.REPLACE_ITEM, {
       id: String(id),
@@ -994,7 +1611,6 @@ export const usePlayer = create((set, get) => {
     if (!anchorId) return false;
 
     const playlistId = initial.currentPlaylistId ?? null;
-    const anchorIndex = initial.currentTrackIndex;
     const playSeq = initial._playSeqId;
     const isStale = () => {
       const state = get();
@@ -1007,16 +1623,22 @@ export const usePlayer = create((set, get) => {
       return (
         state._playSeqId !== playSeq ||
         (state.currentPlaylistId ?? null) !== playlistId ||
-        stateTrackId !== anchorId ||
-        state.currentTrackIndex !== anchorIndex
+        stateTrackId !== anchorId
       );
     };
 
     const controller = playlistId
       ? initial.playlistControllers?.[playlistId]
       : null;
+    const persistentEntry = playlistId
+      ? initial.queuePaginationByPlaylist?.[playlistId]
+      : null;
+    const controllerHasNextPage =
+      Boolean(controller?.getHasNextPage?.()) &&
+      (persistentEntry?.hasMore !== false ||
+        controller?.chunkedLocalPages === true);
     let fetchError = null;
-    if (controller?.getHasNextPage?.()) {
+    if (controllerHasNextPage) {
       try {
         await fetchNextPageOnce(controller);
         clearPrefetchRetry(controller);
@@ -1041,7 +1663,7 @@ export const usePlayer = create((set, get) => {
       return true;
     }
 
-    if (controller?.getHasNextPage?.()) {
+    if (controllerHasNextPage && controller?.getHasNextPage?.()) {
       if (fetchError) {
         prefetchNextPageIfNeeded(
           fresh,
@@ -1109,6 +1731,11 @@ export const usePlayer = create((set, get) => {
       set({ isWaitingForDownload: false });
     }
 
+    if (fresh.queueHasMore) {
+      const snapshot = await dispatchAdvance(commands.NEXT);
+      return Boolean(snapshot);
+    }
+
     if (fresh.queue.length > 0 && fresh.repeatMode === "queue") {
       if (fresh.smartQueueEnabled || !fresh._nativeQueueRepeatAllowed) {
         await get().playByIndex(0);
@@ -1163,6 +1790,213 @@ export const usePlayer = create((set, get) => {
     }
   };
 
+  const reportQueueContinuation = async (requestId, payload) =>
+    dispatchNative(commands.REPORT_QUEUE_CONTINUATION, {
+      requestId,
+      ...payload,
+    });
+
+  const handleNativeQueueContinuation = async (
+    requestId,
+    key,
+    anchorId,
+  ) => {
+    const initial = get();
+    const playlistId = initial.currentPlaylistId ?? null;
+    const playSeq = initial._playSeqId;
+    const normalizedRequestId = Number(requestId);
+    const isStale = () => {
+      const state = get();
+      const stateTrackId =
+        state.currentTrackId != null
+          ? String(state.currentTrackId)
+          : state.currentTrack
+            ? String(getTrackId(state.currentTrack))
+            : null;
+      return (
+        state._playSeqId !== playSeq ||
+        (state.currentPlaylistId ?? null) !== playlistId ||
+        stateTrackId !== String(anchorId) ||
+        Number(state._nativeQueueBoundaryRequestId) !==
+          normalizedRequestId ||
+        state._nativeQueueBoundaryState !== "fetching"
+      );
+    };
+    const isSameBoundaryContext = () => {
+      const state = get();
+      return (
+        state._playSeqId === playSeq &&
+        (state.currentPlaylistId ?? null) === playlistId &&
+        Number(state._nativeQueueBoundaryRequestId) ===
+          normalizedRequestId
+      );
+    };
+    const applyReportedContinuation = (hasMore, updatedDescriptor) => {
+      if (!isSameBoundaryContext()) return false;
+      set((current) => ({
+        queueHasMore: hasMore,
+        queuePagination: updatedDescriptor,
+        queuePaginationByPlaylist: playlistId
+          ? {
+              ...(current.queuePaginationByPlaylist || {}),
+              [playlistId]: {
+                descriptor: updatedDescriptor,
+                hasMore,
+              },
+            }
+          : current.queuePaginationByPlaylist,
+      }));
+      return true;
+    };
+
+    try {
+      if (initial.smartQueueEnabled) {
+        await requestSmartSync(false);
+        if (isStale()) return;
+        const afterSmart = get();
+        if (afterSmart._nativeSmartNextId) {
+          const reported = await reportQueueContinuation(requestId, {
+            success: true,
+            queueHasMore: Boolean(afterSmart.queueHasMore),
+            queuePagination: afterSmart.queuePagination ?? null,
+          });
+          if (reported && isSameBoundaryContext()) await syncQueuePolicy();
+          return;
+        }
+      }
+
+      const state = get();
+      if (isStale()) return;
+      const entry = playlistId
+        ? state.queuePaginationByPlaylist?.[playlistId]
+        : null;
+      const controller = playlistId
+        ? state.playlistControllers?.[playlistId]
+        : null;
+      const descriptor =
+        controller?.chunkedLocalPages === true && controller.getHasNextPage?.()
+          ? null
+          : entry?.descriptor ??
+            state.queuePagination ??
+            controller?.pagination ??
+            null;
+
+      if (descriptor) {
+        const result = await fetchQueuePaginationPage(descriptor);
+        if (isStale()) return;
+        const tracks = Array.isArray(result?.tracks) ? result.tracks : [];
+        const hasMore = Boolean(result?.hasMore);
+        const hasNewTracks = hasNewAppendableTracks(tracks, get().queue);
+        let appended = false;
+        if (tracks.length > 0) {
+          appended = await appendResolvedTracksInternal(tracks, {
+            playlistId: playlistId || undefined,
+          });
+          if (isStale()) return;
+          if (!appended && (hasMore || hasNewTracks)) {
+            throw new Error("Queue continuation returned no new tracks");
+          }
+        } else if (hasMore) {
+          throw new Error("Queue continuation returned an empty page");
+        }
+        const updatedDescriptor = withNextPaginationCursor(descriptor, {
+          nextPageParam:
+            result?.nextPageParam !== undefined
+              ? result.nextPageParam
+              : null,
+        });
+        const reported = await reportQueueContinuation(requestId, {
+          success: true,
+          queueHasMore: hasMore,
+          queuePagination: updatedDescriptor,
+        });
+        if (!reported) return;
+        if (applyReportedContinuation(hasMore, updatedDescriptor)) {
+          await syncQueuePolicy();
+        }
+        return;
+      }
+
+      if (controller?.getHasNextPage?.()) {
+        const beforeCount = (get().queue || []).length;
+        await fetchNextPageOnce(controller);
+        clearPrefetchRetry(controller);
+        if (playlistId) await waitForPendingQueueAppends(playlistId);
+        if (isStale()) return;
+        if (
+          playlistId &&
+          get().playlistControllers?.[playlistId] !== controller
+        ) {
+          return;
+        }
+        const fresh = get();
+        if (
+          (fresh.queue || []).length <= beforeCount &&
+          controller?.getHasNextPage?.()
+        ) {
+          throw new Error("Queue continuation did not append tracks");
+        }
+        const updatedDescriptor =
+          controller?.pagination ?? fresh.queuePagination ?? null;
+        const hasMore = Boolean(controller?.getHasNextPage?.());
+        const reported = await reportQueueContinuation(requestId, {
+          success: true,
+          queueHasMore: hasMore,
+          queuePagination: updatedDescriptor,
+        });
+        if (!reported) return;
+        if (applyReportedContinuation(hasMore, updatedDescriptor)) {
+          await syncQueuePolicy();
+        }
+        return;
+      }
+
+      if (state.isLocalPlaylist && playlistId) {
+        const localDescriptor = {
+          source: "local",
+          playlistId: String(playlistId).replace(/^local-/, ""),
+        };
+        const result = await fetchQueuePaginationPage(localDescriptor);
+        if (isStale()) return;
+        const tracks = Array.isArray(result?.tracks) ? result.tracks : [];
+        const hasNewTracks = hasNewAppendableTracks(tracks, get().queue);
+        let appended = false;
+        if (tracks.length > 0) {
+          appended = await appendResolvedTracksInternal(tracks, {
+            playlistId,
+          });
+          if (isStale()) return;
+          if (!appended && hasNewTracks) {
+            throw new Error("Queue continuation returned no new local tracks");
+          }
+        }
+        const updatedDescriptor = {
+          ...localDescriptor,
+          nextPageParam: null,
+        };
+        const reported = await reportQueueContinuation(requestId, {
+          success: true,
+          queueHasMore: false,
+          queuePagination: updatedDescriptor,
+        });
+        if (!reported) return;
+        if (applyReportedContinuation(false, updatedDescriptor)) {
+          await syncQueuePolicy();
+        }
+        return;
+      }
+
+      throw new Error("No queue pagination source available");
+    } catch (error) {
+      if (isStale()) return;
+      console.error("Queue continuation fetch failed:", error);
+      await reportQueueContinuation(requestId, {
+        success: false,
+        error: String(error?.message || error || "Failed to load more songs"),
+      });
+    }
+  };
+
   const mergeResolvedQueueIntoState = (resolvedTracks) => {
     rememberTracks(resolvedTracks);
     set((state) => {
@@ -1202,6 +2036,11 @@ export const usePlayer = create((set, get) => {
     isLocal,
     isRandomPlaylist,
     randomSeed,
+    paginationDescriptor = null,
+    paginationHasMore = null,
+    search = null,
+    smartQueueEnabled = null,
+    repeatMode = null,
   }) => {
     const playableTracks = [];
     const nativeItems = [];
@@ -1231,13 +2070,52 @@ export const usePlayer = create((set, get) => {
     set((state) => ({ _playSeqId: state._playSeqId + 1 }));
 
     const state = get();
+    const effectiveRepeatMode =
+      repeatMode === "off" || repeatMode === "one" || repeatMode === "queue"
+        ? repeatMode
+        : state.repeatMode || "queue";
+    const samePlaylist = state.currentPlaylistId === playlistId;
+    const paginationEntry = playlistId
+      ? state.queuePaginationByPlaylist?.[playlistId]
+      : null;
+    const controller = playlistId
+      ? state.playlistControllers?.[playlistId]
+      : null;
+    const chunkedLocalController =
+      controller?.chunkedLocalPages === true &&
+      typeof controller.getHasNextPage === "function"
+        ? controller
+        : null;
+    const descriptor =
+      paginationDescriptor ??
+      paginationEntry?.descriptor ??
+      controller?.pagination ??
+      (samePlaylist ? state.queuePagination : null) ??
+      null;
+    const desiredHasMore = chunkedLocalController
+      ? Boolean(chunkedLocalController.getHasNextPage())
+      : paginationHasMore !== null && paginationHasMore !== undefined
+        ? Boolean(paginationHasMore)
+        : paginationEntry
+          ? Boolean(paginationEntry.hasMore)
+          : controller && typeof controller.getHasNextPage === "function"
+            ? Boolean(controller.getHasNextPage())
+            : samePlaylist
+              ? Boolean(state.queueHasMore)
+              : false;
+    const effectiveSmartQueueEnabled =
+      typeof smartQueueEnabled === "boolean"
+        ? smartQueueEnabled
+        : Boolean(state.smartQueueEnabled);
     const allowed = computeQueueRepeatAllowed({
-      repeatMode: state.repeatMode,
-      smartQueueEnabled: state.smartQueueEnabled,
+      repeatMode: effectiveRepeatMode,
+      smartQueueEnabled: effectiveSmartQueueEnabled,
       currentPlaylistId: playlistId,
       playlistControllers: state.playlistControllers,
+      queuePaginationByPlaylist: state.queuePaginationByPlaylist,
       isLocalPlaylist: isLocal,
       queue: playableTracks,
+      queueHasMore: desiredHasMore,
     });
 
     useProgress.setState({
@@ -1246,24 +2124,70 @@ export const usePlayer = create((set, get) => {
       progress: 0,
     });
 
-    const snapshot = await dispatchNative(commands.SET_QUEUE, {
-      items: nativeItems,
-      startIndex: initialIndex,
-      playWhenReady: true,
-      repeatMode: state.repeatMode,
-      queueRepeatAllowed: allowed,
-      smartQueueEnabled: state.smartQueueEnabled,
-      meta: {
-        playlistId,
-        isRandomPlaylist: Boolean(isRandomPlaylist),
-        randomSeed: randomSeed ?? null,
-        isLocalPlaylist: Boolean(isLocal),
+    const snapshot = await dispatchNative(
+      commands.SET_QUEUE,
+      {
+        items: nativeItems,
+        startIndex: initialIndex,
+        playWhenReady: true,
+        repeatMode: effectiveRepeatMode,
+        queueRepeatAllowed: allowed,
+        smartQueueEnabled: effectiveSmartQueueEnabled,
+        queueHasMore: desiredHasMore,
+        queuePagination: descriptor,
+        meta: {
+          playlistId,
+          isRandomPlaylist: Boolean(isRandomPlaylist),
+          randomSeed: randomSeed ?? null,
+          isLocalPlaylist: Boolean(isLocal),
+        },
       },
-    });
+      { suppressTimelineSync: true },
+    );
     if (!snapshot) {
       get().resetValues();
       return false;
     }
+
+    const currentTrack = playableTracks[initialIndex];
+    set((currentState) => ({
+      queue: playableTracks,
+      playNextQueue: [],
+      smartHistory: [],
+      currentTrack,
+      currentTrackId: currentTrack ? String(getTrackId(currentTrack)) : null,
+      currentTrackIndex: initialIndex,
+      currentPlaylistId: playlistId,
+      isRandomPlaylist: Boolean(isRandomPlaylist),
+      randomSeed: randomSeed ?? null,
+      isLocalPlaylist: Boolean(isLocal),
+      currentOverrideKind: null,
+      isPlayingFromPlayNext: false,
+      queueHasMore: desiredHasMore,
+      queuePagination: descriptor,
+      smartQueueEnabled: effectiveSmartQueueEnabled,
+      repeatMode: effectiveRepeatMode,
+      _nativeTimelineLoaded: true,
+      queuePaginationByPlaylist:
+        playlistId && (descriptor || paginationEntry)
+          ? {
+              ...(currentState.queuePaginationByPlaylist || {}),
+              [playlistId]: {
+                descriptor,
+                hasMore: desiredHasMore,
+              },
+            }
+          : currentState.queuePaginationByPlaylist,
+    }));
+    const latest = get();
+    if (latest.currentTrack) {
+      prefetchNextPageIfNeeded(
+        latest,
+        latest.currentTrackIndex,
+        prefetchHelpers(),
+      );
+    }
+    persistCurrentPlaybackSession();
     return true;
   };
 
@@ -1307,6 +2231,23 @@ export const usePlayer = create((set, get) => {
     _nativeUpdatedAtMs: null,
     _nativeSmartNextId: null,
     _nativeQueueRepeatAllowed: false,
+    _nativeQueueHasMore: false,
+    _nativeQueuePaginationSig: "null",
+    _nativeQueueBoundaryState: "idle",
+    _nativeQueueBoundaryRequestId: 0,
+    _nativeQueueBoundaryAttempt: 0,
+    _nativeQueueBoundaryMaxAttempts: 5,
+    _nativeQueueBoundaryError: null,
+    _nativeTimelineFingerprint: null,
+    _nativeTimelineLoaded: false,
+    queuePagination: null,
+    queueHasMore: false,
+    queuePaginationByPlaylist: {},
+    queueBoundaryState: "idle",
+    queueBoundaryRequestId: 0,
+    queueBoundaryAttempt: 0,
+    queueBoundaryMaxAttempts: 5,
+    queueBoundaryError: null,
     playbackRate: 1.0,
     playlistControllers: {},
 
@@ -1320,9 +2261,79 @@ export const usePlayer = create((set, get) => {
           },
         }));
       }
+      if (controller?.pagination) {
+        const controllerHasMore = Boolean(controller.getHasNextPage?.());
+        const entry = get().queuePaginationByPlaylist?.[id];
+        const sameDescriptor =
+          stableDescriptorSignature(entry?.descriptor ?? null) ===
+          stableDescriptorSignature(controller.pagination);
+        if (
+          !entry ||
+          !sameDescriptor ||
+          Boolean(entry.hasMore) !== controllerHasMore
+        ) {
+          set((state) => {
+            const nextMap = {
+              ...(state.queuePaginationByPlaylist || {}),
+              [id]: {
+                descriptor: controller.pagination,
+                hasMore: controllerHasMore,
+              },
+            };
+            const patch = { queuePaginationByPlaylist: nextMap };
+            if (state.currentPlaylistId === id) {
+              patch.queuePagination = controller.pagination;
+              patch.queueHasMore = controllerHasMore;
+            }
+            return patch;
+          });
+        }
+      }
       if (get().player && get().currentPlaylistId === id) {
         void syncQueuePolicy();
       }
+      persistCurrentPlaybackSession();
+    },
+
+    setQueuePagination: (playlistId, descriptor = null, hasMore = false) => {
+      if (!playlistId) return;
+      const normalizedDescriptor = descriptor ?? null;
+      const nextHasMore = Boolean(hasMore);
+      const signature = stableDescriptorSignature(normalizedDescriptor);
+      const state = get();
+      const existingEntry =
+        state.queuePaginationByPlaylist?.[playlistId] || null;
+      if (
+        existingEntry &&
+        stableDescriptorSignature(existingEntry.descriptor ?? null) ===
+          signature &&
+        Boolean(existingEntry.hasMore) === nextHasMore &&
+        (state.currentPlaylistId !== playlistId ||
+          (Boolean(state.queueHasMore) === nextHasMore &&
+            stableDescriptorSignature(state.queuePagination ?? null) ===
+              signature))
+      ) {
+        return;
+      }
+      set((current) => {
+        const map = {
+          ...(current.queuePaginationByPlaylist || {}),
+          [playlistId]: {
+            descriptor: normalizedDescriptor,
+            hasMore: nextHasMore,
+          },
+        };
+        const patch = { queuePaginationByPlaylist: map };
+        if (current.currentPlaylistId === playlistId) {
+          patch.queuePagination = normalizedDescriptor;
+          patch.queueHasMore = nextHasMore;
+        }
+        return patch;
+      });
+      if (state.player && state.currentPlaylistId === playlistId) {
+        void syncQueuePolicy();
+      }
+      persistCurrentPlaybackSession();
     },
 
     unregisterPlaylistController: (id) => {
@@ -1332,9 +2343,24 @@ export const usePlayer = create((set, get) => {
       const rest = { ...current };
       delete rest[id];
       set({ playlistControllers: rest });
+      const entry = get().queuePaginationByPlaylist?.[id] || null;
+      if (get().currentPlaylistId === id && !entry?.descriptor) {
+        set({
+          queueHasMore: false,
+          queuePagination: null,
+          queuePaginationByPlaylist: {
+            ...(get().queuePaginationByPlaylist || {}),
+            [id]: {
+              descriptor: null,
+              hasMore: false,
+            },
+          },
+        });
+      }
       if (get().player && get().currentPlaylistId === id) {
         void syncQueuePolicy();
       }
+      persistCurrentPlaybackSession();
     },
 
     syncLoopMode: (id) => {
@@ -1456,11 +2482,32 @@ export const usePlayer = create((set, get) => {
           );
 
         rememberTracks([normalizedTrack]);
-        const snapshot = await dispatchNative(commands.ADD_PLAY_NEXT, {
-          track: nativeItem,
-        });
+        const snapshot = await dispatchNative(
+          commands.ADD_PLAY_NEXT,
+          { track: nativeItem },
+          { suppressTimelineSync: true },
+        );
         if (!snapshot) {
           return { added: false, startedPlayback: false };
+        }
+        if (hasActive) {
+          set((state) => {
+            const currentList = state.playNextQueue || [];
+            if (
+              currentList.some(
+                (item) =>
+                  String(getTrackId(item)) === String(normalizedId),
+              )
+            ) {
+              return { _nativeTimelineLoaded: true };
+            }
+            return {
+              playNextQueue: [...currentList, normalizedTrack],
+              _nativeTimelineLoaded: true,
+            };
+          });
+        } else {
+          set({ _nativeTimelineLoaded: true });
         }
 
         if (get().smartQueueEnabled) {
@@ -1570,6 +2617,7 @@ export const usePlayer = create((set, get) => {
         smartQueueEnabled: nextValue,
         ...(!nextValue ? { smartHistory: [] } : {}),
       });
+      persistCurrentPlaybackSession();
 
       void (async () => {
         try {
@@ -1705,6 +2753,7 @@ export const usePlayer = create((set, get) => {
         }
         const hasNativeNext =
           Boolean(fresh._nativeSmartNextId) ||
+          Boolean(fresh.queueHasMore) ||
           (fresh.playNextQueue?.length || 0) > 0 ||
           (fresh.currentTrackIndex >= 0 &&
             fresh.currentTrackIndex + 1 < fresh.queue.length);
@@ -1718,7 +2767,11 @@ export const usePlayer = create((set, get) => {
       const hasMainNext =
         state.currentTrackIndex >= 0 &&
         state.currentTrackIndex + 1 < state.queue.length;
-      if ((state.playNextQueue?.length || 0) > 0 || hasMainNext) {
+      if (
+        (state.playNextQueue?.length || 0) > 0 ||
+        hasMainNext ||
+        state.queueHasMore
+      ) {
         const snapshot = await dispatchAdvance(commands.NEXT);
         return Boolean(snapshot);
       }
@@ -1738,7 +2791,9 @@ export const usePlayer = create((set, get) => {
         !state.isPlayingFromPlayNext &&
         state.currentTrackIndex <= 0 &&
         state.repeatMode === "queue" &&
-        state.queue.length > 1
+        state.queue.length > 1 &&
+        !state.queueHasMore &&
+        state._nativeQueueRepeatAllowed
       ) {
         return Boolean(await get().playByIndex(state.queue.length - 1));
       }
@@ -1760,6 +2815,29 @@ export const usePlayer = create((set, get) => {
       const randomFlag = Boolean(isRandomPlaylist);
       const normalizedSeed = randomSeed ?? null;
       const targetId = trackId != null ? String(trackId) : null;
+      const rawDescriptor =
+        params.queuePagination ??
+        params.pagination ??
+        params.paginationDescriptor ??
+        params.descriptor ??
+        null;
+      const explicitSearch =
+        params.search ?? params.filter ?? params.filterQuery ?? null;
+      const paginationDescriptor =
+        rawDescriptor && typeof rawDescriptor === "object"
+          ? {
+              ...rawDescriptor,
+              ...(explicitSearch != null && rawDescriptor.search == null
+                ? { search: explicitSearch }
+                : {}),
+            }
+          : null;
+      const paginationHasMore =
+        params.queueHasMore !== undefined
+          ? Boolean(params.queueHasMore)
+          : params.hasMore !== undefined
+            ? Boolean(params.hasMore)
+            : null;
 
       const buildId = (get()._buildSeqId ?? 0) + 1;
       set({ _buildSeqId: buildId });
@@ -1921,11 +2999,23 @@ export const usePlayer = create((set, get) => {
             );
 
           if (canRemoveTail) {
+            const knownQueue = get().queue || [];
+            const oldTailSet = new Set(oldTailIds);
+            set((current) => ({
+              queue: (current.queue || []).filter(
+                (track) => !oldTailSet.has(String(getTrackId(track))),
+              ),
+            }));
             const removeSnapshot = await dispatchNative(
               commands.REMOVE_QUEUE,
               { ids: oldTailIds },
+              { suppressTimelineSync: true },
             );
-            if (removeSnapshot) {
+            if (!removeSnapshot) {
+              if (get()._buildSeqId === buildId) {
+                set({ queue: knownQueue });
+              }
+            } else {
               if (get()._buildSeqId !== buildId) return false;
               if (newTail.length > 0) {
                 const appended = await appendResolvedTracksInternal(newTail, {
@@ -1948,6 +3038,15 @@ export const usePlayer = create((set, get) => {
         isLocal,
         isRandomPlaylist: randomFlag,
         randomSeed: normalizedSeed,
+        paginationDescriptor,
+        paginationHasMore,
+        search: explicitSearch,
+        smartQueueEnabled:
+          typeof params.smartQueueEnabled === "boolean"
+            ? params.smartQueueEnabled
+            : null,
+        repeatMode:
+          typeof params.repeatMode === "string" ? params.repeatMode : null,
       });
     },
 
@@ -2011,14 +3110,19 @@ export const usePlayer = create((set, get) => {
       try {
         return await runAppend;
       } finally {
+        const beforePolicy = get();
+        const boundaryFetching =
+          beforePolicy._nativeQueueBoundaryState === "fetching";
         if (
-          get().currentPlaylistId === identity.playlistId &&
+          !boundaryFetching &&
+          beforePolicy.currentPlaylistId === identity.playlistId &&
           !hasPendingQueueAppend(identity.playlistId)
         ) {
           await syncQueuePolicy();
         }
         const after = get();
         if (
+          !boundaryFetching &&
           after.currentTrack &&
           after.currentPlaylistId === identity.playlistId
         ) {
@@ -2187,12 +3291,15 @@ export const usePlayer = create((set, get) => {
         ) {
           void get().refreshSmartSuggestions();
         }
+        persistCurrentPlaybackSession();
         return true;
       })();
     },
 
     clearPlayer: () => {
       clearSleepTimerHandle();
+      clearPersistedPlaybackSession();
+      lastPersistedPlaybackSessionSignature = null;
       set((state) => ({ _playSeqId: state._playSeqId + 1 }));
       get().updateWidget(null, false, { clearPersisted: true });
       get().resetValues();
@@ -2210,6 +3317,23 @@ export const usePlayer = create((set, get) => {
         playNextQueue: [],
         _nativeSmartNextId: null,
         _nativeQueueRepeatAllowed: false,
+        _nativeQueueHasMore: false,
+        _nativeQueuePaginationSig: "null",
+        _nativeQueueBoundaryState: "idle",
+        _nativeQueueBoundaryRequestId: 0,
+        _nativeQueueBoundaryAttempt: 0,
+        _nativeQueueBoundaryMaxAttempts: 5,
+        _nativeQueueBoundaryError: null,
+        _nativeTimelineFingerprint: null,
+        _nativeTimelineLoaded: false,
+        queuePagination: null,
+        queueHasMore: false,
+        queuePaginationByPlaylist: {},
+        queueBoundaryState: "idle",
+        queueBoundaryRequestId: 0,
+        queueBoundaryAttempt: 0,
+        queueBoundaryMaxAttempts: 5,
+        queueBoundaryError: null,
         isActiveForLockScreen: false,
       });
       void dispatchNative(commands.CLEAR_PLAYBACK, {});
@@ -2217,7 +3341,9 @@ export const usePlayer = create((set, get) => {
 
     resetValues: () => {
       resetTransientSmartQueueState();
+      optimisticTrackUpdates.clear();
       endedHandledKey = null;
+      handledBoundaryRequestKey = null;
       latestNativeSmartNextTrack = null;
       useProgress.setState({ position: 0, duration: 0, progress: 0 });
       set({
@@ -2249,6 +3375,22 @@ export const usePlayer = create((set, get) => {
         isLocalPlaylist: false,
         playbackRate: 1.0,
         _nativeSmartNextId: null,
+        _nativeQueueRepeatAllowed: false,
+        _nativeQueueHasMore: false,
+        _nativeQueuePaginationSig: "null",
+        _nativeQueueBoundaryState: "idle",
+        _nativeQueueBoundaryRequestId: 0,
+        _nativeQueueBoundaryAttempt: 0,
+        _nativeQueueBoundaryMaxAttempts: 5,
+        _nativeQueueBoundaryError: null,
+        _nativeTimelineFingerprint: null,
+        queuePagination: null,
+        queueHasMore: false,
+        queueBoundaryState: "idle",
+        queueBoundaryRequestId: 0,
+        queueBoundaryAttempt: 0,
+        queueBoundaryMaxAttempts: 5,
+        queueBoundaryError: null,
       });
     },
 

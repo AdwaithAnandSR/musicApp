@@ -133,6 +133,9 @@ export const connectNativeMusic = () => ExpoMusic.connectNativeMusic();
 export const sendNativeMusicCommand = (action, payload = {}) =>
   ExpoMusic.sendNativeMusicCommand(action, payload);
 
+export const getNativeTimelinePart = (kind, offset = 0, limit = 100) =>
+  ExpoMusic.getNativeTimelinePart(kind, offset, limit);
+
 export const subscribeNativePlaybackState = (listener) =>
   ExpoMusic.onNativePlaybackState(listener);
 

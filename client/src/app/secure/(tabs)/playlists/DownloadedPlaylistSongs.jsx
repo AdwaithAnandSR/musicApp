@@ -19,6 +19,7 @@ import ListFeedbackState from "@components/ListFeedbackState.jsx";
 import ListItem from "@components/ListItem.jsx";
 import MiniPlayerSpacer from "@components/MiniPlayerSpacer.jsx";
 import { useTabBarScrollHandler } from "@hooks/useTabBarScroll";
+import { usePlaylistControllerRegistration } from "@hooks/usePlaylistControllerRegistration.js";
 import {
   getDownloadedSongs,
   deleteDownloadedPlaylist,
@@ -158,6 +159,20 @@ const DownloadedPlaylistSongs = () => {
 
   const cleanSearch = debouncedSearch.toLowerCase();
   const displayedSongs = filterSongsByQuery(songs, cleanSearch);
+
+  usePlaylistControllerRegistration(playlistId ? listId : null, {
+    fetchNextPage: async () => {},
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    pagination: playlistId
+      ? {
+          source: "local",
+          playlistId,
+          nextPageParam: null,
+          search: debouncedSearch || null,
+        }
+      : null,
+  });
 
   // DockedSearchBar is uncontrolled: only the debounced value is state.
   const handleSearchChange = (query) => {

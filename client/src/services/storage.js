@@ -122,6 +122,14 @@ export const getLastPlaybackSession = () => {
     }
 };
 
+export const clearLastPlaybackSession = () => {
+    try {
+        storage.delete("last_playback_session");
+    } catch (e) {
+        console.warn("Failed to clear last playback session:", e);
+    }
+};
+
 // ── Storage health ──────────────────────────────────────
 const MMKV_TRIM_THRESHOLD_BYTES = 20 * 1024 * 1024;
 const size = storage.size;

@@ -157,7 +157,7 @@ test("expo-music wrapper command keys match the native command registry", async 
       (m) => `expo.modules.music.${m[1]}`,
     ),
   );
-  assert.equal(nativeActions.size, 22);
+  assert.equal(nativeActions.size, 25);
   assert.deepEqual(
     Object.values(mod.musicCommands).sort(),
     Array.from(nativeActions).sort(),
@@ -214,6 +214,125 @@ test("expo-music wrapper parses snapshots and forwards native events", async () 
     snapshot: JSON.stringify({ ...snapshot, revision: 3 }),
   });
   assert.equal(stateEvents.length, 1);
+});
+
+test("expo-music wrapper rejects failed native commands and parses timeline parts", async () => {
+  const native = makeNative();
+  native.sendCommand = async () => {
+    throw new Error("native command rejected");
+  };
+  const calls = [];
+  native.getTimelinePart = async (kind, offset, limit) => {
+    calls.push({ kind, offset, limit });
+    return JSON.stringify({
+      kind: "playNextQueue",
+      offset: 2,
+      total: 5,
+      items: [{ id: "t3" }],
+    });
+  };
+  const mod = await loadModule(native);
+
+  assert.equal(
+    await mod.sendNativeMusicCommand("expo.modules.music.APPEND_QUEUE", {
+      items: [],
+    }),
+    null,
+  );
+  const part = await mod.getNativeTimelinePart("playNext", 2, 50);
+  assert.deepEqual(calls, [{ kind: "playNext", offset: 2, limit: 50 }]);
+  assert.equal(part.kind, "playNextQueue");
+  assert.equal(part.offset, 2);
+  assert.equal(part.total, 5);
+  assert.equal(part.items.length, 1);
+  assert.equal(part.items[0].id, "t3");
+
+  native.getTimelinePart = async () => "{not-json";
+  assert.equal(await mod.getNativeTimelinePart("queue", 0, 100), null);
+});
+
+test("expo-music bridge strictly rejects non-success results and streams slim timeline parts", async () => {
+  const moduleKotlin = await readFile(
+    path.join(
+      clientDir,
+      "modules/expo-music/android/src/main/java/expo/modules/music/ExpoMusicModule.kt",
+    ),
+    "utf8",
+  );
+  const service = await readFile(
+    path.join(
+      clientDir,
+      "modules/expo-music/android/src/main/java/expo/modules/music/MusicPlaybackService.kt",
+    ),
+    "utf8",
+  );
+  const models = await readFile(
+    path.join(
+      clientDir,
+      "modules/expo-music/android/src/main/java/expo/modules/music/MusicModels.kt",
+    ),
+    "utf8",
+  );
+  const store = await readFile(
+    path.join(
+      clientDir,
+      "modules/expo-music/android/src/main/java/expo/modules/music/MusicSessionStore.kt",
+    ),
+    "utf8",
+  );
+
+  assert.match(
+    moduleKotlin,
+    /result\.resultCode != SessionResult\.RESULT_SUCCESS[\s\S]*?promise\.reject/,
+  );
+  assert.match(moduleKotlin, /AsyncFunction\("getTimelinePart"\)/);
+  assert.match(moduleKotlin, /RESULT_TIMELINE_PART/);
+  assert.match(
+    moduleKotlin,
+    /result\.extras\?\.getString\(MusicCommands\.RESULT_TIMELINE_PART\)/,
+  );
+  assert.match(moduleKotlin, /SessionCommand\(MusicCommands\.GET_TIMELINE_PART/);
+  assert.match(models, /RESULT_TIMELINE_PART = "timelinePart"/);
+  assert.match(models, /GET_TIMELINE_PART/);
+
+  const snapshotBody = service.slice(
+    service.indexOf("private fun buildSnapshotJson"),
+    service.indexOf("companion object", service.indexOf("private fun buildSnapshotJson")),
+  );
+  assert.match(snapshotBody, /put\("queueCount"/);
+  assert.match(snapshotBody, /put\("playNextCount"/);
+  assert.match(snapshotBody, /put\("smartHistoryCount"/);
+  assert.match(snapshotBody, /put\("timelineFingerprint"/);
+  assert.match(snapshotBody, /put\("queueBoundaryState"/);
+  assert.doesNotMatch(snapshotBody, /put\("(queue|playNextQueue|smartHistory)"/);
+  assert.doesNotMatch(snapshotBody, /put\("timeline"/);
+
+  const timelinePartBody = service.slice(
+    service.indexOf("private fun buildTimelinePart"),
+    service.indexOf("private fun updateSnapshot"),
+  );
+  assert.match(timelinePartBody, /coerceIn\(1, 200\)/);
+  assert.match(timelinePartBody, /total\.toLong\(\) >= offset/);
+  assert.match(timelinePartBody, /put\("total", total\)/);
+  assert.match(timelinePartBody, /MusicItem\.toJsonArray\(items\)/);
+  assert.match(models, /fun toJsonArray/);
+
+  assert.match(service, /override fun onPlaybackResumption\(/);
+  assert.match(service, /MediaSession\.MediaItemsWithStartPosition/);
+  assert.match(service, /MediaItemsWithStartPosition\(mediaItems, startIndex, startPositionMs\)/);
+  assert.match(service, /startIndex = C\.INDEX_UNSET/);
+  assert.match(service, /startPositionMs = C\.TIME_UNSET/);
+  assert.match(service, /playWhenReady = false/);
+  assert.match(service, /SessionResult\.RESULT_INFO_SKIPPED/);
+  assert.match(service, /MAX_BOUNDARY_ATTEMPTS = 5/);
+  assert.match(
+    service,
+    /BOUNDARY_RETRY_DELAYS_MS = longArrayOf\(2000L, 5000L, 15000L, 30000L\)/,
+  );
+  assert.match(store, /root\.optBoolean\("queueHasMore", false\)/);
+  assert.match(store, /root\.optJSONObject\("queuePagination"\)/);
+  assert.match(store, /tmp\.writeText\(json\)\s*if \(!tmp\.renameTo\(file\)\)/);
+  assert.doesNotMatch(store, /file\.delete\(\)\s*if \(!tmp\.renameTo/);
 });
 
 test("expo-music service keeps the MediaSession binder and handles custom playback commands", async () => {

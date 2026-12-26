@@ -20,7 +20,9 @@ data class RestoredSession(
   val queueRepeatAllowed: Boolean,
   val smartQueueEnabled: Boolean,
   val timerEndMs: Long?,
-  val meta: JSONObject
+  val meta: JSONObject,
+  val queueHasMore: Boolean,
+  val queuePagination: JSONObject?
 )
 
 object MusicSessionStore {
@@ -47,7 +49,6 @@ object MusicSessionStore {
       try {
         val tmp = File(file.parentFile, "$FILE_NAME.tmp")
         tmp.writeText(json)
-        if (file.exists()) file.delete()
         if (!tmp.renameTo(file)) {
           file.writeText(json)
           tmp.delete()
@@ -107,7 +108,9 @@ object MusicSessionStore {
         queueRepeatAllowed = root.optBoolean("queueRepeatAllowed", true),
         smartQueueEnabled = root.optBoolean("smartQueueEnabled", false),
         timerEndMs = timerValue,
-        meta = meta
+        meta = meta,
+        queueHasMore = root.optBoolean("queueHasMore", false),
+        queuePagination = root.optJSONObject("queuePagination")
       )
     } catch (_: Exception) {
       null

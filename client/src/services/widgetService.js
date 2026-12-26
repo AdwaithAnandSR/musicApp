@@ -468,211 +468,540 @@ function registerHeadlessPlaylistController({
   usePlayer.getState().setPlaylistController(playlistId, controller);
 }
 
+const inferResumePlaylistSource = (playlistId, session) => {
+  const rawDescriptor =
+    session?.queuePagination ||
+    session?.pagination ||
+    session?.descriptor ||
+    session?.paginationState ||
+    session?.queuePaginationState ||
+    null;
+  const id = String(playlistId || "");
+  if (
+    session?.isLocal ||
+    session?.isLocalPlaylist ||
+    session?.local ||
+    id.startsWith("local-")
+  ) {
+    return "local";
+  }
+  const rawType = String(
+    session?.playlistType || rawDescriptor?.source || "",
+  )
+    .trim()
+    .toLowerCase();
+  if (
+    rawType === "home" ||
+    rawType === "home-songs" ||
+    rawType === "playlist" ||
+    rawType === "artist" ||
+    rawType === "artist-playlist" ||
+    rawType === "search" ||
+    rawType === "smart-search"
+  ) {
+    return rawType === "home-songs"
+      ? "home"
+      : rawType === "artist-playlist"
+        ? "artist"
+        : rawType;
+  }
+  if (
+    rawType === "local" ||
+    rawType === "local-random" ||
+    rawType === "localrandom" ||
+    rawType === "offline" ||
+    rawType === "download" ||
+    rawType === "downloads" ||
+    rawType === "downloaded"
+  ) {
+    return "local";
+  }
+  if (
+    rawType === "smart" ||
+    rawType === "smart-search" ||
+    rawType === "smartsearch" ||
+    rawType === "smart-virtual" ||
+    rawType === "smart-virtual-search" ||
+    rawType === "virtual" ||
+    rawType === "virtual-search"
+  ) {
+    return "smart-search";
+  }
+  if (
+    rawType === "regular" ||
+    rawType === "special" ||
+    rawType === "favorite" ||
+    rawType === "favorites" ||
+    rawType === "favourite" ||
+    rawType === "favourites" ||
+    rawType === "favorites-playlist" ||
+    rawType === "recent" ||
+    rawType === "recentlyadded" ||
+    rawType === "recently-added"
+  ) {
+    return "playlist";
+  }
+  if (id === "HOME") return "home";
+  if (id.startsWith("artist_")) return "artist";
+  if (id.startsWith("SEARCH-")) return "search";
+  if (id.startsWith("VIRTUAL-")) return "smart-search";
+  return "playlist";
+};
+
+const normalizeResumeDescriptor = ({
+  session,
+  playlistId,
+  isLocal,
+  isRandom,
+  seed,
+  searchValue,
+}) => {
+  const rawDescriptor =
+    session?.queuePagination ||
+    session?.pagination ||
+    session?.descriptor ||
+    session?.paginationState ||
+    session?.queuePaginationState ||
+    null;
+  const descriptor =
+    rawDescriptor && typeof rawDescriptor === "object"
+      ? { ...rawDescriptor }
+      : {};
+  const source = inferResumePlaylistSource(playlistId, session);
+  descriptor.source = source;
+  const cleanSearch =
+    typeof searchValue === "string" && searchValue.trim()
+      ? searchValue.trim()
+      : null;
+
+  if (source === "local") {
+    descriptor.playlistId = String(playlistId || "").replace(/^local-/, "");
+    descriptor.nextPageParam = null;
+    descriptor.random = Boolean(isRandom);
+    descriptor.seed = isRandom
+      ? descriptor.seed ?? seed ?? null
+      : null;
+    if (cleanSearch) descriptor.search = cleanSearch;
+  } else if (source === "home") {
+    if (descriptor.nextPageParam === undefined) {
+      descriptor.nextPageParam = null;
+    }
+  } else if (source === "artist") {
+    descriptor.playlistId = descriptor.playlistId || playlistId;
+    descriptor.artistName =
+      descriptor.artistName || String(playlistId || "").replace(/^artist_/, "");
+    descriptor.limit = Number(descriptor.limit) > 0 ? descriptor.limit : 50;
+    descriptor.random = Boolean(isRandom);
+    descriptor.seed = isRandom
+      ? descriptor.seed ?? seed ?? null
+      : null;
+    if (cleanSearch) descriptor.search = cleanSearch;
+  } else if (source === "playlist") {
+    descriptor.playlistId = descriptor.playlistId || playlistId;
+    descriptor.limit = Number(descriptor.limit) > 0 ? descriptor.limit : 50;
+    descriptor.random = Boolean(isRandom);
+    descriptor.seed = isRandom
+      ? descriptor.seed ?? seed ?? null
+      : null;
+    if (cleanSearch) descriptor.search = cleanSearch;
+  } else if (source === "search") {
+    descriptor.query =
+      descriptor.query ||
+      session?.smartQuery ||
+      session?.searchQuery ||
+      session?.query ||
+      searchValue ||
+      String(playlistId || "").replace(/^SEARCH-/, "");
+    descriptor.limit = Number(descriptor.limit) > 0 ? descriptor.limit : 25;
+  } else if (source === "smart-search") {
+    descriptor.query =
+      descriptor.query ||
+      session?.smartQuery ||
+      session?.searchQuery ||
+      session?.query ||
+      String(playlistId || "").replace(/^VIRTUAL-/, "");
+    descriptor.group =
+      descriptor.group ||
+      session?.smartGroupId ||
+      session?.group ||
+      session?.filtering?.group ||
+      "all";
+    descriptor.limit = Number(descriptor.limit) > 0 ? descriptor.limit : 50;
+    descriptor.random = Boolean(isRandom);
+    descriptor.seed = isRandom
+      ? descriptor.seed ?? seed ?? null
+      : null;
+    if (cleanSearch) descriptor.search = cleanSearch;
+  }
+  return descriptor;
+};
+
+async function fetchResumeDescriptorPage(descriptor) {
+  let helper = null;
+  try {
+    const mod = require("../player/queuePagination.js");
+    if (typeof mod?.fetchQueuePaginationPage === "function") {
+      helper = mod.fetchQueuePaginationPage;
+    }
+  } catch (_) {}
+
+  if (helper) {
+    const page = await helper(descriptor);
+    const nextPageParam = page?.nextPageParam ?? null;
+    return {
+      tracks: Array.isArray(page?.tracks) ? page.tracks : [],
+      nextPageParam,
+      hasMore:
+        nextPageParam != null &&
+        Boolean(page?.hasMore ?? nextPageParam != null),
+    };
+  }
+
+  if (descriptor.source === "local") {
+    const { getDownloadedSongs } = require("./downloads/downloadService.js");
+    const songs = await getDownloadedSongs(descriptor.playlistId);
+    let tracks = Array.isArray(songs) ? songs : [];
+    const searchValue =
+      typeof descriptor.search === "string"
+        ? descriptor.search
+        : typeof descriptor.filter === "string"
+          ? descriptor.filter
+          : "";
+    if (searchValue.trim()) {
+      try {
+        const utils = require("@utils/playlistUtils.js");
+        const filterSongsByQuery = utils?.filterSongsByQuery;
+        if (typeof filterSongsByQuery === "function") {
+          tracks = filterSongsByQuery(tracks, searchValue.trim().toLowerCase());
+        }
+      } catch (_) {}
+    }
+    return {
+      tracks,
+      nextPageParam: null,
+      hasMore: false,
+    };
+  }
+  const axiosModule = require("@services/axios");
+  const api = axiosModule?.default || axiosModule;
+  if (descriptor.source === "home") {
+    const pageParam = descriptor.nextPageParam || {};
+    const startAt = Number.isFinite(Number(pageParam.startAt))
+      ? Number(pageParam.startAt)
+      : 0;
+    const cursor =
+      pageParam.cursor !== null && pageParam.cursor !== undefined
+        ? pageParam.cursor
+        : startAt;
+    const { data } = await api.get("/getGlobalSongs", {
+      params: { startAt, cursor },
+    });
+    const nextPageParam =
+      data?.hasMore && data?.nextCursor !== null && data?.nextCursor !== undefined
+        ? { startAt: 0, cursor: data.nextCursor }
+        : null;
+    return {
+      tracks: data?.musics ?? [],
+      nextPageParam,
+      hasMore: Boolean(nextPageParam),
+    };
+  }
+  if (descriptor.source === "playlist" || descriptor.source === "artist") {
+    const params = {
+      limit: Number(descriptor.limit) > 0 ? Number(descriptor.limit) : 50,
+    };
+    if (descriptor.playlistId) {
+      params.playlistId = descriptor.playlistId;
+    }
+    if (descriptor.source === "artist" && descriptor.artistName) {
+      params.artistName = descriptor.artistName;
+    }
+    if (
+      descriptor.nextPageParam !== null &&
+      descriptor.nextPageParam !== undefined
+    ) {
+      params.cursor = descriptor.nextPageParam;
+    }
+    const searchValue =
+      typeof descriptor.search === "string"
+        ? descriptor.search
+        : typeof descriptor.filter === "string"
+          ? descriptor.filter
+          : "";
+    if (searchValue.trim()) params.search = searchValue.trim();
+    if (descriptor.random) {
+      params.random = true;
+      const seed = descriptor.seed ?? descriptor.randomSeed;
+      if (seed !== null && seed !== undefined) params.seed = seed;
+    }
+    const { data } = await api.get("/playlist/getSongs", { params });
+    const nextPageParam = data?.nextCursor ?? null;
+    return {
+      tracks: data?.musics ?? [],
+      nextPageParam,
+      hasMore: nextPageParam !== null,
+    };
+  }
+  if (descriptor.source === "search") {
+    const searchSongsModule = require("@controllers/search.controller.js");
+    const searchSongs = searchSongsModule?.default || searchSongsModule;
+    const result = await searchSongs({
+      query: descriptor.query,
+      page: Math.max(1, Number(descriptor.nextPageParam) || 1),
+      limit: descriptor.limit || 25,
+    });
+    const tracks = result?.songs || result?.musics || [];
+    const nextPageParam =
+      result?.hasMore && result?.nextPage != null ? result.nextPage : null;
+    return {
+      tracks,
+      nextPageParam,
+      hasMore: nextPageParam !== null,
+    };
+  }
+  throw new Error(`Unsupported resume source: ${descriptor.source}`);
+}
+
 async function resumeLastPlaybackSession(mode = "play") {
   try {
-    const { getLastPlaybackSession } = require("./storage.js");
+    const {
+      getLastPlaybackSession,
+      getSmartQueueEnabled,
+      setSmartQueueEnabled,
+    } = require("./storage.js");
     const session = getLastPlaybackSession();
-    const player = usePlayer.getState();
+    const playlistIdRaw =
+      session?.playlistId != null ? String(session.playlistId).trim() : "";
+    let playlistId = playlistIdRaw;
+    const rawPlaylistType = String(
+      session?.playlistType || "",
+    )
+      .trim()
+      .toLowerCase();
+    const isLocal = Boolean(
+      session?.isLocal ||
+        session?.isLocalPlaylist ||
+        session?.local ||
+        rawPlaylistType === "local" ||
+        rawPlaylistType === "local-random" ||
+        rawPlaylistType === "download" ||
+        rawPlaylistType === "downloads" ||
+        playlistIdRaw.startsWith("local-"),
+    );
+    if (isLocal && playlistId && !playlistId.startsWith("local-")) {
+      playlistId = `local-${playlistId.replace(/^local-/, "")}`;
+    }
+    const targetTrackSnapshot =
+      session?.currentTrack || session?.track || null;
+    const targetSongId =
+      session?.songId != null
+        ? String(session.songId)
+        : session?.trackId != null
+          ? String(session.trackId)
+          : targetTrackSnapshot
+            ? String(
+                targetTrackSnapshot.id || targetTrackSnapshot._id || "",
+              )
+            : "";
+    const rawDescriptor =
+      session?.queuePagination ||
+      session?.pagination ||
+      session?.descriptor ||
+      session?.paginationState ||
+      session?.queuePaginationState ||
+      null;
+    const isRandom = Boolean(
+      session?.isRandom ??
+        session?.isRandomPlaylist ??
+        session?.random ??
+        session?.sorting?.random ??
+        rawDescriptor?.random,
+    );
+    const storedSeed =
+      session?.randomSeed ??
+      session?.seed ??
+      session?.sorting?.seed ??
+      rawDescriptor?.seed ??
+      rawDescriptor?.randomSeed ??
+      null;
+    const restoredSeed =
+      storedSeed !== null && storedSeed !== undefined
+        ? Number.isFinite(Number(storedSeed))
+          ? Number(storedSeed)
+          : storedSeed
+        : isRandom
+          ? Math.random()
+          : null;
+    const searchValue =
+      session?.search ??
+      session?.filter ??
+      session?.filterQuery ??
+      session?.searchQuery ??
+      session?.filtering?.query ??
+      session?.filtering?.search ??
+      session?.filtering?.filterQuery ??
+      rawDescriptor?.search ??
+      rawDescriptor?.filter ??
+      rawDescriptor?.filterQuery ??
+      rawDescriptor?.searchQuery ??
+      null;
+    const desiredSmart =
+      typeof session?.smartQueueEnabled === "boolean"
+        ? session.smartQueueEnabled
+        : typeof session?.smartQueue === "boolean"
+          ? session.smartQueue
+          : typeof getSmartQueueEnabled === "function"
+            ? Boolean(getSmartQueueEnabled())
+            : false;
+    let currentPreference = desiredSmart;
+    try {
+      currentPreference =
+        typeof getSmartQueueEnabled === "function"
+          ? Boolean(getSmartQueueEnabled())
+          : desiredSmart;
+    } catch (_) {}
+    if (
+      currentPreference !== desiredSmart &&
+      typeof setSmartQueueEnabled === "function"
+    ) {
+      setSmartQueueEnabled(desiredSmart);
+    }
+    const rawRepeatMode = String(session?.repeatMode || "")
+      .trim()
+      .toLowerCase();
+    const desiredRepeat =
+      rawRepeatMode === "off" ||
+      rawRepeatMode === "one" ||
+      rawRepeatMode === "queue"
+        ? rawRepeatMode
+        : null;
+    const applyResumePreferences = () => {
+      const latest = usePlayer.getState();
+      const patch = {};
+      if (latest.smartQueueEnabled !== desiredSmart) {
+        patch.smartQueueEnabled = desiredSmart;
+      }
+      if (desiredRepeat && latest.repeatMode !== desiredRepeat) {
+        patch.repeatMode = desiredRepeat;
+      }
+      if (Object.keys(patch).length > 0 && typeof usePlayer.setState === "function") {
+        try {
+          usePlayer.setState(patch);
+        } catch (_) {}
+      }
+    };
 
-    if (session && session.playlistId) {
-      const { playlistId, songId, nextSongId, isRandom, isLocal, pageNum } =
-        session;
-
-      const pickTargetTrack = (list) => {
-        if (!list || list.length === 0) return null;
-        const idx = list.findIndex(
-          (s) => String(s.id || s._id) === String(songId),
-        );
-        if (idx === -1) return list[0];
-
-        if (mode === "next") {
-          return idx + 1 < list.length ? list[idx + 1] : list[0];
+    if (playlistId) {
+      const descriptor = normalizeResumeDescriptor({
+        session,
+        playlistId,
+        isLocal,
+        isRandom,
+        seed: restoredSeed,
+        searchValue,
+      });
+      const targetMatches = (track) => {
+        if (!track || typeof track !== "object") return false;
+        if (targetSongId) {
+          return (
+            String(track.id || track._id || "") === String(targetSongId)
+          );
         }
-        if (mode === "prev") {
-          return idx - 1 >= 0 ? list[idx - 1] : list[list.length - 1];
-        }
-        return list[idx];
+        return false;
       };
 
-      const isArtist = String(playlistId).startsWith("artist_");
-      const queryPlaylistId = isArtist ? undefined : playlistId;
-      const artistName = isArtist
-        ? String(playlistId).replace(/^artist_/, "")
-        : undefined;
-
-      // ── CASE 1: Random playlist ────────────────────────────────
-      if (isRandom) {
-        const newSeed = Math.random();
-        if (isLocal || String(playlistId).startsWith("local-")) {
-          try {
-            const actualId = String(playlistId).replace(/^local-/, "");
-            const {
-              getDownloadedSongs,
-            } = require("./downloads/downloadService.js");
-            const songs = await getDownloadedSongs(actualId);
-            if (songs && songs.length > 0) {
-              const target =
-                mode === "play"
-                  ? songs.find((s) => String(s.id || s._id) === String(songId))
-                  : null;
-              const started = await player.changePlaylistAndPlay({
-                playlistId: `local-${actualId}`,
-                trackId: target ? target.id || target._id : null,
-                tracksOverride: songs,
-                isLocal: true,
-                isRandomPlaylist: true,
-                randomSeed: newSeed,
-              });
-              if (started) return;
-            }
-          } catch (e) {
-            console.warn("Failed to resume local random playlist:", e);
-          }
-        } else {
-          try {
-            const { getPlaylistSongs } = require("@controllers/playlists/fetch");
-            const res = await getPlaylistSongs({
-              playlistId: queryPlaylistId,
-              artistName,
-              limit: 20,
-              random: true,
-              seed: newSeed,
-            });
-            const musics = res?.musics || [];
-            if (musics.length > 0) {
-              const target =
-                mode === "play"
-                  ? musics.find(
-                      (s) => String(s._id || s.id) === String(songId),
-                    ) || musics[0]
-                  : musics[0];
-              if (res?.nextCursor) {
-                registerHeadlessPlaylistController({
-                  playlistId,
-                  initialCursor: res.nextCursor,
-                  isRandom: true,
-                  randomSeed: newSeed,
-                  limit: 20,
-                });
-              }
-              const started = await player.changePlaylistAndPlay({
-                playlistId,
-                trackId: target._id || target.id,
-                tracksOverride: musics,
-                isLocal: false,
-                isRandomPlaylist: true,
-                randomSeed: newSeed,
-              });
-              if (started) return;
-            }
-          } catch (e) {
-            console.warn("Failed to resume remote random playlist:", e);
-          }
+      let allTracks = [];
+      let lastPage = null;
+      const seenIds = new Set();
+      const maxResumePages = 100;
+      for (let pageCount = 0; pageCount < maxResumePages; pageCount += 1) {
+        const pageDescriptor =
+          pageCount === 0
+            ? { ...descriptor, nextPageParam: null }
+            : {
+                ...descriptor,
+                nextPageParam: lastPage?.nextPageParam ?? null,
+              };
+        let page = null;
+        try {
+          page = await fetchResumeDescriptorPage(pageDescriptor);
+        } catch (error) {
+          console.warn("Widget resume page fetch failed:", error);
+          break;
         }
+        lastPage = page;
+        const pageTracks = Array.isArray(page?.tracks) ? page.tracks : [];
+        for (const track of pageTracks) {
+          const id = track
+            ? String(track.id || track._id || "")
+            : "";
+          if (!id || seenIds.has(id)) continue;
+          seenIds.add(id);
+          allTracks.push(track);
+        }
+        const foundIdx = allTracks.findIndex(targetMatches);
+        if (mode === "play" && foundIdx >= 0) break;
+        if (mode === "prev" && foundIdx > 0) break;
+        if (mode === "next" && foundIdx >= 0 && foundIdx + 1 < allTracks.length) {
+          break;
+        }
+        if (!page?.hasMore || page?.nextPageParam == null) break;
       }
 
-      // ── CASE 2: Sequential (non-random) playlist ───────────────
-      if (isLocal || String(playlistId).startsWith("local-")) {
-        try {
-          const actualId = String(playlistId).replace(/^local-/, "");
-          const {
-            getDownloadedSongs,
-          } = require("./downloads/downloadService.js");
-          const songs = await getDownloadedSongs(actualId);
-          if (songs && songs.length > 0) {
-            const targetTrack = pickTargetTrack(songs);
-            const started = await player.changePlaylistAndPlay({
-              playlistId: `local-${actualId}`,
-              trackId: targetTrack.id || targetTrack._id,
-              tracksOverride: songs,
-              isLocal: true,
-              isRandomPlaylist: false,
-            });
-            if (started) return;
+      if (allTracks.length > 0) {
+        const foundIdx = allTracks.findIndex(targetMatches);
+        let selectedIdx = 0;
+        if (foundIdx >= 0) {
+          if (mode === "next") {
+            selectedIdx =
+              foundIdx + 1 < allTracks.length ? foundIdx + 1 : 0;
+          } else if (mode === "prev") {
+            selectedIdx =
+              foundIdx - 1 >= 0 ? foundIdx - 1 : allTracks.length - 1;
+          } else {
+            selectedIdx = foundIdx;
           }
-        } catch (e) {
-          console.warn("Failed to resume local sequential playlist:", e);
         }
-      } else {
-        try {
-          const { getPlaylistSongs } = require("@controllers/playlists/fetch");
-          const targetPage = pageNum || 1;
-          const res = await getPlaylistSongs({
-            playlistId: queryPlaylistId,
-            artistName,
-            limit: 20,
-            pageParam: targetPage > 1 ? (targetPage - 1) * 20 : null,
-            random: false,
-          });
-          let musics = res?.musics || [];
-          let trailingCursor = res?.nextCursor || null;
+        const selectedTrack = allTracks[selectedIdx] || allTracks[0];
+        const finalDescriptor = normalizeResumeDescriptor({
+          session: {
+            ...session,
+            queuePagination: descriptor,
+          },
+          playlistId,
+          isLocal,
+          isRandom,
+          seed: restoredSeed,
+          searchValue,
+        });
+        finalDescriptor.nextPageParam = lastPage?.nextPageParam ?? null;
+        const finalHasMore = Boolean(
+          lastPage?.hasMore && lastPage?.nextPageParam != null,
+        );
 
-          if (musics.length > 0) {
-            let targetSong = null;
-            const foundIdx = musics.findIndex(
-              (s) => String(s._id || s.id) === String(songId),
-            );
-
-            if (mode === "play" && foundIdx !== -1) {
-              targetSong = musics[foundIdx];
-            } else if (mode === "prev" && foundIdx !== -1) {
-              targetSong = foundIdx - 1 >= 0 ? musics[foundIdx - 1] : musics[0];
-            } else if (foundIdx !== -1 && foundIdx + 1 < musics.length) {
-              targetSong = musics[foundIdx + 1];
-            } else if (
-              foundIdx !== -1 &&
-              foundIdx + 1 >= musics.length &&
-              res.nextCursor
-            ) {
-              try {
-                const nextRes = await getPlaylistSongs({
-                  playlistId: queryPlaylistId,
-                  artistName,
-                  limit: 20,
-                  pageParam: res.nextCursor,
-                  random: false,
-                });
-                const nextMusics = nextRes?.musics || [];
-                if (nextMusics.length > 0) {
-                  musics = [...musics, ...nextMusics];
-                  trailingCursor = nextRes?.nextCursor || null;
-                  targetSong = nextMusics[0];
-                } else {
-                  targetSong = musics[0];
-                }
-              } catch (_) {
-                targetSong = musics[0];
-              }
-            } else if (mode === "next" && nextSongId) {
-              targetSong =
-                musics.find(
-                  (s) => String(s._id || s.id) === String(nextSongId),
-                ) || musics[0];
-            } else {
-              targetSong = musics[0];
-            }
-
-            if (trailingCursor) {
-              registerHeadlessPlaylistController({
-                playlistId,
-                initialCursor: trailingCursor,
-                isRandom: false,
-                randomSeed: null,
-                limit: 20,
-              });
-            }
-
-            const started = await player.changePlaylistAndPlay({
-              playlistId,
-              trackId: targetSong._id || targetSong.id,
-              tracksOverride: musics,
-              isLocal: false,
-              isRandomPlaylist: false,
-            });
-            if (started) return;
+        applyResumePreferences();
+        const player = usePlayer.getState();
+        const started = await player.changePlaylistAndPlay({
+          playlistId,
+          trackId: selectedTrack
+            ? selectedTrack.id || selectedTrack._id
+            : null,
+          tracksOverride: allTracks,
+          isLocal,
+          isRandomPlaylist: isRandom,
+          randomSeed: isRandom ? restoredSeed : null,
+          queuePagination: finalDescriptor,
+          queueHasMore: finalHasMore,
+          search: searchValue,
+          smartQueueEnabled: desiredSmart,
+          ...(desiredRepeat ? { repeatMode: desiredRepeat } : {}),
+        });
+        if (started) {
+          if (desiredSmart) {
+            const fresh = usePlayer.getState();
+            void fresh.refreshSmartSuggestions?.({ force: true });
           }
-        } catch (e) {
-          console.warn("Failed to resume remote sequential playlist:", e);
+          return;
         }
       }
     }
@@ -685,18 +1014,51 @@ async function resumeLastPlaybackSession(mode = "play") {
       } catch (_) {}
     }
 
+    const fallbackTrack = targetTrackSnapshot || lastKnownTrack;
     if (
-      lastKnownTrack &&
-      (lastKnownTrack.url || lastKnownTrack.cloudUrl || lastKnownTrack.localUrl)
+      fallbackTrack &&
+      (fallbackTrack.url ||
+        fallbackTrack.cloudUrl ||
+        fallbackTrack.localUrl)
     ) {
-      const trackId = lastKnownTrack._id || lastKnownTrack.id;
+      applyResumePreferences();
+      const fallbackPlaylistId =
+        playlistId || session?.playlistId || "widget-fallback";
+      const fallbackDescriptor = playlistId
+        ? {
+            ...normalizeResumeDescriptor({
+              session,
+              playlistId,
+              isLocal,
+              isRandom,
+              seed: restoredSeed,
+              searchValue,
+            }),
+            nextPageParam: null,
+          }
+        : null;
+      const player = usePlayer.getState();
+      const trackId =
+        fallbackTrack._id || fallbackTrack.id || targetSongId || undefined;
       await player.changePlaylistAndPlay({
-        playlistId: session?.playlistId || "widget-fallback",
+        playlistId: fallbackPlaylistId,
         trackId,
-        tracksOverride: [lastKnownTrack],
-        isLocal: Boolean(lastKnownTrack.isLocal),
-        isRandomPlaylist: false,
+        tracksOverride: [fallbackTrack],
+        isLocal: Boolean(
+          isLocal || fallbackTrack.isLocal || fallbackPlaylistId.startsWith("local-"),
+        ),
+        isRandomPlaylist: isRandom,
+        randomSeed: isRandom ? restoredSeed : null,
+        queuePagination: fallbackDescriptor,
+        queueHasMore: false,
+        search: searchValue,
+        smartQueueEnabled: desiredSmart,
+        ...(desiredRepeat ? { repeatMode: desiredRepeat } : {}),
       });
+      if (desiredSmart) {
+        const fresh = usePlayer.getState();
+        void fresh.refreshSmartSuggestions?.({ force: true });
+      }
       return;
     }
   } catch (err) {
@@ -876,10 +1238,8 @@ export async function handleWidgetAction(target, data, options = {}) {
 
   switch (normalizedTarget) {
     case "play_pause":
-      if (!player.player && player.queue?.length > 0) {
-        await player.playByIndex(0);
-      } else if (player.player) {
-        player.playPause();
+      if (player.player) {
+        await player.playPause();
       } else {
         await resumeLastPlaybackSession("play");
       }
@@ -893,7 +1253,7 @@ export async function handleWidgetAction(target, data, options = {}) {
       break;
     case "prev":
       if (player.player) {
-        player.prev();
+        await player.prev();
       } else {
         await resumeLastPlaybackSession("prev");
       }

@@ -299,7 +299,10 @@ test("appendToQueue rejects stale identity and keeps repeat policy off while a f
   const pendingAppend = harness.getState().appendToQueue("p", [track("c")]);
   harness.getState().unregisterPlaylistController("p");
   await harness.flush();
-  assert.deepEqual(actionNames(harness), []);
+  assert.deepEqual(
+    actionNames(harness).map((action) => action.split(".").pop()),
+    ["SET_QUEUE_PAGINATION"],
+  );
 
   resolveLocalInfo(null);
   assert.equal(await pendingAppend, true);
@@ -307,9 +310,9 @@ test("appendToQueue rejects stale identity and keeps repeat policy off while a f
 
   assert.deepEqual(
     actionNames(harness).map((action) => action.split(".").pop()),
-    ["APPEND_QUEUE", "SET_QUEUE_LOOP_ALLOWED"],
+    ["SET_QUEUE_PAGINATION", "APPEND_QUEUE", "SET_QUEUE_LOOP_ALLOWED"],
   );
-  assert.equal(harness.commands[1].payload.allowed, true);
+  assert.equal(harness.commands[2].payload.allowed, true);
   assert.deepEqual(
     idsOf(harness.getState().queue),
     ["a", "b", "c"],

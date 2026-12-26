@@ -51,7 +51,11 @@ export const loadPlayerModule = async (filePath, stubs, options = {}) => {
 
 const COMMANDS = {
   GET_STATE: "expo.modules.music.GET_STATE",
+  GET_TIMELINE_PART: "expo.modules.music.GET_TIMELINE_PART",
   SET_QUEUE: "expo.modules.music.SET_QUEUE",
+  SET_QUEUE_PAGINATION: "expo.modules.music.SET_QUEUE_PAGINATION",
+  REPORT_QUEUE_CONTINUATION:
+    "expo.modules.music.REPORT_QUEUE_CONTINUATION",
   APPEND_QUEUE: "expo.modules.music.APPEND_QUEUE",
   REMOVE_QUEUE: "expo.modules.music.REMOVE_QUEUE",
   REPLACE_ITEM: "expo.modules.music.REPLACE_ITEM",
@@ -165,6 +169,9 @@ export const createNativeMusicMock = (initial = {}) => {
   const stateListeners = new Set();
   const progressListeners = new Set();
   const commands = [];
+  const timelinePartCalls = [];
+  let timelinePartHook = null;
+  const boundaryRetryDelays = [2000, 5000, 15000, 30000];
   let revision = 0;
   let updatedAtMs = 1000;
   let timelineIndexOverride = null;
@@ -204,6 +211,17 @@ export const createNativeMusicMock = (initial = {}) => {
         ? true
         : Boolean(initial.queueRepeatAllowed),
     smartQueueEnabled: Boolean(initial.smartQueueEnabled),
+    queueHasMore: Boolean(initial.queueHasMore),
+    queuePagination: clone(initial.queuePagination ?? null),
+    queueBoundaryState: initial.queueBoundaryState || "idle",
+    queueBoundaryRequestId: Number(initial.queueBoundaryRequestId) || 0,
+    queueBoundaryAttempt: Number(initial.queueBoundaryAttempt) || 0,
+    queueBoundaryMaxAttempts:
+      Number(initial.queueBoundaryMaxAttempts) > 0
+        ? Number(initial.queueBoundaryMaxAttempts)
+        : 5,
+    queueBoundaryError: initial.queueBoundaryError ?? null,
+    pendingBoundaryRetryDelayMs: null,
     timerEndMs:
       initial.timerEndMs == null ? null : Number(initial.timerEndMs),
     error: initial.error ?? null,
@@ -246,7 +264,31 @@ export const createNativeMusicMock = (initial = {}) => {
     return item ? Number(item.durationMs) || 0 : 0;
   };
 
-  const buildSnapshot = () => {
+  const buildTimelineFingerprint = () => {
+    let hash = 2166136261;
+    const mix = (value) => {
+      for (const ch of String(value)) {
+        hash ^= ch.charCodeAt(0);
+        hash = Math.imul(hash, 16777619) >>> 0;
+      }
+      hash ^= 31;
+      hash = Math.imul(hash, 16777619) >>> 0;
+    };
+    for (const item of nativeState.queue) mix(`main:${item.id}:${item.uri}`);
+    for (const item of nativeState.playNext) {
+      mix(`playNext:${item.id}:${item.uri}`);
+    }
+    if (nativeState.smartNext) {
+      mix(`smartNext:${nativeState.smartNext.id}:${nativeState.smartNext.uri}`);
+    }
+    for (const item of nativeState.smartHistory) {
+      mix(`smartHistory:${item.id}:${item.uri}`);
+    }
+    mix(`${nativeState.currentIndex}:${nativeState.overrideKind || ""}`);
+    return hash.toString(16).padStart(8, "0");
+  };
+
+  const buildFullSnapshot = () => {
     const current = hasCurrent() ? clone(currentItem()) : null;
     const isPlaying =
       Boolean(current) &&
@@ -265,7 +307,8 @@ export const createNativeMusicMock = (initial = {}) => {
         ? "single"
         : nativeState.repeatMode === "queue" &&
             nativeState.queueRepeatAllowed &&
-            !nativeState.smartQueueEnabled
+            !nativeState.smartQueueEnabled &&
+            !nativeState.queueHasMore
           ? "all"
           : "none";
     const mainCount = nativeState.queue.length;
@@ -288,6 +331,10 @@ export const createNativeMusicMock = (initial = {}) => {
       queue: clone(nativeState.queue),
       playNextQueue: clone(nativeState.playNext),
       smartHistory: clone(nativeState.smartHistory),
+      queueCount: mainCount,
+      playNextCount: nativeState.playNext.length,
+      smartHistoryCount: nativeState.smartHistory.length,
+      timelineFingerprint: buildTimelineFingerprint(),
       smartNextTrack:
         nativeState.smartQueueEnabled && nativeState.smartNext
           ? clone(nativeState.smartNext)
@@ -323,11 +370,24 @@ export const createNativeMusicMock = (initial = {}) => {
       isRandomPlaylist: Boolean(nativeState.meta.isRandomPlaylist),
       randomSeed: nativeState.meta.randomSeed,
       isLocalPlaylist: Boolean(nativeState.meta.isLocalPlaylist),
+      queueHasMore: Boolean(nativeState.queueHasMore),
+      queuePagination: clone(nativeState.queuePagination ?? null),
+      queueBoundaryState: nativeState.queueBoundaryState,
+      queueBoundaryRequestId: nativeState.queueBoundaryRequestId,
+      queueBoundaryAttempt: nativeState.queueBoundaryAttempt,
+      queueBoundaryMaxAttempts: nativeState.queueBoundaryMaxAttempts,
+      queueBoundaryError: nativeState.queueBoundaryError,
     };
   };
 
+  const buildSlimSnapshot = () => {
+    const full = buildFullSnapshot();
+    const { queue, playNextQueue, smartHistory, ...slim } = full;
+    return slim;
+  };
+
   const emitState = () => {
-    const snapshot = buildSnapshot();
+    const snapshot = buildSlimSnapshot();
     for (const listener of Array.from(stateListeners)) {
       listener(snapshot);
     }
@@ -392,6 +452,39 @@ export const createNativeMusicMock = (initial = {}) => {
     if ("smartQueueEnabled" in patch) {
       nativeState.smartQueueEnabled = Boolean(patch.smartQueueEnabled);
     }
+    if ("queueHasMore" in patch) {
+      nativeState.queueHasMore = Boolean(patch.queueHasMore);
+    }
+    if ("queuePagination" in patch) {
+      nativeState.queuePagination = clone(patch.queuePagination ?? null);
+    }
+    if ("queueBoundaryState" in patch) {
+      const nextState = patch.queueBoundaryState;
+      nativeState.queueBoundaryState =
+        nextState === "fetching" ||
+        nextState === "retrying" ||
+        nextState === "failed" ||
+        nextState === "idle"
+          ? nextState
+          : "idle";
+    }
+    if ("queueBoundaryRequestId" in patch) {
+      nativeState.queueBoundaryRequestId =
+        Number(patch.queueBoundaryRequestId) || 0;
+    }
+    if ("queueBoundaryAttempt" in patch) {
+      nativeState.queueBoundaryAttempt =
+        Number(patch.queueBoundaryAttempt) || 0;
+    }
+    if ("queueBoundaryMaxAttempts" in patch) {
+      nativeState.queueBoundaryMaxAttempts =
+        Number(patch.queueBoundaryMaxAttempts) > 0
+          ? Number(patch.queueBoundaryMaxAttempts)
+          : nativeState.queueBoundaryMaxAttempts;
+    }
+    if ("queueBoundaryError" in patch) {
+      nativeState.queueBoundaryError = patch.queueBoundaryError ?? null;
+    }
     if ("timerEndMs" in patch) {
       nativeState.timerEndMs =
         patch.timerEndMs == null ? null : Number(patch.timerEndMs);
@@ -443,6 +536,19 @@ export const createNativeMusicMock = (initial = {}) => {
     nativeState.playbackRate = 1;
     nativeState.timerEndMs = null;
     nativeState.error = null;
+    if (
+      nativeState.queueBoundaryState !== "idle" ||
+      nativeState.queueBoundaryAttempt !== 0 ||
+      nativeState.queueBoundaryError != null
+    ) {
+      nativeState.queueBoundaryRequestId += 1;
+    }
+    nativeState.queueHasMore = false;
+    nativeState.queuePagination = null;
+    nativeState.queueBoundaryState = "idle";
+    nativeState.queueBoundaryAttempt = 0;
+    nativeState.queueBoundaryError = null;
+    nativeState.pendingBoundaryRetryDelayMs = null;
     nativeState.meta = {
       playlistId: null,
       isRandomPlaylist: false,
@@ -476,19 +582,135 @@ export const createNativeMusicMock = (initial = {}) => {
     }
   };
 
+  const beginBoundaryContinuation = (fresh = true) => {
+    if (!nativeState.queueHasMore) {
+      cancelBoundaryContinuation();
+      return;
+    }
+    nativeState.pendingBoundaryRetryDelayMs = null;
+    nativeState.queueBoundaryAttempt = fresh
+      ? 1
+      : nativeState.queueBoundaryAttempt + 1;
+    nativeState.queueBoundaryRequestId += 1;
+    nativeState.queueBoundaryState = "fetching";
+    nativeState.queueBoundaryError = null;
+  };
+
+  const cancelBoundaryContinuation = () => {
+    nativeState.pendingBoundaryRetryDelayMs = null;
+    if (
+      nativeState.queueBoundaryState !== "idle" ||
+      nativeState.queueBoundaryAttempt !== 0 ||
+      nativeState.queueBoundaryError != null
+    ) {
+      nativeState.queueBoundaryRequestId += 1;
+    }
+    nativeState.queueBoundaryState = "idle";
+    nativeState.queueBoundaryAttempt = 0;
+    nativeState.queueBoundaryError = null;
+  };
+
+  const ensureBoundaryContinuation = () => {
+    if (!nativeState.queueHasMore || !currentItem()) return false;
+    if (
+      nativeState.queueBoundaryState === "fetching" ||
+      nativeState.queueBoundaryState === "retrying"
+    ) {
+      return true;
+    }
+    const idx = nativeState.currentIndex;
+    if (idx < 0 || idx + 1 < nativeState.queue.length) return false;
+    if (
+      nativeState.playNext.length > 0 ||
+      (nativeState.smartQueueEnabled && nativeState.smartNext)
+    ) {
+      return false;
+    }
+    beginBoundaryContinuation(true);
+    return true;
+  };
+
+  const performPlay = () => {
+    if (!currentItem()) return;
+    const hasFutureTimelineItem =
+      nativeState.currentIndex + 1 < nativeState.queue.length ||
+      nativeState.playNext.length > 0 ||
+      (nativeState.smartQueueEnabled && Boolean(nativeState.smartNext));
+    if (
+      nativeState.hasEnded &&
+      nativeState.queueHasMore &&
+      !hasFutureTimelineItem
+    ) {
+      if (
+        nativeState.queueBoundaryState === "idle" ||
+        nativeState.queueBoundaryState === "failed"
+      ) {
+        beginBoundaryContinuation(true);
+      }
+      nativeState.playWhenReady = true;
+      nativeState.isStopped = false;
+      return;
+    }
+    if (nativeState.hasEnded) {
+      nativeState.hasEnded = false;
+      nativeState.positionMs = 0;
+    }
+    nativeState.playWhenReady = true;
+    nativeState.isPlaying = true;
+    nativeState.isStopped = false;
+  };
+
+  const advanceAfterBoundarySuccess = () => {
+    if (!currentItem()) return;
+    if (nativeState.playNext.length > 0) {
+      const next = nativeState.playNext.shift();
+      if (nativeState.overrideKind === "smart") {
+        nativeState.smartHistory = [
+          ...nativeState.smartHistory,
+          clone(currentItem()),
+        ];
+      }
+      startOverride(next, "playNext");
+      nativeState.smartNext = null;
+      nativeState.hasEnded = false;
+      nativeState.isStopped = false;
+      nativeState.positionMs = 0;
+      nativeState.isPlaying = Boolean(nativeState.playWhenReady);
+      return;
+    }
+    if (nativeState.smartQueueEnabled && nativeState.smartNext) {
+      const next = nativeState.smartNext;
+      nativeState.smartNext = null;
+      startOverride(next, "smart");
+      nativeState.hasEnded = false;
+      nativeState.isStopped = false;
+      nativeState.positionMs = 0;
+      nativeState.isPlaying = Boolean(nativeState.playWhenReady);
+      return;
+    }
+    if (nativeState.currentIndex + 1 < nativeState.queue.length) {
+      transitionToMain(
+        nativeState.currentIndex + 1,
+        Boolean(nativeState.playWhenReady),
+      );
+    }
+  };
+
   const performNext = () => {
     if (!hasCurrent()) return;
     if (nativeState.repeatMode === "one") {
+      cancelBoundaryContinuation();
       nativeState.hasEnded = false;
-      nativeState.playWhenReady = true;
-      nativeState.isPlaying = true;
+      nativeState.isStopped = false;
       nativeState.positionMs = 0;
+      nativeState.isPlaying = Boolean(nativeState.playWhenReady);
       return;
     }
     const current = currentItem();
     const kind = nativeState.overrideKind;
     if (!kind) {
       if (nativeState.playNext.length > 0) {
+        cancelBoundaryContinuation();
         const next = nativeState.playNext.shift();
         startOverride(next, "playNext");
         nativeState.smartNext = null;
@@ -497,6 +719,7 @@ export const createNativeMusicMock = (initial = {}) => {
         return;
       }
       if (nativeState.smartQueueEnabled && nativeState.smartNext) {
+        cancelBoundaryContinuation();
         const next = nativeState.smartNext;
         nativeState.smartNext = null;
         nativeState.smartHistory = [];
@@ -505,13 +728,17 @@ export const createNativeMusicMock = (initial = {}) => {
         return;
       }
       if (nativeState.currentIndex + 1 < nativeState.queue.length) {
+        cancelBoundaryContinuation();
         transitionToMain(nativeState.currentIndex + 1);
         nativeState.isPlaying = Boolean(nativeState.playWhenReady);
         return;
       }
+      if (nativeState.queueHasMore && ensureBoundaryContinuation()) return;
+      cancelBoundaryContinuation();
       if (
         nativeState.repeatMode === "queue" &&
         nativeState.queueRepeatAllowed &&
+        !nativeState.queueHasMore &&
         nativeState.queue.length > 0
       ) {
         transitionToMain(0);
@@ -521,6 +748,7 @@ export const createNativeMusicMock = (initial = {}) => {
     }
 
     if (nativeState.playNext.length > 0) {
+      cancelBoundaryContinuation();
       const next = nativeState.playNext.shift();
       if (kind === "smart") {
         nativeState.smartHistory = [...nativeState.smartHistory, clone(current)];
@@ -535,6 +763,7 @@ export const createNativeMusicMock = (initial = {}) => {
       nativeState.smartQueueEnabled &&
       nativeState.smartNext
     ) {
+      cancelBoundaryContinuation();
       const next = nativeState.smartNext;
       nativeState.smartNext = null;
       nativeState.smartHistory = [...nativeState.smartHistory, clone(current)];
@@ -543,13 +772,17 @@ export const createNativeMusicMock = (initial = {}) => {
       return;
     }
     if (nativeState.currentIndex + 1 < nativeState.queue.length) {
+      cancelBoundaryContinuation();
       transitionToMain(nativeState.currentIndex + 1);
       nativeState.isPlaying = Boolean(nativeState.playWhenReady);
       return;
     }
+    if (nativeState.queueHasMore && ensureBoundaryContinuation()) return;
+    cancelBoundaryContinuation();
     if (
       nativeState.repeatMode === "queue" &&
       nativeState.queueRepeatAllowed &&
+      !nativeState.queueHasMore &&
       nativeState.queue.length > 0
     ) {
       transitionToMain(0);
@@ -559,6 +792,7 @@ export const createNativeMusicMock = (initial = {}) => {
     if (kind === "smart") {
       const next = nativeState.smartNext;
       if (nativeState.smartQueueEnabled && next) {
+        cancelBoundaryContinuation();
         nativeState.smartNext = null;
         nativeState.smartHistory = [
           ...nativeState.smartHistory,
@@ -569,23 +803,21 @@ export const createNativeMusicMock = (initial = {}) => {
         return;
       }
     }
-    if (kind === "playNext") {
-      // No further timeline item.
-      return;
-    }
   };
 
   const performPrevious = () => {
     if (!hasCurrent()) return;
     if (nativeState.repeatMode === "one") {
+      cancelBoundaryContinuation();
       nativeState.hasEnded = false;
-      nativeState.playWhenReady = true;
-      nativeState.isPlaying = true;
+      nativeState.isStopped = false;
       nativeState.positionMs = 0;
+      nativeState.isPlaying = Boolean(nativeState.playWhenReady);
       return;
     }
     const kind = nativeState.overrideKind;
     if (kind === "smart" && nativeState.smartHistory.length > 0) {
+      cancelBoundaryContinuation();
       const previous = nativeState.smartHistory[nativeState.smartHistory.length - 1];
       nativeState.smartHistory = nativeState.smartHistory.slice(0, -1);
       startOverride(previous, "smart");
@@ -593,6 +825,7 @@ export const createNativeMusicMock = (initial = {}) => {
       return;
     }
     if (kind === "playNext" && nativeState.smartHistory.length > 0) {
+      cancelBoundaryContinuation();
       const previous = nativeState.smartHistory[nativeState.smartHistory.length - 1];
       nativeState.smartHistory = nativeState.smartHistory.slice(0, -1);
       startOverride(previous, "smart");
@@ -605,12 +838,14 @@ export const createNativeMusicMock = (initial = {}) => {
         Math.min(nativeState.currentIndex, nativeState.queue.length - 1),
       );
       if (nativeState.queue.length > 0) {
+        cancelBoundaryContinuation();
         transitionToMain(anchor);
         nativeState.isPlaying = Boolean(nativeState.playWhenReady);
         return;
       }
     }
     if (nativeState.currentIndex > 0) {
+      cancelBoundaryContinuation();
       transitionToMain(nativeState.currentIndex - 1);
       nativeState.isPlaying = Boolean(nativeState.playWhenReady);
       return;
@@ -618,28 +853,38 @@ export const createNativeMusicMock = (initial = {}) => {
     if (
       nativeState.repeatMode === "queue" &&
       nativeState.queueRepeatAllowed &&
+      !nativeState.queueHasMore &&
       nativeState.queue.length > 0
     ) {
+      cancelBoundaryContinuation();
       transitionToMain(nativeState.queue.length - 1);
       nativeState.isPlaying = Boolean(nativeState.playWhenReady);
       return;
     }
+    cancelBoundaryContinuation();
     nativeState.hasEnded = false;
     nativeState.isStopped = false;
-    nativeState.playWhenReady = true;
-    nativeState.isPlaying = true;
+    nativeState.isPlaying = Boolean(nativeState.playWhenReady);
     nativeState.positionMs = 0;
   };
 
   const dispatchCommand = (action, payload = {}) => {
-    const item = normalizeNativeItem(payload.track || null);
+    const item = normalizeNativeItem(
+      payload.track || payload.item || payload.nextTrack || null,
+    );
     switch (action) {
       case COMMANDS.GET_STATE:
         break;
       case COMMANDS.SET_QUEUE: {
-        nativeState.queue = clone(payload.items || [])
+        const items = clone(payload.items || [])
           .map(normalizeNativeItem)
           .filter(Boolean);
+        if (items.length === 0) {
+          clearNativeState();
+          break;
+        }
+        cancelBoundaryContinuation();
+        nativeState.queue = items;
         const startIndex = Math.max(
           0,
           Math.min(
@@ -662,6 +907,7 @@ export const createNativeMusicMock = (initial = {}) => {
         nativeState.isStopped = !nativeState.current;
         nativeState.hasEnded = false;
         nativeState.positionMs = 0;
+        nativeState.error = null;
         if (payload.repeatMode) nativeState.repeatMode = payload.repeatMode;
         if ("queueRepeatAllowed" in payload) {
           nativeState.queueRepeatAllowed = Boolean(payload.queueRepeatAllowed);
@@ -669,21 +915,108 @@ export const createNativeMusicMock = (initial = {}) => {
         if ("smartQueueEnabled" in payload) {
           nativeState.smartQueueEnabled = Boolean(payload.smartQueueEnabled);
         }
-        if (payload.meta) {
-          nativeState.meta = {
-            playlistId: payload.meta.playlistId ?? null,
-            isRandomPlaylist: Boolean(payload.meta.isRandomPlaylist),
-            randomSeed: payload.meta.randomSeed ?? null,
-            isLocalPlaylist: Boolean(payload.meta.isLocalPlaylist),
-          };
+        nativeState.queueHasMore = Boolean(payload.queueHasMore);
+        nativeState.queuePagination = clone(payload.queuePagination ?? null);
+        nativeState.meta = payload.meta
+          ? {
+              playlistId: payload.meta.playlistId ?? null,
+              isRandomPlaylist: Boolean(payload.meta.isRandomPlaylist),
+              randomSeed: payload.meta.randomSeed ?? null,
+              isLocalPlaylist: Boolean(payload.meta.isLocalPlaylist),
+            }
+          : {
+              playlistId: null,
+              isRandomPlaylist: false,
+              randomSeed: null,
+              isLocalPlaylist: false,
+            };
+        break;
+      }
+      case COMMANDS.SET_QUEUE_PAGINATION: {
+        const requestedPlaylistId =
+          payload.playlistId == null ? "" : String(payload.playlistId).trim();
+        const currentPlaylistId =
+          nativeState.meta.playlistId == null
+            ? ""
+            : String(nativeState.meta.playlistId).trim();
+        if (requestedPlaylistId && requestedPlaylistId !== currentPlaylistId) {
+          throw new Error("Queue pagination playlist mismatch");
         }
-        nativeState.error = null;
+        if ("hasMore" in payload) {
+          nativeState.queueHasMore = Boolean(payload.hasMore);
+        }
+        if ("pagination" in payload) {
+          nativeState.queuePagination = clone(payload.pagination ?? null);
+        }
+        if (!nativeState.queueHasMore) {
+          cancelBoundaryContinuation();
+        } else if (
+          (nativeState.queueBoundaryState === "idle" ||
+            nativeState.queueBoundaryState === "failed") &&
+          nativeState.hasEnded &&
+          nativeState.playWhenReady
+        ) {
+          beginBoundaryContinuation(true);
+        }
+        break;
+      }
+      case COMMANDS.REPORT_QUEUE_CONTINUATION: {
+        const requestId = Number(payload.requestId);
+        if (
+          !Number.isFinite(requestId) ||
+          requestId !== nativeState.queueBoundaryRequestId ||
+          nativeState.queueBoundaryState !== "fetching"
+        ) {
+          throw new Error("Queue continuation report is stale");
+        }
+        if (payload.success) {
+          if ("queueHasMore" in payload) {
+            nativeState.queueHasMore = Boolean(payload.queueHasMore);
+          }
+          if ("queuePagination" in payload) {
+            nativeState.queuePagination = clone(
+              payload.queuePagination ?? null,
+            );
+          }
+          nativeState.queueBoundaryState = "idle";
+          nativeState.queueBoundaryAttempt = 0;
+          nativeState.queueBoundaryError = null;
+          nativeState.pendingBoundaryRetryDelayMs = null;
+          advanceAfterBoundarySuccess();
+        } else {
+          nativeState.queueBoundaryError = payload.error ?? null;
+          if (
+            nativeState.queueBoundaryAttempt <
+            nativeState.queueBoundaryMaxAttempts
+          ) {
+            nativeState.queueBoundaryState = "retrying";
+            nativeState.pendingBoundaryRetryDelayMs =
+              boundaryRetryDelays[
+                Math.min(
+                  Math.max(nativeState.queueBoundaryAttempt - 1, 0),
+                  boundaryRetryDelays.length - 1,
+                )
+              ];
+          } else {
+            nativeState.queueBoundaryState = "failed";
+            nativeState.pendingBoundaryRetryDelayMs = null;
+          }
+        }
         break;
       }
       case COMMANDS.APPEND_QUEUE: {
         const items = clone(payload.items || [])
           .map(normalizeNativeItem)
           .filter(Boolean);
+        const timelineCount =
+          nativeState.queue.length +
+          nativeState.playNext.length +
+          nativeState.smartHistory.length +
+          (nativeState.smartQueueEnabled && nativeState.smartNext ? 1 : 0) +
+          (nativeState.overrideKind && currentItem() ? 1 : 0);
+        if (items.length === 0 || timelineCount === 0) {
+          throw new Error("APPEND_QUEUE requires items and a playable timeline");
+        }
         nativeState.queue = [...nativeState.queue, ...items];
         break;
       }
@@ -692,7 +1025,9 @@ export const createNativeMusicMock = (initial = {}) => {
         const replacement = normalizeNativeItem(
           payload.item || payload.track || null,
         );
-        if (!id || !replacement) break;
+        if (!id || !replacement) {
+          throw new Error("REPLACE_ITEM invalid");
+        }
         const replace = (entry) => (entry?.id === id ? clone(replacement) : entry);
         nativeState.queue = nativeState.queue.map(replace);
         nativeState.playNext = nativeState.playNext.map(replace);
@@ -703,14 +1038,16 @@ export const createNativeMusicMock = (initial = {}) => {
       }
       case COMMANDS.PLAY_INDEX: {
         const index = Number(payload.index);
-        if (index >= 0 && index < nativeState.queue.length) {
-          nativeState.overrideKind = null;
-          nativeState.smartNext = null;
-          nativeState.smartHistory = [];
-          nativeState.hasEnded = false;
-          nativeState.isStopped = false;
-          transitionToMain(index, true);
+        if (!(index >= 0 && index < nativeState.queue.length)) {
+          throw new Error("PLAY_INDEX out of range");
         }
+        cancelBoundaryContinuation();
+        nativeState.overrideKind = null;
+        nativeState.smartNext = null;
+        nativeState.smartHistory = [];
+        nativeState.hasEnded = false;
+        nativeState.isStopped = false;
+        transitionToMain(index, true);
         break;
       }
       case COMMANDS.ADD_PLAY_NEXT: {
@@ -720,6 +1057,7 @@ export const createNativeMusicMock = (initial = {}) => {
           !nativeState.isStopped &&
           !nativeState.hasEnded;
         if (!active) {
+          cancelBoundaryContinuation();
           if (nativeState.queue.length === 0) {
             nativeState.queue = [];
             nativeState.currentIndex = -1;
@@ -756,14 +1094,21 @@ export const createNativeMusicMock = (initial = {}) => {
         break;
       }
       case COMMANDS.SET_SMART_NEXT: {
-        if (!nativeState.smartQueueEnabled) break;
+        if (!nativeState.smartQueueEnabled) {
+          throw new Error("Smart queue is disabled");
+        }
         const current = currentItem();
+        if (!current) {
+          throw new Error("SET_SMART_NEXT requires a current track");
+        }
         if (
           payload.forTrackId &&
-          String(payload.forTrackId) !== String(current?.id ?? "")
+          String(payload.forTrackId) !== String(current.id)
         ) {
-          break;
+          throw new Error("SET_SMART_NEXT is stale");
         }
+        nativeState.smartNext = null;
+        if (!item || item.id === current.id) break;
         nativeState.smartNext = item;
         break;
       }
@@ -783,18 +1128,12 @@ export const createNativeMusicMock = (initial = {}) => {
         break;
       }
       case COMMANDS.SET_QUEUE_LOOP_ALLOWED: {
-        nativeState.queueRepeatAllowed = Boolean(payload.allowed);
+        nativeState.queueRepeatAllowed =
+          payload.allowed == null ? true : Boolean(payload.allowed);
         break;
       }
       case COMMANDS.PLAY: {
-        if (!currentItem()) break;
-        if (nativeState.hasEnded) {
-          nativeState.hasEnded = false;
-          nativeState.positionMs = 0;
-        }
-        nativeState.playWhenReady = true;
-        nativeState.isPlaying = true;
-        nativeState.isStopped = false;
+        performPlay();
         break;
       }
       case COMMANDS.PAUSE: {
@@ -806,10 +1145,8 @@ export const createNativeMusicMock = (initial = {}) => {
         if (nativeState.playWhenReady && !nativeState.hasEnded) {
           nativeState.playWhenReady = false;
           nativeState.isPlaying = false;
-        } else if (currentItem()) {
-          nativeState.hasEnded = false;
-          nativeState.playWhenReady = true;
-          nativeState.isPlaying = true;
+        } else {
+          performPlay();
         }
         break;
       }
@@ -848,11 +1185,14 @@ export const createNativeMusicMock = (initial = {}) => {
         break;
       }
       case COMMANDS.REMOVE_QUEUE: {
-        const ids = new Set(
-          (payload.ids || []).map((value) => String(value)),
-        );
+        const rawIds = payload.ids || [];
+        if (rawIds.length === 0) {
+          throw new Error("REMOVE_QUEUE requires ids");
+        }
+        const ids = new Set(rawIds.map((value) => String(value)));
         const current = currentItem();
         const currentRemoved = Boolean(current && ids.has(current.id));
+        if (currentRemoved) cancelBoundaryContinuation();
         const oldQueue = nativeState.queue;
         const oldIndex = nativeState.currentIndex;
         const hadOverride = Boolean(nativeState.overrideKind);
@@ -947,10 +1287,10 @@ export const createNativeMusicMock = (initial = {}) => {
         break;
       }
       default:
-        break;
+        throw new Error(`Unsupported native command: ${action}`);
     }
     touch();
-    const snapshot = buildSnapshot();
+    const snapshot = buildSlimSnapshot();
     commands.push({ action, payload: clone(payload), snapshot });
     return snapshot;
   };
@@ -972,15 +1312,35 @@ export const createNativeMusicMock = (initial = {}) => {
   };
 
   const emitEnded = (patch = {}) => {
-    nativeState.hasEnded = true;
-    nativeState.isPlaying = false;
-    nativeState.playWhenReady = true;
+    applySnapshotPatch({
+      ...patch,
+      isPlaying: false,
+      playWhenReady: true,
+      hasEnded: true,
+    });
     nativeState.isStopped = false;
     nativeState.isBuffering = false;
-    nativeState.meta = nativeState.meta;
-    const emitted = emitSnapshot({ ...patch, isPlaying: false, hasEnded: true });
-    return emitted;
+    if (
+      nativeState.queueHasMore &&
+      nativeState.playWhenReady &&
+      nativeState.queueBoundaryState === "idle" &&
+      currentItem()
+    ) {
+      ensureBoundaryContinuation();
+    }
+    touch();
+    return emitState();
   };
+
+  const triggerContinuationRetry = () => {
+    if (!currentItem()) return null;
+    if (nativeState.queueBoundaryState !== "retrying") return null;
+    nativeState.pendingBoundaryRetryDelayMs = null;
+    beginBoundaryContinuation(false);
+    touch();
+    return emitState();
+  };
+
 
   const emitProgress = (progress = {}) => {
     const durationMs = currentDurationMs();
@@ -1012,6 +1372,38 @@ export const createNativeMusicMock = (initial = {}) => {
     return () => progressListeners.delete(listener);
   };
 
+  const buildTimelinePart = (kind, offset = 0, limit = 100) => {
+    const requestKind = String(kind || "queue");
+    const normalizedKind =
+      requestKind === "playNextQueue" || requestKind === "playNext"
+        ? "playNextQueue"
+        : requestKind === "smartHistory" || requestKind === "smart"
+          ? "smartHistory"
+          : "queue";
+    const source =
+      normalizedKind === "playNextQueue"
+        ? nativeState.playNext
+        : normalizedKind === "smartHistory"
+          ? nativeState.smartHistory
+          : nativeState.queue;
+    const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+    const requestedLimit = Math.floor(Number(limit) || 100);
+    const safeLimit = Math.max(1, Math.min(200, requestedLimit));
+    const items = clone(source.slice(safeOffset, safeOffset + safeLimit));
+    return {
+      kind: normalizedKind,
+      offset: safeOffset,
+      total: source.length,
+      items,
+    };
+  };
+
+  const getNativeTimelinePart = (kind, offset = 0, limit = 100) => {
+    const part = buildTimelinePart(kind, offset, limit);
+    timelinePartCalls.push({ kind, offset, limit, part });
+    return part;
+  };
+
   const nativeAudio = {
     musicCommands: COMMANDS,
     toNativeMusicItem: toNativeItem,
@@ -1021,6 +1413,10 @@ export const createNativeMusicMock = (initial = {}) => {
     connectNativeMusic: async () => true,
     sendNativeMusicCommand: async (action, payload = {}) =>
       dispatchCommand(action, payload),
+    getNativeTimelinePart: async (kind, offset = 0, limit = 100) => {
+      const read = () => getNativeTimelinePart(kind, offset, limit);
+      return timelinePartHook ? timelinePartHook(read, kind, offset, limit) : read();
+    },
     subscribeNativePlaybackState: (listener) => subscribe(listener),
     subscribeNativePlaybackProgress: (listener) =>
       subscribeProgress(listener),
@@ -1031,13 +1427,20 @@ export const createNativeMusicMock = (initial = {}) => {
   return {
     audioEngine: nativeAudio,
     commands,
+    timelinePartCalls,
     sendCommand,
     dispatchCommand,
-    snapshot: buildSnapshot,
+    snapshot: buildFullSnapshot,
     emitSnapshot,
     emitRawSnapshot,
     emitEnded,
     emitProgress,
+    triggerContinuationRetry,
+    pendingRetryDelayMs: () => nativeState.pendingBoundaryRetryDelayMs,
+    getTimelinePart: getNativeTimelinePart,
+    setTimelinePartHook: (hook) => {
+      timelinePartHook = typeof hook === "function" ? hook : null;
+    },
     subscribe,
     subscribeProgress,
     getState: () => nativeState,
@@ -1107,6 +1510,11 @@ export const createPlayerStoreHarness = async (options = {}) => {
       (async (id) => options.localInfo?.[id] || null),
     suggestedNextImpl:
       options.fetchSuggestedNext || (async () => []),
+    axiosGetImpl:
+      options.axiosGet ||
+      (async (url) => {
+        throw new Error(`Unexpected axios.get: ${url}`);
+      }),
     lyricsImpl: options.getLyricsForTrack || (async () => null),
     downloadingPlaylists: options.downloadingPlaylists || {},
     queryData: options.queryData || null,
@@ -1120,6 +1528,23 @@ export const createPlayerStoreHarness = async (options = {}) => {
     },
     saveLastPlaybackSession: (session) => {
       services.savedSessions.push(session);
+      services.storageValues.set(
+        "last_playback_session",
+        JSON.stringify(session),
+      );
+    },
+    getLastPlaybackSession: () => {
+      const raw = services.storageValues.get("last_playback_session");
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw);
+      } catch (_) {
+        return null;
+      }
+    },
+    clearLastPlaybackSession: () => {
+      services.clearedSessions = (services.clearedSessions || 0) + 1;
+      services.storageValues.delete("last_playback_session");
     },
     storage: {
       set: (key, value) => services.storageValues.set(key, value),
@@ -1153,6 +1578,13 @@ export const createPlayerStoreHarness = async (options = {}) => {
       services.lyricsCalls.push(args);
       return services.lyricsImpl(...args);
     },
+  };
+
+  const axiosStub = {
+    default: {
+      get: (...args) => services.axiosGetImpl(...args),
+    },
+    get: (...args) => services.axiosGetImpl(...args),
   };
 
   const queryClientStub = {
@@ -1198,6 +1630,7 @@ export const createPlayerStoreHarness = async (options = {}) => {
       "@store/appState.store.js": appStateStub,
       "@services/downloads/downloadService": downloadStub,
       "@services/lyricsService.js": lyricsStub,
+      "@services/axios": axiosStub,
       "@services/queryClient": queryClientStub,
       "../player/audioEngine.js": backend.audioEngine,
     },
@@ -1245,6 +1678,9 @@ export const createPlayerStoreHarness = async (options = {}) => {
     },
     setLyrics: (fn) => {
       services.lyricsImpl = fn;
+    },
+    setAxiosGet: (fn) => {
+      services.axiosGetImpl = fn;
     },
   };
   await flushAsync();

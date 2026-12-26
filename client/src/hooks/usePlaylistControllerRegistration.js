@@ -8,22 +8,26 @@ import { usePlayer } from "@store/player.js";
  */
 export const usePlaylistControllerRegistration = (
     playlistId,
-    { fetchNextPage, hasNextPage, isFetchingNextPage },
+    { fetchNextPage, hasNextPage, isFetchingNextPage, pagination = null },
 ) => {
     const controllerStateRef = useRef({
         fetchNextPage,
         hasNextPage,
         isFetchingNextPage,
+        pagination,
     });
     const controllerRef = useRef(null);
+    const paginationKey =
+        playlistId && pagination ? JSON.stringify(pagination) : "null";
 
     useEffect(() => {
         controllerStateRef.current = {
             fetchNextPage,
             hasNextPage,
             isFetchingNextPage,
+            pagination,
         };
-    }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
+    }, [fetchNextPage, hasNextPage, isFetchingNextPage, pagination]);
 
     useEffect(() => {
         if (!playlistId) {
@@ -36,6 +40,9 @@ export const usePlaylistControllerRegistration = (
             getHasNextPage: () => controllerStateRef.current.hasNextPage,
             getIsFetchingNextPage: () =>
                 controllerStateRef.current.isFetchingNextPage,
+            get pagination() {
+                return controllerStateRef.current.pagination;
+            },
         };
         controllerRef.current = controller;
         usePlayer.getState().setPlaylistController(playlistId, controller);
@@ -49,7 +56,14 @@ export const usePlaylistControllerRegistration = (
     }, [playlistId]);
 
     useEffect(() => {
+        if (!playlistId) return;
+        usePlayer
+            .getState()
+            .setQueuePagination?.(playlistId, pagination, hasNextPage);
+    }, [playlistId, hasNextPage, paginationKey]);
+
+    useEffect(() => {
         if (!playlistId || !controllerRef.current) return;
         usePlayer.getState().syncLoopMode?.(playlistId);
-    }, [playlistId, hasNextPage]);
+    }, [playlistId, hasNextPage, paginationKey]);
 };
