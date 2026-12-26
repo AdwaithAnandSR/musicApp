@@ -7,15 +7,21 @@ import {
   ScrollView,
   Modal,
   Pressable,
+  ActivityIndicator,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Entypo from "@react-native-vector-icons/entypo/static";
 import Ionicons from "@react-native-vector-icons/ionicons/static";
 import { router } from "expo-router";
+import * as Haptics from "expo-haptics";
 
 import { usePlayer } from "@store/player.js";
+import { useAppStatus } from "@store/appState.store.js";
 import queryClient from "@services/queryClient";
+import Toast from "@services/Toast.js";
+import { getTrackId } from "@services/trackColorsService.js";
 import addSongsToPlaylist from "@controllers/playlists/addSongsToPlaylist.js";
+import { triggerVideoDownload } from "@controllers/admin.js";
 import { filterAddablePlaylists } from "@utils/playlistUtils.js";
 import {
   NAVBAR_GAP,
@@ -38,6 +44,134 @@ const MenuItem = ({ label, icon, onPress }) => (
     <Text style={styles.menuText}>{label}</Text>
   </TouchableOpacity>
 );
+
+const requestedVideoSongIds = new Set();
+
+const GenerateVideoMenuItem = () => {
+  const isAdmin = useAppStatus((state) => state.user?.role === "admin");
+  const trackId = usePlayer((state) => getTrackId(state.currentTrack));
+  const ytId = usePlayer((state) => state.currentTrack?.ytId);
+  const hasVideo = usePlayer((state) => Boolean(state.currentTrack?.videoUrl));
+  const [requestState, setRequestState] = useState({
+    songId: null,
+    status: "idle",
+  });
+
+  if (!isAdmin || !trackId || hasVideo) return null;
+
+  const status =
+    requestState.songId === trackId
+      ? requestState.status
+      : requestedVideoSongIds.has(trackId)
+        ? "started"
+        : "idle";
+  const isBusy = status === "loading";
+  const isStarted = status === "started";
+  const activeAccent = "#22f97e";
+
+  const handlePress = async () => {
+    if (isBusy) return;
+    if (isStarted) {
+      Toast.show("Video generation already started", "info");
+      return;
+    }
+
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch {}
+
+    setRequestState({ songId: trackId, status: "loading" });
+    try {
+      const res = await triggerVideoDownload({ songId: trackId, ytId });
+      requestedVideoSongIds.add(trackId);
+      setRequestState({ songId: trackId, status: "started" });
+      Toast.show(res?.message || "Video generation started", "success");
+    } catch (error) {
+      const statusCode = error?.response?.status;
+      const data = error?.response?.data;
+      const msg = data?.message || "Failed to start video generation";
+
+      if (statusCode === 409 && data?.alreadyInProgress) {
+        requestedVideoSongIds.add(trackId);
+        setRequestState({ songId: trackId, status: "started" });
+        Toast.show(msg, "info");
+      } else if (statusCode === 409 && data?.alreadyExists) {
+        if (data?.videoUrl) {
+          usePlayer.setState((state) => {
+            const curId = getTrackId(state.currentTrack);
+            const newQueue = state.queue.map((m) =>
+              getTrackId(m) === trackId
+                ? {
+                    ...m,
+                    videoUrl: data.videoUrl,
+                    cloudVideoUrl: m.cloudVideoUrl || data.videoUrl,
+                  }
+                : m,
+            );
+            const newCurrentTrack =
+              curId === trackId
+                ? {
+                    ...state.currentTrack,
+                    videoUrl: data.videoUrl,
+                    cloudVideoUrl:
+                      state.currentTrack.cloudVideoUrl || data.videoUrl,
+                  }
+                : state.currentTrack;
+            return {
+              queue: newQueue,
+              currentTrack: newCurrentTrack,
+            };
+          });
+        }
+        setRequestState({ songId: trackId, status: "idle" });
+        Toast.show(msg, "info");
+      } else {
+        setRequestState({ songId: trackId, status: "idle" });
+        Toast.show(msg, "error");
+      }
+    }
+  };
+
+  return (
+    <TouchableOpacity
+      onPress={handlePress}
+      disabled={isBusy}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={
+        isStarted ? "Video generation in progress" : "Generate background video"
+      }
+      accessibilityState={{ busy: isBusy, disabled: isBusy }}
+      style={styles.menuItem}
+    >
+      {isBusy ? (
+        <ActivityIndicator
+          size="small"
+          color={activeAccent}
+          style={styles.menuSpinner}
+        />
+      ) : (
+        <Ionicons
+          name={isStarted ? "hourglass-outline" : "videocam-outline"}
+          size={18}
+          color={isStarted ? activeAccent : "white"}
+        />
+      )}
+      <Text
+        style={[
+          styles.menuText,
+          (isBusy || isStarted) && styles.menuTextActive,
+        ]}
+      >
+        {isBusy
+          ? "Generating video…"
+          : isStarted
+            ? "Video generation started"
+            : "Generate Video"}
+      </Text>
+    </TouchableOpacity>
+  );
+};
 
 const NavBar = () => {
   const insets = useSafeAreaInsets();
@@ -151,6 +285,7 @@ const NavBar = () => {
                   icon={<Entypo name="plus" size={18} color="white" />}
                   onPress={() => setShowPlaylist(true)}
                 />
+                <GenerateVideoMenuItem />
               </>
             )}
           </Pressable>
@@ -244,6 +379,13 @@ const styles = StyleSheet.create({
     color: "white",
     fontWeight: "bold",
     fontSize: 14,
+  },
+  menuTextActive: {
+    color: "#22f97e",
+  },
+  menuSpinner: {
+    width: 18,
+    height: 18,
   },
 });
 
