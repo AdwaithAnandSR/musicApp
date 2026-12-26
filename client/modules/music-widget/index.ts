@@ -39,7 +39,21 @@ export type MusicWidgetInstanceConfig = {
   scrimPercent?: number;
 };
 
-export type MusicWidgetKind = "HERO" | "COMPACT" | "LYRICS";
+export type MusicWidgetPlayerState = {
+  view: "controls" | "playlists" | "songs";
+  isRandomOn: boolean;
+  isTimerOn: boolean;
+  timerLabel: string;
+  timerEndMs?: number;
+  playlists: { id: string; name: string }[];
+  selectedPlaylistName: string;
+  songs: { id: string; title: string }[];
+  hasMoreSongs: boolean;
+  isLoadingMore: boolean;
+  isLoadingInitial: boolean;
+};
+
+export type MusicWidgetKind = "HERO" | "COMPACT" | "LYRICS" | "PLAYER";
 
 export type MusicWidgetInfo = {
   id: number;
@@ -52,6 +66,7 @@ type MusicWidgetNative = {
   ping(): string;
   setState(json: string): boolean;
   setQueue(json: string): boolean;
+  setWidgetPlayer(json: string): boolean;
   setLyrics(json: string): boolean;
   clear(): boolean;
   setConfig(json: string): boolean;
@@ -79,6 +94,16 @@ export function setWidgetQueue(items: MusicWidgetQueueItem[]): boolean {
   if (!native) return false;
   try {
     return native.setQueue(JSON.stringify(items));
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Pushes quick-action and playlist/song browser state to the Music Player widget. */
+export function setWidgetPlayer(payload: MusicWidgetPlayerState): boolean {
+  if (!native) return false;
+  try {
+    return native.setWidgetPlayer(JSON.stringify(payload));
   } catch (e) {
     return false;
   }

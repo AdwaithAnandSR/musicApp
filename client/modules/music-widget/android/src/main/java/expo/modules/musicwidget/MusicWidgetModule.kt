@@ -44,6 +44,18 @@ class MusicWidgetModule : Module() {
       }
     }
 
+    // Takes the Music Player widget UI state as JSON (see PlayerWidgetState).
+    Function("setWidgetPlayer") { json: String ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        false
+      } else {
+        PlayerWidgetStore.set(context, PlayerWidgetState.fromJson(json))
+        WidgetUpdater.updateAll(context, "playerWidget")
+        true
+      }
+    }
+
     // Takes the current track's lyrics as JSON (see LyricsStore.parse).
     Function("setLyrics") { json: String ->
       val context = appContext.reactContext?.applicationContext

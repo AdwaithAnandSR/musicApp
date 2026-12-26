@@ -37,6 +37,23 @@
     </receiver>
 
     <receiver
+      android:name="expo.modules.musicwidget.PlayerWidgetProvider"
+      android:exported="false"
+      android:label="@string/mw_player_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/mw_player_info" />
+    </receiver>
+
+    <service
+      android:name="expo.modules.musicwidget.PlayerWidgetRemoteViewsService"
+      android:exported="false"
+      android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+    <receiver
       android:name="expo.modules.musicwidget.WidgetSyncReceiver"
       android:exported="false">
       <intent-filter>

@@ -1,9 +1,5 @@
 import 'expo-router/entry';
 import { AppRegistry } from 'react-native';
-import { registerWidgetTaskHandler } from 'react-native-android-widget';
-import { widgetTaskHandler } from './src/widgets/widgetTaskHandler';
-
-registerWidgetTaskHandler(widgetTaskHandler);
 
 const WIDGET_RESUME_ACTION_MAP = {
   TOGGLE: 'play_pause',
@@ -11,6 +7,22 @@ const WIDGET_RESUME_ACTION_MAP = {
   NEXT: 'next',
   PREVIOUS: 'prev',
 };
+
+const WIDGET_DIRECT_ACTIONS = new Set([
+  'play_pause',
+  'next',
+  'prev',
+  'open_app',
+  'download',
+  'fav',
+  'random',
+  'timer',
+  'exit_to_controls',
+  'back_to_playlists',
+  'load_more_songs',
+  'select_playlist',
+  'play_song',
+]);
 
 AppRegistry.registerHeadlessTask('MusicWidgetResume', () => async (data) => {
   const rawAction = String(data?.action || '').trim();
@@ -37,8 +49,30 @@ AppRegistry.registerHeadlessTask('MusicWidgetResume', () => async (data) => {
   const normalizedAction = rawAction.startsWith('expo.modules.music.')
     ? rawAction.slice('expo.modules.music.'.length)
     : rawAction;
-  const target = WIDGET_RESUME_ACTION_MAP[normalizedAction.toUpperCase()];
+  const upperAction = normalizedAction.toUpperCase();
+  const lowerAction = normalizedAction.toLowerCase();
+  const target =
+    WIDGET_RESUME_ACTION_MAP[upperAction] ||
+    (WIDGET_DIRECT_ACTIONS.has(lowerAction) ? lowerAction : null);
   if (!target) return;
+
+  const rawWidgetData = data?.widgetData;
+  let payload = null;
+  if (typeof rawWidgetData === 'string' && rawWidgetData.trim()) {
+    try {
+      payload = JSON.parse(rawWidgetData);
+    } catch (_) {}
+  } else if (rawWidgetData && typeof rawWidgetData === 'object') {
+    payload = rawWidgetData;
+  }
+  if (payload && typeof payload === 'object') {
+    if (payload.playlistId != null) {
+      data.playlistId = String(payload.playlistId);
+    }
+    if (payload.songId != null) {
+      data.songId = String(payload.songId);
+    }
+  }
 
   try {
     const { handleWidgetAction } = require('./src/services/widgetService.js');

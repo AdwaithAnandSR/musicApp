@@ -1368,6 +1368,7 @@ class MusicPlaybackService : MediaLibraryService() {
         put("queueBoundaryState", "idle")
         put("queueBoundaryAttempt", 0)
         put("queueBoundaryMaxAttempts", MAX_BOUNDARY_ATTEMPTS)
+        put("timerEndMs", 0L)
       }
       sendWidgetBroadcast(WIDGET_STATE_ACTION, WIDGET_STATE_EXTRA, empty.toString())
     } catch (_: Exception) {
@@ -1406,6 +1407,7 @@ class MusicPlaybackService : MediaLibraryService() {
       out.put("positionMs", 0L)
       out.put("updatedAtMs", 0L)
     }
+    out.put("timerEndMs", snapshot.optLong("timerEndMs", 0L))
     out.put("queueBoundaryState", snapshot.optString("queueBoundaryState", "idle"))
     out.put("queueBoundaryAttempt", snapshot.optInt("queueBoundaryAttempt", 0))
     out.put("queueBoundaryMaxAttempts", snapshot.optInt("queueBoundaryMaxAttempts", MAX_BOUNDARY_ATTEMPTS))

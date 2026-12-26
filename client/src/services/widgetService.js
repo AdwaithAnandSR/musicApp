@@ -1,20 +1,11 @@
 "use no memo";
-import React from "react";
 import { Platform } from "react-native";
-import { File } from "expo-file-system";
-import { requestWidgetUpdate } from "react-native-android-widget";
-import { MusicWidget } from "@/widgets/MusicWidget";
 import { usePlayer } from "@store/player";
-import { isDarkColor, makeLightColor } from "./colors";
 import { storage } from "./storage";
 
 const WIDGET_UI_STATE_KEY = "widget_ui_state";
 const MAX_PERSISTED_ITEMS = 50;
-const MAX_ARTWORK_BYTES = 200 * 1024;
-const MAX_BASE64_LENGTH = 280000;
 
-let lastUpdatedArtworkSource = null;
-let cachedArtworkUri = "";
 let widgetViewMode = "controls"; // "controls" | "playlists" | "songs"
 let selectedPlaylist = null;
 let allLoadedSongs = [];
@@ -149,10 +140,12 @@ function getTimerSnapshotData() {
   const timer = player?.timer;
   if (timer != null && timer > Date.now()) {
     const storedLabel = storage.getString("widget_timer_label");
+    const timerEndMs = Number(timer);
     if (storedLabel) {
       return {
         isTimerOn: true,
         timerLabel: storedLabel,
+        timerEndMs,
       };
     }
     const remainingMs = timer - Date.now();
@@ -165,111 +158,18 @@ function getTimerSnapshotData() {
     return {
       isTimerOn: true,
       timerLabel: label,
+      timerEndMs,
     };
   }
   return {
     isTimerOn: false,
     timerLabel: "",
+    timerEndMs: 0,
   };
 }
 
 /**
- * Resolves track artwork into a valid ImageWidgetSource (http/https/data:image)
- * without returning unsupported file:// URIs.
- */
-async function resolveWidgetArtwork(rawArtwork) {
-  if (!rawArtwork || Platform.OS === "web") {
-    return "";
-  }
-
-  if (rawArtwork === lastUpdatedArtworkSource && cachedArtworkUri !== null) {
-    return cachedArtworkUri;
-  }
-
-  if (rawArtwork.startsWith("http://") || rawArtwork.startsWith("https://")) {
-    lastUpdatedArtworkSource = rawArtwork;
-    cachedArtworkUri = rawArtwork;
-    return rawArtwork;
-  }
-
-  if (rawArtwork.startsWith("data:image")) {
-    const valid = rawArtwork.length <= MAX_BASE64_LENGTH ? rawArtwork : "";
-    lastUpdatedArtworkSource = rawArtwork;
-    cachedArtworkUri = valid;
-    return valid;
-  }
-
-  if (rawArtwork.startsWith("file://")) {
-    try {
-      const file = new File(rawArtwork);
-      if (!file.exists) {
-        return "";
-      }
-      if (file.size && file.size > MAX_ARTWORK_BYTES) {
-        lastUpdatedArtworkSource = rawArtwork;
-        cachedArtworkUri = "";
-        return "";
-      }
-      const base64 = await file.base64();
-      if (!base64 || base64.length > MAX_BASE64_LENGTH) {
-        lastUpdatedArtworkSource = rawArtwork;
-        cachedArtworkUri = "";
-        return "";
-      }
-      const ext = (file.extension || "").toLowerCase();
-      const mime =
-        ext === ".png"
-          ? "image/png"
-          : ext === ".webp"
-            ? "image/webp"
-            : "image/jpeg";
-      const dataUri = `data:${mime};base64,${base64}`;
-      lastUpdatedArtworkSource = rawArtwork;
-      cachedArtworkUri = dataUri;
-      return dataUri;
-    } catch (error) {
-      console.warn("Failed to encode local widget artwork:", error);
-      return "";
-    }
-  }
-
-  return "";
-}
-
-/**
- * Picks an accent color extracted from album art that contrasts sharply
- * with cardBg and is guaranteed never to melt into the background.
- */
-function getContrastingActiveColor(track, cardBg, isDark = true) {
-  const colors = track?.colors;
-  if (colors) {
-    const bgIsDark = cardBg ? isDarkColor(cardBg) : isDark;
-    if (bgIsDark) {
-      if (colors.lightVibrant && !isDarkColor(colors.lightVibrant)) {
-        return colors.lightVibrant;
-      }
-      if (colors.vibrant) {
-        return isDarkColor(colors.vibrant)
-          ? makeLightColor(colors.vibrant, 0.6)
-          : colors.vibrant;
-      }
-      if (colors.dominant && !isDarkColor(colors.dominant)) {
-        return colors.dominant;
-      }
-    } else {
-      if (colors.darkVibrant && isDarkColor(colors.darkVibrant)) {
-        return colors.darkVibrant;
-      }
-      if (colors.vibrant && isDarkColor(colors.vibrant)) {
-        return colors.vibrant;
-      }
-    }
-  }
-  return isDark ? "#38BDF8" : "#0284C7";
-}
-
-/**
- * Builds the complete props object needed to render the MusicWidget.
+ * Builds the widget state payload used by the native Music Player widget.
  */
 export async function getCurrentWidgetProps() {
   hydrateWidgetUiState();
@@ -307,13 +207,6 @@ export async function getCurrentWidgetProps() {
   const title = track.title || "Unknown title";
   const artist =
     track.artist?.split?.(",")?.[0] || track.artist || "Unknown artist";
-  const rawArtwork = track.cover || track.artwork || null;
-  const artworkUri = await resolveWidgetArtwork(rawArtwork);
-  const trackBg =
-    track.colors?.darkVibrant ||
-    track.colors?.dominant ||
-    track.colors?.average;
-  const randomActiveColor = getContrastingActiveColor(track, trackBg, true);
   const currentPlayingId = track?._id || track?.id || null;
   const songsData = getSongsSnapshotData(currentPlayingId);
   const timerData = getTimerSnapshotData();
@@ -322,15 +215,58 @@ export async function getCurrentWidgetProps() {
     title,
     artist,
     isPlaying: Boolean(isPlaying),
-    artworkUri,
-    trackBg,
+    artworkUri: "",
+    trackBg: null,
     widgetView: widgetViewMode,
     downloadedPlaylists: currentDownloadedPlaylists,
     isRandomOn: isWidgetRandomOn,
-    randomActiveColor,
+    randomActiveColor: "#38BDF8",
     ...songsData,
     ...timerData,
   };
+}
+
+function pushPlayerWidgetSnapshot(widgetProps) {
+  try {
+    const widgetModule = require("../../modules/music-widget");
+    if (typeof widgetModule?.setWidgetPlayer !== "function") return;
+    const playlists = Array.isArray(widgetProps.downloadedPlaylists)
+      ? widgetProps.downloadedPlaylists
+          .map((playlist) => ({
+            id: String(playlist.id ?? playlist._id ?? ""),
+            name: playlist.name || "Untitled Playlist",
+          }))
+          .filter((playlist) => playlist.id)
+      : [];
+    const songs = Array.isArray(widgetProps.downloadedSongs)
+      ? widgetProps.downloadedSongs
+          .map((song) => ({
+            id: String(song.id ?? song._id ?? ""),
+            title: song.title || "Untitled Track",
+          }))
+          .filter((song) => song.id)
+      : [];
+    widgetModule.setWidgetPlayer({
+      view:
+        widgetProps.widgetView === "playlists" ||
+        widgetProps.widgetView === "songs"
+          ? widgetProps.widgetView
+          : "controls",
+      isRandomOn: Boolean(widgetProps.isRandomOn),
+      isTimerOn: Boolean(widgetProps.isTimerOn),
+      timerLabel: widgetProps.timerLabel || "",
+      timerEndMs:
+        Number(widgetProps.timerEndMs) > 0 ? Number(widgetProps.timerEndMs) : 0,
+      playlists,
+      selectedPlaylistName: widgetProps.selectedPlaylistName || "Songs",
+      songs,
+      hasMoreSongs: Boolean(widgetProps.hasMoreSongs),
+      isLoadingMore: Boolean(widgetProps.isLoadingMore),
+      isLoadingInitial: Boolean(widgetProps.isLoadingInitial),
+    });
+  } catch (error) {
+    console.warn("Failed to push player widget state:", error);
+  }
 }
 
 /**
@@ -349,16 +285,7 @@ export async function refreshWidgetFromStorage() {
     } catch (_) {}
 
     const widgetProps = await getCurrentWidgetProps();
-    await requestWidgetUpdate({
-      widgetName: "Music",
-      renderWidget: ({ width, height }) => (
-        <MusicWidget
-          {...widgetProps}
-          widgetWidth={width}
-          widgetHeight={height}
-        />
-      ),
-    });
+    pushPlayerWidgetSnapshot(widgetProps);
   } catch (err) {
     console.error("Error refreshing widget from storage:", err);
   }
@@ -403,17 +330,7 @@ export async function updateMusicWidgetSnapshot(
     }
 
     const widgetProps = await getCurrentWidgetProps();
-
-    await requestWidgetUpdate({
-      widgetName: "Music",
-      renderWidget: ({ width, height }) => (
-        <MusicWidget
-          {...widgetProps}
-          widgetWidth={width}
-          widgetHeight={height}
-        />
-      ),
-    });
+    pushPlayerWidgetSnapshot(widgetProps);
   } catch (err) {
     console.error("Error updating music widget snapshot:", err);
   }
@@ -1259,7 +1176,7 @@ export async function handleWidgetAction(target, data, options = {}) {
       }
       break;
     case "open_app":
-      // clickAction="OPEN_APP" is handled natively by react-native-android-widget
+      // Opening the app is handled natively by the widget click intent
       break;
     case "fav":
       try {

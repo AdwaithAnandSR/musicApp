@@ -20,6 +20,7 @@ object UpdatePolicy {
     if (old.queueBoundaryState != incoming.queueBoundaryState) return false
     if (old.queueBoundaryAttempt != incoming.queueBoundaryAttempt) return false
     if (old.queueBoundaryMaxAttempts != incoming.queueBoundaryMaxAttempts) return false
+    if (old.timerEndMs != incoming.timerEndMs) return false
     // JS and the native player round durations differently, so allow a small gap.
     if (absDiff(old.durationMs, incoming.durationMs) > DURATION_TOLERANCE_MS) return false
     if (PlaybackMath.isStale(old.updatedAtMs, bootTimeMs)) return false

@@ -17,8 +17,14 @@ object WidgetUpdater {
   /** What was last sent to each widget, so identical renders are skipped (less flicker). */
   private val lastSignature = ConcurrentHashMap<Int, String>()
 
+  /** Last data revision sent to the Music Player widget's playlist/song ListView. */
+  private val lastListSignature = ConcurrentHashMap<Int, String>()
+
   fun forget(ids: IntArray) {
-    for (id in ids) lastSignature.remove(id)
+    for (id in ids) {
+      lastSignature.remove(id)
+      lastListSignature.remove(id)
+    }
     WidgetLayouts.forget(ids)
   }
 
@@ -84,7 +90,7 @@ object WidgetUpdater {
         state.artwork, art != null, state.isPlaying, stale, state.durationMs,
         state.positionMs, state.updatedAtMs, state.queueBoundaryState,
         state.queueBoundaryAttempt, state.queueBoundaryMaxAttempts, scrim,
-        LyricsStore.version()
+        state.timerEndMs, PlayerWidgetStore.version(), LyricsStore.version()
       ).joinToString("|")
       if (!force && lastSignature[target.id] == signature) continue
       val sizeClass = SizeClassifier.classify(width, height)
@@ -92,6 +98,15 @@ object WidgetUpdater {
         target.id,
         WidgetRenderer.build(app, target.id, target.kind, layout, sizeClass, state, art)
       )
+      if (target.kind == WidgetKind.PLAYER && layout == R.layout.mw_player) {
+        val listSignature = "${state.trackId}|${PlayerWidgetStore.version()}"
+        if (lastListSignature[target.id] != listSignature) {
+          manager.notifyAppWidgetViewDataChanged(target.id, R.id.mw_player_list)
+          lastListSignature[target.id] = listSignature
+        }
+      } else if (target.kind == WidgetKind.PLAYER) {
+        lastListSignature.remove(target.id)
+      }
       lastSignature[target.id] = signature
       WidgetLayouts.remember(target.id, layout)
       Log.d(TAG, "render id=${target.id} kind=${target.kind} reason=$reason hasTrack=${state.hasTrack} playing=${state.isPlaying} art=${art != null}")

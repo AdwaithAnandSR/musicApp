@@ -25,4 +25,11 @@ object SizeClassifier {
 
   /** The Compact widget shows its one-row layout from this width up. */
   fun compactUsesRow(widthDp: Int): Boolean = widthDp <= 0 || widthDp >= WIDE_MIN_WIDTH_DP
+
+  /** The Music Player widget matches the legacy breakpoint for its compact layout. */
+  fun playerUsesCompact(widthDp: Int, heightDp: Int): Boolean {
+    if (widthDp > 0 && widthDp < 280) return true
+    if (heightDp > 0 && heightDp < 120) return true
+    return false
+  }
 }

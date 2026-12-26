@@ -1,0 +1,297 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/mw_bg_card"
+    android:clipToOutline="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1.15"
+            android:gravity="center_vertical"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/mw_thumb"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="10dp"
+                    android:contentDescription="@null"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/mw_thumb_placeholder" />
+
+                <LinearLayout
+                    android:id="@+id/mw_text"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/mw_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="@string/mw_default_title"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/mw_artist"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="@string/mw_default_artist"
+                        android:textColor="#FFA1A1AA"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/mw_prev"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:background="@drawable/mw_btn_ripple"
+                    android:contentDescription="@string/mw_cd_prev"
+                    android:padding="3dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/mw_ic_prev" />
+
+                <ImageButton
+                    android:id="@+id/mw_play"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/mw_btn_play_bg"
+                    android:contentDescription="@string/mw_cd_play"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/mw_ic_play"
+                    android:tint="#FF18181B" />
+
+                <ImageButton
+                    android:id="@+id/mw_next"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:background="@drawable/mw_btn_ripple"
+                    android:contentDescription="@string/mw_cd_next"
+                    android:padding="3dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/mw_ic_next" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/mw_player_right"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/mw_player_actions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <ImageButton
+                        android:id="@+id/mw_action_download"
+                        android:layout_width="46dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/mw_action_bg"
+                        android:contentDescription="@string/mw_cd_download"
+                        android:padding="12dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/mw_ic_download" />
+
+                    <ImageButton
+                        android:id="@+id/mw_action_fav"
+                        android:layout_width="46dp"
+                        android:layout_height="44dp"
+                        android:background="@drawable/mw_action_bg"
+                        android:contentDescription="@string/mw_cd_fav"
+                        android:padding="12dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/mw_ic_fav" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <ImageButton
+                        android:id="@+id/mw_action_random"
+                        android:layout_width="46dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/mw_action_bg"
+                        android:contentDescription="@string/mw_cd_random"
+                        android:padding="12dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/mw_ic_shuffle" />
+
+                    <LinearLayout
+                        android:id="@+id/mw_action_timer"
+                        android:layout_width="46dp"
+                        android:layout_height="44dp"
+                        android:background="@drawable/mw_action_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/mw_timer_label"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:textColor="#FF38BDF8"
+                            android:textSize="8sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
+                        <ImageView
+                            android:id="@+id/mw_timer_icon"
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:contentDescription="@string/mw_cd_timer"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/mw_ic_timer" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/mw_player_browsing"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageButton
+                        android:id="@+id/mw_player_back"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:background="@drawable/mw_action_circle_bg"
+                        android:contentDescription="@string/mw_cd_back"
+                        android:padding="4dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/mw_ic_back"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/mw_player_list_title"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="@string/mw_player_playlists_title"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <ImageButton
+                        android:id="@+id/mw_player_exit"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_marginStart="4dp"
+                        android:background="@drawable/mw_action_circle_bg"
+                        android:contentDescription="@string/mw_cd_close"
+                        android:padding="4dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/mw_ic_close" />
+                </LinearLayout>
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+
+                    <ListView
+                        android:id="@+id/mw_player_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:divider="@android:color/transparent"
+                        android:dividerHeight="3dp"
+                        android:listSelector="@android:color/transparent"
+                        android:scrollbars="none" />
+
+                    <TextView
+                        android:id="@+id/mw_player_empty"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:text="@string/mw_player_no_downloads"
+                        android:textColor="#FFA1A1AA"
+                        android:textSize="10sp"
+                        android:visibility="gone" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/mw_player_load_more"
+                    android:layout_width="match_parent"
+                    android:layout_height="24dp"
+                    android:layout_marginTop="2dp"
+                    android:background="@drawable/mw_player_footer_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="@string/mw_player_load_more"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="9sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

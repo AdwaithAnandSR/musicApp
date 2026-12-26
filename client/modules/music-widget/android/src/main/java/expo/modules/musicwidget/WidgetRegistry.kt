@@ -10,6 +10,7 @@ object WidgetRegistry {
     WidgetKind.HERO -> HeroWidgetProvider::class.java
     WidgetKind.COMPACT -> CompactWidgetProvider::class.java
     WidgetKind.LYRICS -> LyricsWidgetProvider::class.java
+    WidgetKind.PLAYER -> PlayerWidgetProvider::class.java
   }
 
   fun targets(context: Context, manager: AppWidgetManager): List<WidgetTarget> {

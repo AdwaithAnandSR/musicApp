@@ -20,6 +20,9 @@ object WidgetLayouts {
     WidgetKind.COMPACT ->
       if (SizeClassifier.compactUsesRow(widthDp)) R.layout.mw_compact else R.layout.mw_compact_small
     WidgetKind.LYRICS -> lyricsLayout(SizeClassifier.classify(widthDp, heightDp))
+    WidgetKind.PLAYER ->
+      if (SizeClassifier.playerUsesCompact(widthDp, heightDp)) R.layout.mw_player_compact
+      else R.layout.mw_player
   }
 
   private fun lyricsLayout(sizeClass: SizeClass): Int = when (sizeClass) {
@@ -42,7 +45,9 @@ object WidgetLayouts {
       layout != R.layout.mw_compact_small &&
       layout != R.layout.mw_lyrics_tiny &&
       layout != R.layout.mw_lyrics_small &&
-      layout != R.layout.mw_lyrics_wide
+      layout != R.layout.mw_lyrics_wide &&
+      layout != R.layout.mw_player &&
+      layout != R.layout.mw_player_compact
 
   fun isLyrics(layout: Int): Boolean =
     layout == R.layout.mw_lyrics ||

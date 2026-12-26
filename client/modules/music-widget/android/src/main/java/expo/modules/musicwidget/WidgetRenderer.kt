@@ -1,6 +1,7 @@
 package expo.modules.musicwidget
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.TypedValue
@@ -13,6 +14,8 @@ import kotlin.math.roundToInt
 object WidgetRenderer {
   private const val THUMB_PX = 192
   private const val THUMB_RADIUS_PX = 36f
+  private const val COLOR_MUTED = 0xFFA1A1AA.toInt()
+  private const val COLOR_ACCENT = 0xFF38BDF8.toInt()
 
   @Volatile private var lumBitmap: Bitmap? = null
   @Volatile private var lumValue: Double = 0.0
@@ -40,7 +43,12 @@ object WidgetRenderer {
     val playing = state.hasTrack && state.isPlaying && !stale
     val position = PlaybackMath.currentPositionMs(playing, state.positionMs, state.durationMs, state.updatedAtMs, now)
 
-    bindText(context, views, state)
+    bindText(
+      context,
+      views,
+      state,
+      if (kind == WidgetKind.PLAYER) R.string.mw_player_default_title else R.string.mw_default_title
+    )
     bindPlayButton(context, views, playing)
     views.setProgressBar(
       R.id.mw_progress,
@@ -57,18 +65,24 @@ object WidgetRenderer {
       }
       WidgetKind.COMPACT -> bindCompactArt(views, art)
       WidgetKind.LYRICS -> bindLyrics(context, id, views, sizeClass, state, art, position)
+      WidgetKind.PLAYER -> bindPlayer(context, views, layout, state, art)
     }
 
     bindClicks(context, views)
     return views
   }
 
-  private fun bindText(context: Context, views: RemoteViews, state: WidgetState) {
+  private fun bindText(
+    context: Context,
+    views: RemoteViews,
+    state: WidgetState,
+    emptyTitleRes: Int = R.string.mw_default_title
+  ) {
     if (state.hasTrack) {
       views.setTextViewText(R.id.mw_title, state.title.ifEmpty { context.getString(R.string.mw_unknown_title) })
       views.setTextViewText(R.id.mw_artist, state.artist.ifEmpty { context.getString(R.string.mw_unknown_artist) })
     } else {
-      views.setTextViewText(R.id.mw_title, context.getString(R.string.mw_default_title))
+      views.setTextViewText(R.id.mw_title, context.getString(emptyTitleRes))
       views.setTextViewText(R.id.mw_artist, context.getString(R.string.mw_default_artist))
     }
   }
@@ -131,6 +145,163 @@ object WidgetRenderer {
     } else {
       views.setImageViewResource(R.id.mw_thumb, R.drawable.mw_thumb_placeholder)
     }
+  }
+
+  private fun bindPlayer(
+    context: Context,
+    views: RemoteViews,
+    layout: Int,
+    state: WidgetState,
+    art: Bitmap?
+  ) {
+    bindLyricsThumb(views, art)
+    if (layout == R.layout.mw_player_compact) return
+    val ui = PlayerWidgetStore.read(context)
+    bindPlayerActions(views, ui, state)
+    bindPlayerBrowser(context, views, ui)
+    bindPlayerPanelClicks(context, views)
+  }
+
+  private fun bindPlayerActions(
+    views: RemoteViews,
+    ui: PlayerWidgetState,
+    state: WidgetState
+  ) {
+    views.setInt(
+      R.id.mw_action_random,
+      "setBackgroundResource",
+      if (ui.isRandomOn) R.drawable.mw_action_bg_active else R.drawable.mw_action_bg
+    )
+    views.setImageViewResource(
+      R.id.mw_action_random,
+      if (ui.isRandomOn) R.drawable.mw_ic_shuffle_active else R.drawable.mw_ic_shuffle
+    )
+    val now = System.currentTimeMillis()
+    val timerEnd = when {
+      ui.timerEndMs > 0L -> ui.timerEndMs
+      state.timerEndMs > 0L -> state.timerEndMs
+      else -> 0L
+    }
+    val timerActive = if (timerEnd > 0L) timerEnd > now else ui.isTimerOn
+    views.setInt(
+      R.id.mw_action_timer,
+      "setBackgroundResource",
+      if (timerActive) R.drawable.mw_action_bg_active else R.drawable.mw_action_bg
+    )
+    views.setImageViewResource(
+      R.id.mw_timer_icon,
+      if (timerActive) R.drawable.mw_ic_timer_active else R.drawable.mw_ic_timer
+    )
+    val timerLabel = ui.timerLabel.ifEmpty {
+      if (timerActive && timerEnd > now) timerLabelFor(timerEnd - now) else ""
+    }
+    if (timerActive && timerLabel.isNotEmpty()) {
+      views.setTextViewText(R.id.mw_timer_label, timerLabel)
+      views.setViewVisibility(R.id.mw_timer_label, View.VISIBLE)
+    } else {
+      views.setViewVisibility(R.id.mw_timer_label, View.GONE)
+    }
+  }
+
+  private fun timerLabelFor(remainingMs: Long): String {
+    val totalMinutes = ((remainingMs.coerceAtLeast(1L) + 59_999L) / 60_000L).coerceAtLeast(1L)
+    if (totalMinutes >= 60L) {
+      val hours = ((totalMinutes + 30L) / 60L).coerceAtLeast(1L)
+      return "$hours hr"
+    }
+    return "$totalMinutes min"
+  }
+
+  private fun bindPlayerBrowser(
+    context: Context,
+    views: RemoteViews,
+    ui: PlayerWidgetState
+  ) {
+    val isControls = ui.view != PlayerWidgetState.VIEW_PLAYLISTS &&
+      ui.view != PlayerWidgetState.VIEW_SONGS
+    views.setViewVisibility(R.id.mw_player_actions, if (isControls) View.VISIBLE else View.GONE)
+    views.setViewVisibility(R.id.mw_player_browsing, if (isControls) View.GONE else View.VISIBLE)
+    if (isControls) return
+
+    val isPlaylists = ui.view == PlayerWidgetState.VIEW_PLAYLISTS
+    views.setViewVisibility(R.id.mw_player_back, if (isPlaylists) View.GONE else View.VISIBLE)
+    views.setViewVisibility(R.id.mw_player_exit, if (isPlaylists) View.VISIBLE else View.GONE)
+    views.setTextViewText(
+      R.id.mw_player_list_title,
+      if (isPlaylists) {
+        context.getString(R.string.mw_player_playlists_title)
+      } else {
+        ui.selectedPlaylistName.ifBlank { context.getString(R.string.mw_player_songs_title) }
+      }
+    )
+    val adapterIntent = Intent(context, PlayerWidgetRemoteViewsService::class.java)
+    views.setRemoteAdapter(R.id.mw_player_list, adapterIntent)
+    views.setPendingIntentTemplate(
+      R.id.mw_player_list,
+      PlaybackActions.widgetListTemplateIntent(context)
+    )
+
+    if (isPlaylists) {
+      val showEmpty = ui.playlists.isEmpty()
+      views.setViewVisibility(R.id.mw_player_list, if (showEmpty) View.GONE else View.VISIBLE)
+      views.setViewVisibility(R.id.mw_player_empty, if (showEmpty) View.VISIBLE else View.GONE)
+      if (showEmpty) {
+        views.setTextViewText(R.id.mw_player_empty, context.getString(R.string.mw_player_no_downloads))
+        views.setTextColor(R.id.mw_player_empty, COLOR_MUTED)
+      }
+      views.setViewVisibility(R.id.mw_player_load_more, View.GONE)
+    } else {
+      val loading = ui.isLoadingInitial
+      val showList = !loading && ui.songs.isNotEmpty()
+      views.setViewVisibility(R.id.mw_player_list, if (showList) View.VISIBLE else View.GONE)
+      views.setViewVisibility(R.id.mw_player_empty, if (showList) View.GONE else View.VISIBLE)
+      if (loading) {
+        views.setTextViewText(R.id.mw_player_empty, context.getString(R.string.mw_player_loading))
+        views.setTextColor(R.id.mw_player_empty, COLOR_ACCENT)
+      } else if (ui.songs.isEmpty()) {
+        views.setTextViewText(R.id.mw_player_empty, context.getString(R.string.mw_player_no_songs))
+        views.setTextColor(R.id.mw_player_empty, COLOR_MUTED)
+      }
+      val showFooter = showList && ui.hasMoreSongs
+      views.setViewVisibility(R.id.mw_player_load_more, if (showFooter) View.VISIBLE else View.GONE)
+      if (showFooter) {
+        views.setTextViewText(
+          R.id.mw_player_load_more,
+          context.getString(if (ui.isLoadingMore) R.string.mw_player_loading else R.string.mw_player_load_more)
+        )
+      }
+    }
+  }
+
+  private fun bindPlayerPanelClicks(context: Context, views: RemoteViews) {
+    views.setOnClickPendingIntent(
+      R.id.mw_action_download,
+      PlaybackActions.widgetActionIntent(context, "download")
+    )
+    views.setOnClickPendingIntent(
+      R.id.mw_action_fav,
+      PlaybackActions.widgetActionIntent(context, "fav")
+    )
+    views.setOnClickPendingIntent(
+      R.id.mw_action_random,
+      PlaybackActions.widgetActionIntent(context, "random")
+    )
+    views.setOnClickPendingIntent(
+      R.id.mw_action_timer,
+      PlaybackActions.widgetActionIntent(context, "timer")
+    )
+    views.setOnClickPendingIntent(
+      R.id.mw_player_back,
+      PlaybackActions.widgetActionIntent(context, "back_to_playlists")
+    )
+    views.setOnClickPendingIntent(
+      R.id.mw_player_exit,
+      PlaybackActions.widgetActionIntent(context, "exit_to_controls")
+    )
+    views.setOnClickPendingIntent(
+      R.id.mw_player_load_more,
+      PlaybackActions.widgetActionIntent(context, "load_more_songs")
+    )
   }
 
   /** Lyric lines and status. Also used by the line-change ticker for partial updates. */

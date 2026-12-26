@@ -25,4 +25,19 @@
     <string name="mw_queue_loading">Loading more songs…</string>
     <string name="mw_queue_retrying">Retrying…</string>
     <string name="mw_queue_failed">Couldn\'t load more songs</string>
+    <string name="mw_player_label">Music Player</string>
+    <string name="mw_player_description">Control music playback</string>
+    <string name="mw_player_default_title">No track playing</string>
+    <string name="mw_player_playlists_title">Playlists</string>
+    <string name="mw_player_songs_title">Songs</string>
+    <string name="mw_player_no_downloads">No downloads</string>
+    <string name="mw_player_loading">Loading…</string>
+    <string name="mw_player_no_songs">No songs</string>
+    <string name="mw_player_load_more">Load More ▾</string>
+    <string name="mw_cd_download">Downloaded playlists</string>
+    <string name="mw_cd_fav">Favourites</string>
+    <string name="mw_cd_random">Random</string>
+    <string name="mw_cd_timer">Sleep timer</string>
+    <string name="mw_cd_close">Close</string>
+    <string name="mw_cd_back">Back</string>
 </resources>
