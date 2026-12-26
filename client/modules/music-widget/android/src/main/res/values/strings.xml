@@ -31,13 +31,24 @@
     <string name="mw_player_playlists_title">Playlists</string>
     <string name="mw_player_songs_title">Songs</string>
     <string name="mw_player_no_downloads">No downloads</string>
+    <string name="mw_player_empty_downloads_hint">Downloaded playlists appear here</string>
     <string name="mw_player_loading">Loading…</string>
+    <string name="mw_player_loading_songs">Loading songs…</string>
     <string name="mw_player_no_songs">No songs</string>
+    <string name="mw_player_empty_songs_hint">No playable songs yet</string>
     <string name="mw_player_load_more">Load More ▾</string>
+    <string name="mw_player_action_downloads">Downloads</string>
+    <string name="mw_player_action_favorites">Favorites</string>
+    <string name="mw_player_action_shuffle">Shuffle</string>
+    <string name="mw_player_action_timer">Timer</string>
     <string name="mw_cd_download">Downloaded playlists</string>
     <string name="mw_cd_fav">Favourites</string>
     <string name="mw_cd_random">Random</string>
+    <string name="mw_cd_random_on">Shuffle on</string>
+    <string name="mw_cd_random_off">Shuffle off</string>
     <string name="mw_cd_timer">Sleep timer</string>
+    <string name="mw_cd_timer_on">Sleep timer, %1$s remaining</string>
+    <string name="mw_cd_timer_off">Sleep timer off</string>
     <string name="mw_cd_close">Close</string>
     <string name="mw_cd_back">Back</string>
 </resources>

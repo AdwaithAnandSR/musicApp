@@ -15,7 +15,10 @@ object WidgetRenderer {
   private const val THUMB_PX = 192
   private const val THUMB_RADIUS_PX = 36f
   private const val COLOR_MUTED = 0xFFA1A1AA.toInt()
+  private const val COLOR_HINT = 0xFF71717A.toInt()
   private const val COLOR_ACCENT = 0xFF38BDF8.toInt()
+  private const val COLOR_TILE_TEXT = 0xFFE4E4E7.toInt()
+  private const val COLOR_TILE_ICON = 0xFFFFFFFF.toInt()
 
   @Volatile private var lumBitmap: Bitmap? = null
   @Volatile private var lumValue: Double = 0.0
@@ -65,7 +68,9 @@ object WidgetRenderer {
       }
       WidgetKind.COMPACT -> bindCompactArt(views, art)
       WidgetKind.LYRICS -> bindLyrics(context, id, views, sizeClass, state, art, position)
-      WidgetKind.PLAYER -> bindPlayer(context, views, layout, state, art)
+      WidgetKind.PLAYER -> bindPlayer(
+        context, views, layout, sizeClass, state, art, playing, position, elapsed
+      )
     }
 
     bindClicks(context, views)
@@ -151,21 +156,50 @@ object WidgetRenderer {
     context: Context,
     views: RemoteViews,
     layout: Int,
+    sizeClass: SizeClass,
     state: WidgetState,
-    art: Bitmap?
+    art: Bitmap?,
+    playing: Boolean,
+    position: Long,
+    elapsed: Long
   ) {
+    bindPlayerVisuals(views, art)
     bindLyricsThumb(views, art)
     if (layout == R.layout.mw_player_compact) return
+
+    val expanded = sizeClass == SizeClass.LARGE
+    val showProgress = expanded && state.hasTrack
+    views.setViewVisibility(
+      R.id.mw_player_progress_row,
+      if (showProgress) View.VISIBLE else View.GONE
+    )
+    if (showProgress) {
+      bindTimeLabels(views, state, playing, position, elapsed)
+    }
+
     val ui = PlayerWidgetStore.read(context)
-    bindPlayerActions(views, ui, state)
+    val accent = PlayerArtwork.accent(art) ?: COLOR_ACCENT
+    bindPlayerActions(context, views, ui, state, accent)
     bindPlayerBrowser(context, views, ui)
     bindPlayerPanelClicks(context, views)
   }
 
+  private fun bindPlayerVisuals(views: RemoteViews, art: Bitmap?) {
+    val wash = PlayerArtwork.wash(art)
+    if (wash != null) {
+      views.setImageViewBitmap(R.id.mw_player_bg, wash)
+      views.setViewVisibility(R.id.mw_player_bg, View.VISIBLE)
+    } else {
+      views.setViewVisibility(R.id.mw_player_bg, View.GONE)
+    }
+  }
+
   private fun bindPlayerActions(
+    context: Context,
     views: RemoteViews,
     ui: PlayerWidgetState,
-    state: WidgetState
+    state: WidgetState,
+    accent: Int
   ) {
     views.setInt(
       R.id.mw_action_random,
@@ -173,9 +207,25 @@ object WidgetRenderer {
       if (ui.isRandomOn) R.drawable.mw_action_bg_active else R.drawable.mw_action_bg
     )
     views.setImageViewResource(
-      R.id.mw_action_random,
+      R.id.mw_random_icon,
       if (ui.isRandomOn) R.drawable.mw_ic_shuffle_active else R.drawable.mw_ic_shuffle
     )
+    views.setInt(
+      R.id.mw_random_icon,
+      "setColorFilter",
+      if (ui.isRandomOn) accent else COLOR_TILE_ICON
+    )
+    views.setTextColor(
+      R.id.mw_random_label,
+      if (ui.isRandomOn) COLOR_TILE_ICON else COLOR_TILE_TEXT
+    )
+    views.setContentDescription(
+      R.id.mw_action_random,
+      context.getString(
+        if (ui.isRandomOn) R.string.mw_cd_random_on else R.string.mw_cd_random_off
+      )
+    )
+
     val now = System.currentTimeMillis()
     val timerEnd = when {
       ui.timerEndMs > 0L -> ui.timerEndMs
@@ -192,15 +242,30 @@ object WidgetRenderer {
       R.id.mw_timer_icon,
       if (timerActive) R.drawable.mw_ic_timer_active else R.drawable.mw_ic_timer
     )
-    val timerLabel = ui.timerLabel.ifEmpty {
+    views.setInt(
+      R.id.mw_timer_icon,
+      "setColorFilter",
+      if (timerActive) accent else COLOR_TILE_ICON
+    )
+    val activeLabel = ui.timerLabel.ifEmpty {
       if (timerActive && timerEnd > now) timerLabelFor(timerEnd - now) else ""
     }
-    if (timerActive && timerLabel.isNotEmpty()) {
-      views.setTextViewText(R.id.mw_timer_label, timerLabel)
-      views.setViewVisibility(R.id.mw_timer_label, View.VISIBLE)
-    } else {
-      views.setViewVisibility(R.id.mw_timer_label, View.GONE)
-    }
+    val idleLabel = context.getString(R.string.mw_player_action_timer)
+    val timerLabel = if (timerActive) activeLabel.ifEmpty { idleLabel } else idleLabel
+    views.setTextViewText(R.id.mw_timer_label, timerLabel)
+    views.setTextColor(
+      R.id.mw_timer_label,
+      if (timerActive) COLOR_TILE_ICON else COLOR_TILE_TEXT
+    )
+    views.setViewVisibility(R.id.mw_timer_label, View.VISIBLE)
+    views.setContentDescription(
+      R.id.mw_action_timer,
+      if (timerActive && activeLabel.isNotEmpty()) {
+        context.getString(R.string.mw_cd_timer_on, activeLabel)
+      } else {
+        context.getString(if (timerActive) R.string.mw_cd_timer else R.string.mw_cd_timer_off)
+      }
+    )
   }
 
   private fun timerLabelFor(remainingMs: Long): String {
@@ -244,23 +309,44 @@ object WidgetRenderer {
     if (isPlaylists) {
       val showEmpty = ui.playlists.isEmpty()
       views.setViewVisibility(R.id.mw_player_list, if (showEmpty) View.GONE else View.VISIBLE)
-      views.setViewVisibility(R.id.mw_player_empty, if (showEmpty) View.VISIBLE else View.GONE)
+      views.setViewVisibility(R.id.mw_player_empty_state, if (showEmpty) View.VISIBLE else View.GONE)
+      views.setViewVisibility(R.id.mw_player_loading_spinner, View.GONE)
       if (showEmpty) {
         views.setTextViewText(R.id.mw_player_empty, context.getString(R.string.mw_player_no_downloads))
         views.setTextColor(R.id.mw_player_empty, COLOR_MUTED)
+        views.setTextViewText(
+          R.id.mw_player_empty_hint,
+          context.getString(R.string.mw_player_empty_downloads_hint)
+        )
+        views.setTextColor(R.id.mw_player_empty_hint, COLOR_HINT)
+        views.setViewVisibility(R.id.mw_player_empty_hint, View.VISIBLE)
       }
       views.setViewVisibility(R.id.mw_player_load_more, View.GONE)
     } else {
       val loading = ui.isLoadingInitial
       val showList = !loading && ui.songs.isNotEmpty()
       views.setViewVisibility(R.id.mw_player_list, if (showList) View.VISIBLE else View.GONE)
-      views.setViewVisibility(R.id.mw_player_empty, if (showList) View.GONE else View.VISIBLE)
+      views.setViewVisibility(R.id.mw_player_empty_state, if (showList) View.GONE else View.VISIBLE)
+      views.setViewVisibility(
+        R.id.mw_player_loading_spinner,
+        if (loading) View.VISIBLE else View.GONE
+      )
       if (loading) {
-        views.setTextViewText(R.id.mw_player_empty, context.getString(R.string.mw_player_loading))
+        views.setTextViewText(
+          R.id.mw_player_empty,
+          context.getString(R.string.mw_player_loading_songs)
+        )
         views.setTextColor(R.id.mw_player_empty, COLOR_ACCENT)
+        views.setViewVisibility(R.id.mw_player_empty_hint, View.GONE)
       } else if (ui.songs.isEmpty()) {
         views.setTextViewText(R.id.mw_player_empty, context.getString(R.string.mw_player_no_songs))
         views.setTextColor(R.id.mw_player_empty, COLOR_MUTED)
+        views.setTextViewText(
+          R.id.mw_player_empty_hint,
+          context.getString(R.string.mw_player_empty_songs_hint)
+        )
+        views.setTextColor(R.id.mw_player_empty_hint, COLOR_HINT)
+        views.setViewVisibility(R.id.mw_player_empty_hint, View.VISIBLE)
       }
       val showFooter = showList && ui.hasMoreSongs
       views.setViewVisibility(R.id.mw_player_load_more, if (showFooter) View.VISIBLE else View.GONE)
@@ -394,6 +480,7 @@ object WidgetRenderer {
     )
     PlaybackActions.openAppIntent(context)?.let {
       views.setOnClickPendingIntent(R.id.mw_scrim, it)
+      views.setOnClickPendingIntent(R.id.mw_player_bg, it)
       views.setOnClickPendingIntent(R.id.mw_thumb, it)
       views.setOnClickPendingIntent(R.id.mw_text, it)
       views.setOnClickPendingIntent(R.id.mw_lyrics_root, it)

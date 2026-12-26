@@ -26,10 +26,13 @@ object SizeClassifier {
   /** The Compact widget shows its one-row layout from this width up. */
   fun compactUsesRow(widthDp: Int): Boolean = widthDp <= 0 || widthDp >= WIDE_MIN_WIDTH_DP
 
-  /** The Music Player widget matches the legacy breakpoint for its compact layout. */
+  /** The Music Player full card fits from this footprint; smaller sizes use the slim row. */
+  const val PLAYER_FULL_MIN_WIDTH_DP = 242
+  const val PLAYER_FULL_MIN_HEIGHT_DP = 108
+
   fun playerUsesCompact(widthDp: Int, heightDp: Int): Boolean {
-    if (widthDp > 0 && widthDp < 280) return true
-    if (heightDp > 0 && heightDp < 120) return true
+    if (widthDp > 0 && widthDp < PLAYER_FULL_MIN_WIDTH_DP) return true
+    if (heightDp > 0 && heightDp < PLAYER_FULL_MIN_HEIGHT_DP) return true
     return false
   }
 }

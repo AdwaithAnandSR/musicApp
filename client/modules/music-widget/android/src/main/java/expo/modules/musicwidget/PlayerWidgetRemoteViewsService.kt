@@ -17,6 +17,7 @@ private class PlayerWidgetViewsFactory(
 ) : RemoteViewsService.RemoteViewsFactory {
   private var state: PlayerWidgetState = PlayerWidgetState()
   private var trackId: String = ""
+  private var accent: Int = 0xFF38BDF8.toInt()
 
   override fun onCreate() {
     reload()
@@ -30,7 +31,10 @@ private class PlayerWidgetViewsFactory(
 
   private fun reload() {
     state = PlayerWidgetStore.read(context)
-    trackId = WidgetStateStore.read(context).trackId
+    val widgetState = WidgetStateStore.read(context)
+    trackId = widgetState.trackId
+    val art = if (widgetState.hasTrack) ArtworkLoader.peek(context, widgetState.artwork) else null
+    accent = PlayerArtwork.accent(art) ?: 0xFF38BDF8.toInt()
   }
 
   private fun countForState(): Int = when (state.view) {
@@ -47,6 +51,10 @@ private class PlayerWidgetViewsFactory(
       state.songs.getOrNull(position)?.id == trackId
     val layout = if (active) R.layout.mw_player_row_active else R.layout.mw_player_row
     val views = RemoteViews(context.packageName, layout)
+    if (active) {
+      views.setInt(R.id.mw_player_row_accent, "setBackgroundColor", accent)
+      views.setInt(R.id.mw_player_row_playing, "setColorFilter", accent)
+    }
     val fillIn = Intent()
     if (state.view == PlayerWidgetState.VIEW_PLAYLISTS) {
       val playlist = state.playlists.getOrNull(position) ?: return null

@@ -46,7 +46,6 @@ object WidgetLayouts {
       layout != R.layout.mw_lyrics_tiny &&
       layout != R.layout.mw_lyrics_small &&
       layout != R.layout.mw_lyrics_wide &&
-      layout != R.layout.mw_player &&
       layout != R.layout.mw_player_compact
 
   fun isLyrics(layout: Int): Boolean =

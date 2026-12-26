@@ -84,22 +84,24 @@ object WidgetUpdater {
     for (target in targets) {
       val (width, height) = WidgetLayouts.dimensions(manager, target.id)
       val layout = WidgetLayouts.layoutFor(target.kind, width, height)
+      val sizeClass = SizeClassifier.classify(width, height)
+      val playerMode = if (target.kind == WidgetKind.PLAYER) sizeClass.name else ""
       val scrim = InstanceConfigStore.effectiveScrimPercent(app, target.id)
       val signature = listOf(
         target.kind.name, layout, state.hasTrack, state.trackId, state.title, state.artist,
         state.artwork, art != null, state.isPlaying, stale, state.durationMs,
         state.positionMs, state.updatedAtMs, state.queueBoundaryState,
         state.queueBoundaryAttempt, state.queueBoundaryMaxAttempts, scrim,
-        state.timerEndMs, PlayerWidgetStore.version(), LyricsStore.version()
+        state.timerEndMs, PlayerWidgetStore.version(), LyricsStore.version(), playerMode
       ).joinToString("|")
       if (!force && lastSignature[target.id] == signature) continue
-      val sizeClass = SizeClassifier.classify(width, height)
       manager.updateAppWidget(
         target.id,
         WidgetRenderer.build(app, target.id, target.kind, layout, sizeClass, state, art)
       )
       if (target.kind == WidgetKind.PLAYER && layout == R.layout.mw_player) {
-        val listSignature = "${state.trackId}|${PlayerWidgetStore.version()}"
+        val listSignature =
+          "${state.trackId}|${state.artwork}|${art != null}|${PlayerWidgetStore.version()}"
         if (lastListSignature[target.id] != listSignature) {
           manager.notifyAppWidgetViewDataChanged(target.id, R.id.mw_player_list)
           lastListSignature[target.id] = listSignature
