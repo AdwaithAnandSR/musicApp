@@ -18,8 +18,10 @@
     <string name="mw_lyrics_description">Synced lyrics that follow the song</string>
     <string name="mw_lyrics_loading">Loading lyrics…</string>
     <string name="mw_lyrics_none">No lyrics for this song</string>
+    <string name="mw_lyrics_idle">Lyrics appear while a song plays</string>
     <string name="mw_lyrics_unsynced">Lyrics are not synced</string>
     <string name="mw_lyrics_instrumental">♪</string>
+    <string name="mw_lyrics_instrumental_label">Instrumental</string>
     <string name="mw_queue_loading">Loading more songs…</string>
     <string name="mw_queue_retrying">Retrying…</string>
     <string name="mw_queue_failed">Couldn\'t load more songs</string>

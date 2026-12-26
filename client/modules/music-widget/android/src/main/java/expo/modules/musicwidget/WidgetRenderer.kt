@@ -56,7 +56,7 @@ object WidgetRenderer {
         bindQueueStatus(context, views, state, playing)
       }
       WidgetKind.COMPACT -> bindCompactArt(views, art)
-      WidgetKind.LYRICS -> bindLyrics(context, views, sizeClass, state, art, position)
+      WidgetKind.LYRICS -> bindLyrics(context, id, views, sizeClass, state, art, position)
     }
 
     bindClicks(context, views)
@@ -107,50 +107,54 @@ object WidgetRenderer {
 
   private fun bindLyrics(
     context: Context,
+    id: Int,
     views: RemoteViews,
     sizeClass: SizeClass,
     state: WidgetState,
     art: Bitmap?,
     position: Long
   ) {
-    views.setInt(
-      android.R.id.background,
-      "setBackgroundColor",
-      if (art != null) backgroundColorFor(art) else Palette.DEFAULT_BACKGROUND
-    )
-    // Header: "Title · Artist", replacing the separate title/artist views.
-    val header = if (state.hasTrack) {
-      listOf(state.title, state.artist).filter { it.isNotEmpty() }.joinToString(" \u00B7 ")
-    } else {
-      ""
-    }
-    views.setTextViewText(R.id.mw_title, header)
+    bindHeroArt(context, id, views, art)
+    bindLyricsThumb(views, art)
     if (sizeClass == SizeClass.LARGE) {
       views.setTextViewTextSize(R.id.mw_lyric_current, TypedValue.COMPLEX_UNIT_SP, 26f)
-      views.setTextViewTextSize(R.id.mw_lyric_prev, TypedValue.COMPLEX_UNIT_SP, 15f)
-      views.setTextViewTextSize(R.id.mw_lyric_next, TypedValue.COMPLEX_UNIT_SP, 15f)
+      views.setTextViewTextSize(R.id.mw_lyric_prev, TypedValue.COMPLEX_UNIT_SP, 16f)
+      views.setTextViewTextSize(R.id.mw_lyric_next, TypedValue.COMPLEX_UNIT_SP, 16f)
+      views.setTextViewTextSize(R.id.mw_lyric_status, TypedValue.COMPLEX_UNIT_SP, 14f)
     }
     bindLyricsTexts(context, views, state, position)
   }
 
-  /** The three lyric lines. Also used by the line-change ticker for partial updates. */
+  private fun bindLyricsThumb(views: RemoteViews, art: Bitmap?) {
+    if (art != null) {
+      views.setImageViewBitmap(R.id.mw_thumb, Thumbnails.rounded(art, THUMB_PX, THUMB_RADIUS_PX))
+    } else {
+      views.setImageViewResource(R.id.mw_thumb, R.drawable.mw_thumb_placeholder)
+    }
+  }
+
+  /** Lyric lines and status. Also used by the line-change ticker for partial updates. */
   fun bindLyricsTexts(context: Context, views: RemoteViews, state: WidgetState, position: Long) {
     val presentation = LyricsPresenter.present(LyricsStore.get(), state.trackId, state.hasTrack, position)
-    val current = when (presentation.mode) {
-      LyricsMode.NO_TRACK -> context.getString(R.string.mw_default_title)
+    val status: String = when (presentation.mode) {
+      LyricsMode.NO_TRACK -> context.getString(R.string.mw_lyrics_idle)
       LyricsMode.LOADING -> context.getString(R.string.mw_lyrics_loading)
       LyricsMode.NONE -> context.getString(R.string.mw_lyrics_none)
-      LyricsMode.INSTRUMENTAL -> context.getString(R.string.mw_lyrics_instrumental)
-      LyricsMode.SYNCED, LyricsMode.PLAIN -> presentation.current
+      LyricsMode.INSTRUMENTAL -> context.getString(R.string.mw_lyrics_instrumental_label)
+      LyricsMode.PLAIN -> context.getString(R.string.mw_lyrics_unsynced)
+      LyricsMode.SYNCED -> ""
     }
-    val prev = if (presentation.mode == LyricsMode.PLAIN) {
-      context.getString(R.string.mw_lyrics_unsynced)
-    } else {
-      presentation.prev
-    }
-    views.setTextViewText(R.id.mw_lyric_prev, prev)
-    views.setTextViewText(R.id.mw_lyric_current, current)
+    val showPrev = presentation.mode == LyricsMode.SYNCED
+    val showCurrent = presentation.mode == LyricsMode.SYNCED || presentation.mode == LyricsMode.PLAIN
+    val showNext = presentation.mode == LyricsMode.SYNCED || presentation.mode == LyricsMode.INSTRUMENTAL
+    views.setTextViewText(R.id.mw_lyric_prev, presentation.prev)
+    views.setTextViewText(R.id.mw_lyric_current, presentation.current)
     views.setTextViewText(R.id.mw_lyric_next, presentation.next)
+    views.setTextViewText(R.id.mw_lyric_status, status)
+    views.setViewVisibility(R.id.mw_lyric_prev, if (showPrev) View.VISIBLE else View.GONE)
+    views.setViewVisibility(R.id.mw_lyric_current, if (showCurrent) View.VISIBLE else View.GONE)
+    views.setViewVisibility(R.id.mw_lyric_next, if (showNext) View.VISIBLE else View.GONE)
+    views.setViewVisibility(R.id.mw_lyric_status, if (status.isEmpty()) View.GONE else View.VISIBLE)
   }
 
   private fun bindQueueStatus(

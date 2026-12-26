@@ -87,7 +87,7 @@ data class LyricsPresentation(
 
 /** Decides what the lyrics widget shows. Pure and JVM-testable. */
 object LyricsPresenter {
-  private const val PLAIN_EXCERPT_LINES = 4
+  private const val PLAIN_EXCERPT_LINES = 3
 
   fun present(
     data: LyricsData?,

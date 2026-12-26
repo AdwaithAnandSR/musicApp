@@ -24,7 +24,8 @@ object WidgetLayouts {
 
   private fun lyricsLayout(sizeClass: SizeClass): Int = when (sizeClass) {
     SizeClass.WIDE -> R.layout.mw_lyrics_wide
-    SizeClass.TINY, SizeClass.SQUARE -> R.layout.mw_lyrics_small
+    SizeClass.TINY -> R.layout.mw_lyrics_tiny
+    SizeClass.SQUARE -> R.layout.mw_lyrics_small
     SizeClass.FULL, SizeClass.LARGE -> R.layout.mw_lyrics
   }
 
@@ -39,12 +40,13 @@ object WidgetLayouts {
   fun hasProgress(layout: Int): Boolean =
     layout != R.layout.mw_hero_tiny &&
       layout != R.layout.mw_compact_small &&
-      layout != R.layout.mw_lyrics &&
+      layout != R.layout.mw_lyrics_tiny &&
       layout != R.layout.mw_lyrics_small &&
       layout != R.layout.mw_lyrics_wide
 
   fun isLyrics(layout: Int): Boolean =
     layout == R.layout.mw_lyrics ||
+      layout == R.layout.mw_lyrics_tiny ||
       layout == R.layout.mw_lyrics_small ||
       layout == R.layout.mw_lyrics_wide
 
