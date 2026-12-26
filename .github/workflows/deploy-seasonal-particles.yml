@@ -754,7 +754,7 @@ jobs:
         if: steps.update.outputs.create_pr != 'true'
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          APP_ID: "8d9ab622-be69-4453-bac4-9de0e95969d4"
+          APP_ID: "324699e8-88f7-4bd9-abee-3232ea9a5ca4"
           SAFE_LABEL: ${{ steps.update.outputs.safe_label }}
           TARGET_BRANCH: ${{ github.event.client_payload.base_branch || 'main' }}
         run: |
